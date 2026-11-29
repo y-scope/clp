@@ -1,6 +1,6 @@
 //! Spider execution and row-locked status transitions for jobs in the query jobs table.
 
-use std::sync::Arc;
+use std::time::Duration;
 
 use clp_rust_utils::job_config::QUERY_JOBS_TABLE_NAME;
 use clp_rust_utils::job_config::QueryJobId;
@@ -11,16 +11,17 @@ use spider_core::types::id::JobId as SpiderJobId;
 use spider_core::types::id::ResourceGroupId;
 use spider_core::types::io::TaskGraphInput;
 use sqlx::MySql;
+use sqlx::MySqlPool;
 use sqlx::Transaction;
 
-use super::JobHandleContext;
 use crate::Error;
 use crate::spider_job_submitter::JobOutcome;
 use crate::spider_job_submitter::SpiderJobSubmitter;
 
 /// Drives one job to completion and persists its state.
 pub(super) struct JobLifecycle {
-    context: Arc<JobHandleContext>,
+    db_pool: MySqlPool,
+    poll_interval: Duration,
     job_id: QueryJobId,
 }
 
@@ -30,15 +31,16 @@ impl JobLifecycle {
     /// # Returns
     ///
     /// A newly created [`JobLifecycle`].
-    pub(super) const fn new(context: Arc<JobHandleContext>, job_id: QueryJobId) -> Self {
-        Self { context, job_id }
-    }
-
-    /// # Returns
-    ///
-    /// The shared context for this job.
-    pub(super) fn context(&self) -> &JobHandleContext {
-        &self.context
+    pub(super) const fn new(
+        db_pool: MySqlPool,
+        poll_interval: Duration,
+        job_id: QueryJobId,
+    ) -> Self {
+        Self {
+            db_pool,
+            poll_interval,
+            job_id,
+        }
     }
 
     /// # Returns
@@ -121,7 +123,7 @@ impl JobLifecycle {
         spider_job_id: SpiderJobId,
     ) -> Result<(), Error> {
         let outcome = submitter
-            .run_job_to_completion(spider_job_id, self.context.spider_option.poll_interval)
+            .run_job_to_completion(spider_job_id, self.poll_interval)
             .await?;
 
         tracing::info!(
@@ -226,7 +228,7 @@ impl JobLifecycle {
             "UPDATE `{QUERY_JOBS_TABLE_NAME}` SET `status` = ?, `status_msg` = ? WHERE `id` = ?"
         );
 
-        let mut tx = self.context.db_pool.begin().await?;
+        let mut tx = self.db_pool.begin().await?;
         let current_status = self.lock_and_get_status(&mut tx).await?;
         let transition = resolve_terminal_transition(outcome, current_status)?;
 
@@ -283,7 +285,7 @@ impl JobLifecycle {
              CURRENT_TIMESTAMP()) WHERE `id` = ?"
         );
 
-        let mut tx = self.context.db_pool.begin().await?;
+        let mut tx = self.db_pool.begin().await?;
         match self.lock_and_get_status(&mut tx).await? {
             QueryJobStatus::Pending => {}
             QueryJobStatus::CancelRequested => return Err(Error::JobCancelled),
@@ -530,7 +532,7 @@ mod tests {
         use spider_core::types::io::TaskGraphInputBuilder;
 
         let lifecycle = create_lifecycle();
-        lifecycle.context.db_pool.close().await;
+        lifecycle.db_pool.close().await;
         let mut graph = TaskGraph::new(None, None).expect("create a task graph");
         graph
             .insert_task(TaskDescriptor {
@@ -567,7 +569,7 @@ mod tests {
         use tracing::instrument::WithSubscriber;
 
         let lifecycle = create_lifecycle();
-        lifecycle.context.db_pool.close().await;
+        lifecycle.db_pool.close().await;
         for (error, expected_error_count) in [
             (Error::JobMetadataCorrupted(JOB_ID), 1),
             (
@@ -707,27 +709,12 @@ mod tests {
     ///
     /// A [`JobLifecycle`] backed by a lazy database pool.
     fn create_lifecycle() -> JobLifecycle {
-        use clp_rust_utils::clp_config::package::config::Database;
         use sqlx::MySqlPool;
 
-        use crate::job_handle::ArchiveSelectionOptions;
-        use crate::job_handle::JobHandleContext;
-        use crate::job_handle::SpiderOption;
-
         JobLifecycle::new(
-            Arc::new(JobHandleContext {
-                db_pool: MySqlPool::connect_lazy("mysql://localhost/clp-db")
-                    .expect("the fixture database URL is valid"),
-                db_config: Database::default(),
-                archive_selection_options: ArchiveSelectionOptions {
-                    archive_retention_period_millisecs: None,
-                    max_datasets_per_query: None,
-                },
-                spider_option: SpiderOption {
-                    poll_interval: Duration::from_secs(1),
-                    query_task_max_retry: 0,
-                },
-            }),
+            MySqlPool::connect_lazy("mysql://localhost/clp-db")
+                .expect("the fixture database URL is valid"),
+            Duration::from_secs(1),
             JOB_ID,
         )
     }

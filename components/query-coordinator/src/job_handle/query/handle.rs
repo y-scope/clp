@@ -24,6 +24,7 @@ use crate::spider_job_submitter::SpiderJobSubmitter;
 ///
 /// * `SubmitterType` - The type of the job submitter for Spider job submission.
 pub struct QueryJobHandle<SubmitterType: SpiderJobSubmitter> {
+    context: Arc<JobHandleContext>,
     lifecycle: JobLifecycle,
     job_submitter: SubmitterType,
     resource_group_id: ResourceGroupId,
@@ -38,7 +39,7 @@ impl<SubmitterType: SpiderJobSubmitter> QueryJobHandle<SubmitterType> {
     ///
     /// A newly created [`QueryJobHandle`].
     #[must_use]
-    pub const fn new(
+    pub fn new(
         context: Arc<JobHandleContext>,
         query_job_id: QueryJobId,
         job_submitter: SubmitterType,
@@ -46,8 +47,14 @@ impl<SubmitterType: SpiderJobSubmitter> QueryJobHandle<SubmitterType> {
         query_job_config: QueryJobConfig,
         job_creation_timestamp_millisecs: i64,
     ) -> Self {
+        let lifecycle = JobLifecycle::new(
+            context.db_pool.clone(),
+            context.spider_option.poll_interval,
+            query_job_id,
+        );
         Self {
-            lifecycle: JobLifecycle::new(context, query_job_id),
+            context,
+            lifecycle,
             job_submitter,
             resource_group_id,
             query_job_config,
@@ -97,16 +104,15 @@ impl<SubmitterType: SpiderJobSubmitter> QueryJobHandle<SubmitterType> {
     ///
     /// * Forwards [`ArchiveSelector::select`]'s return values on failure.
     async fn plan(&self) -> Result<Vec<(ArchiveMetadata, ExecutionPolicy)>, Error> {
-        let context = self.lifecycle.context();
         ArchiveSelector::new(
-            &context.db_pool,
-            &context.db_config,
-            &context.archive_selection_options,
+            &self.context.db_pool,
+            &self.context.db_config,
+            &self.context.archive_selection_options,
         )
         .select(
             &self.query_job_config.query,
             self.job_creation_timestamp_millisecs,
-            context.spider_option.query_task_max_retry,
+            self.context.spider_option.query_task_max_retry,
         )
         .await
     }
