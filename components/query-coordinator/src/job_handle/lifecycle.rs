@@ -52,8 +52,7 @@ impl JobLifecycle {
 
     /// Registers a task graph with Spider and persists the job's running state.
     ///
-    /// Persists the number of regular tasks in the graph, excluding any separate termination
-    /// tasks.
+    /// Persists the graph's regular task count, excluding separate termination tasks.
     ///
     /// If persisting the running state fails, makes a best-effort request to cancel the Spider job.
     ///
