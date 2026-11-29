@@ -249,7 +249,7 @@ impl<SubmitterType: SpiderJobSubmitter> CancellationMonitor<SubmitterType> {
     ///
     /// Returns an error if:
     ///
-    /// * [`Error::QueryJobMetadataCorrupted`] if the query job's row no longer exists.
+    /// * [`Error::JobMetadataCorrupted`] if the query job's row no longer exists.
     /// * Forwards [`sqlx::Pool::begin`]'s return values on failure.
     /// * Forwards [`sqlx::query::QueryScalar::fetch_optional`]'s return values on failure.
     /// * Forwards [`sqlx::query::Query::execute`]'s return values on failure.
@@ -271,7 +271,7 @@ impl<SubmitterType: SpiderJobSubmitter> CancellationMonitor<SubmitterType> {
             .bind(query_job_id)
             .fetch_optional(&mut *tx)
             .await?
-            .ok_or(Error::QueryJobMetadataCorrupted(query_job_id))?;
+            .ok_or(Error::JobMetadataCorrupted(query_job_id))?;
         if QueryJobStatus::CancelRequested != observed_status {
             tracing::info!(
                 query_job_id = % query_job_id,

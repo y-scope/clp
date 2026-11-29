@@ -122,7 +122,7 @@ impl<'context_lifetime> ArchiveSelector<'context_lifetime> {
     ///
     /// Returns an error if:
     ///
-    /// * [`Error::InvalidQueryJobConfig`] if the number of distinct datasets exceeds
+    /// * [`Error::InvalidJobConfig`] if the number of distinct datasets exceeds
     ///   [`ArchiveSelectionOptions::max_datasets_per_query`].
     fn deduplicate_and_validate_requested_datasets<'dataset_lifetime>(
         &self,
@@ -133,7 +133,7 @@ impl<'context_lifetime> ArchiveSelector<'context_lifetime> {
         if let Some(max_datasets_per_query) = self.options.max_datasets_per_query
             && datasets.len() > max_datasets_per_query.get()
         {
-            return Err(Error::InvalidQueryJobConfig(format!(
+            return Err(Error::InvalidJobConfig(format!(
                 "the number of requested datasets ({}) exceeds `max_datasets_per_query` \
                  ({max_datasets_per_query})",
                 datasets.len()
@@ -272,7 +272,7 @@ mod tests {
         assert!(
             matches!(
                 &error,
-                Error::InvalidQueryJobConfig(message)
+                Error::InvalidJobConfig(message)
                     if message == "the number of requested datasets (2) exceeds \
                                    `max_datasets_per_query` (1)"
             ),

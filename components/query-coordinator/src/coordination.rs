@@ -38,6 +38,7 @@ use spider_core::types::id::JobId as SpiderJobId;
 use spider_core::types::id::ResourceGroupId;
 use spider_core::types::resource_group::ExternalResourceGroupCredentials;
 use tokio::select;
+use tokio::sync::OwnedSemaphorePermit;
 use tokio::sync::Semaphore;
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
@@ -47,8 +48,9 @@ use tonic::transport::Endpoint;
 use crate::Error;
 use crate::cancellation_monitor::CancellationMonitor;
 use crate::job_handle::ArchiveSelectionOptions;
+use crate::job_handle::JobHandle;
+use crate::job_handle::JobHandleContext;
 use crate::job_handle::QueryJobHandle;
-use crate::job_handle::QueryJobHandleContext;
 use crate::job_handle::SpiderOption;
 
 /// Coordinator for fetching new query jobs and submitting them to Spider.
@@ -56,7 +58,7 @@ pub struct Coordinator {
     resource_group_id: ResourceGroupId,
     spider_client: SpiderClient,
     db_pool: sqlx::MySqlPool,
-    job_handle_context: Arc<QueryJobHandleContext>,
+    job_handle_context: Arc<JobHandleContext>,
     is_first_fetch: bool,
     job_polling_interval: Duration,
     cancellation_token: CancellationToken,
@@ -125,7 +127,7 @@ impl Coordinator {
                 tracing::error!(error = % e, "Failed to add or verify resource group.");
             })?;
 
-        let job_handle_context = Arc::new(QueryJobHandleContext {
+        let job_handle_context = Arc::new(JobHandleContext {
             db_pool: db_pool.clone(),
             db_config,
             archive_selection_options: ArchiveSelectionOptions {
@@ -271,7 +273,7 @@ impl Coordinator {
                 job_creation_timestamp_millisecs,
             );
             tokio::spawn(async move {
-                // `QueryJobHandle::recover` already logs and persists its own failures.
+                // `JobHandle::recover` already logs and attempts to persist failures.
                 let _ = job_handle.recover(spider_job_id).await;
             });
         }
@@ -367,13 +369,22 @@ impl Coordinator {
                     Error::Semaphore(format!("failed to acquire a job handler permit: {e}"))
                 })?;
 
-            tokio::spawn(async move {
-                let _permit = permit;
-                // `QueryJobHandle::run` already logs and persists its own failures.
-                let _ = job_handle.run().await;
-            });
+            Self::spawn_job(permit, job_handle);
         }
         Ok(dispatched_job_ids)
+    }
+
+    /// Spawns a job and holds its admission permit until the handle finishes.
+    ///
+    /// # Type Parameters
+    ///
+    /// * `HandleType` - The type of the job handle.
+    fn spawn_job<HandleType: JobHandle>(permit: OwnedSemaphorePermit, handle: HandleType) {
+        tokio::spawn(async move {
+            let _permit = permit;
+            // `JobHandle::run` already logs and attempts to persist failures.
+            let _ = handle.run().await;
+        });
     }
 
     /// Marks the query jobs identified by `job_ids` with the current dispatch time.

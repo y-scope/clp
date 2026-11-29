@@ -6,6 +6,7 @@ use std::num::NonZeroU64;
 use clp_rust_utils::clp_config::package::config::Database;
 use clp_rust_utils::dataset::DatasetName;
 use clp_rust_utils::dataset::NonEmptyDatasetNames;
+use clp_rust_utils::types::ArchiveId;
 use spider_core::task::ExecutionPolicy;
 use spider_core::task::TimeoutPolicy;
 use sqlx::MySqlPool;
@@ -16,6 +17,22 @@ pub(super) const SEARCH_TIMEOUT_RATES: ArchiveTaskTimeoutRates = ArchiveTaskTime
     soft_millisecs_per_mib: 10,
     hard_millisecs_per_mib: 2000,
 };
+
+/// Metadata for an archive in a dataset.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) struct ArchiveMetadata {
+    /// The archive's ID.
+    pub(super) id: ArchiveId,
+
+    /// The archive's dataset.
+    pub(super) dataset: DatasetName,
+
+    /// The archive's uncompressed size in bytes.
+    pub(super) uncompressed_size: u64,
+
+    /// The archive's end timestamp in Unix epoch milliseconds.
+    pub(super) end_timestamp: i64,
+}
 
 /// Timeout rates in milliseconds per MiB of uncompressed archive data.
 pub(super) struct ArchiveTaskTimeoutRates {
@@ -65,7 +82,7 @@ impl<'dataset_lifetime> From<&'dataset_lifetime NonEmptyDatasetNames>
 ///
 /// Returns an error if:
 ///
-/// * [`Error::InvalidQueryJobConfig`] if any requested dataset doesn't exist.
+/// * [`Error::InvalidJobConfig`] if any requested dataset doesn't exist.
 /// * Forwards [`sqlx::query::QueryScalar::fetch_one`]'s return values on failure.
 pub(super) async fn ensure_datasets_exist(
     db_pool: &MySqlPool,
@@ -87,7 +104,7 @@ pub(super) async fn ensure_datasets_exist(
         .fetch_one(db_pool)
         .await?;
     if usize::try_from(num_existing_datasets).ok() != Some(datasets.len()) {
-        return Err(Error::InvalidQueryJobConfig(
+        return Err(Error::InvalidJobConfig(
             "one or more requested datasets don't exist".to_owned(),
         ));
     }
