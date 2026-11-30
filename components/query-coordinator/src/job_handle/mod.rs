@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use clp_rust_utils::clp_config::package::config::Database;
 use clp_rust_utils::dataset::DatasetName;
-use clp_rust_utils::types::ArchiveId;
+use clp_rust_utils::types::ArchiveUuid;
 use sqlx::MySqlPool;
 
 pub use self::query::QueryJobHandle;
@@ -38,8 +38,8 @@ pub struct QueryJobHandleContext {
 /// Metadata for an archive in a dataset.
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct ArchiveMetadata {
-    /// The archive's ID.
-    id: ArchiveId,
+    /// The archive's UUID.
+    uuid: ArchiveUuid,
 
     /// The archive's dataset.
     dataset: DatasetName,
