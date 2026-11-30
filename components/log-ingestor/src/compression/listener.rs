@@ -11,11 +11,102 @@ use crate::compression::Buffer;
 use crate::compression::BufferSubmitter;
 use crate::compression::CompressionBufferEntry;
 
+/// Represents a listener that accepts [`CompressionBufferEntry`] values from multiple senders and
+/// buffers them for submission.
+pub struct Listener {
+    sender: mpsc::Sender<Vec<CompressionBufferEntry>>,
+    cancel_token: CancellationToken,
+    handle: tokio::task::JoinHandle<Result<()>>,
+}
+
+impl Listener {
+    /// Creates and spawns a new [`Listener`] backed by a [`ListenerTask`].
+    ///
+    /// This function spawns a [`ListenerTask`]. The spawned task will buffer incoming
+    /// [`CompressionBufferEntry`] values and call the supplied `Submitter` when either the buffer's
+    /// threshold is reached or the configured `timeout` fires.
+    ///
+    /// # Type Parameters
+    ///
+    /// * `Submitter` - A type that implements the [`BufferSubmitter`] trait to submit buffered
+    ///   object metadata.
+    ///
+    /// # Returns
+    ///
+    /// A newly created instance of [`Listener`].
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if:
+    ///
+    /// * [`anyhow::Error`] if `channel_capacity` is 0, since [`mpsc::channel`] requires a positive
+    ///   capacity.
+    pub fn spawn<Submitter: BufferSubmitter + Send + 'static>(
+        buffer: Buffer<Submitter>,
+        timeout: Duration,
+        channel_capacity: usize,
+    ) -> Result<Self> {
+        if channel_capacity == 0 {
+            anyhow::bail!("channel capacity must be greater than 0");
+        }
+        let (sender, receiver) = mpsc::channel(channel_capacity);
+        let task = ListenerTask {
+            buffer,
+            timeout,
+            receiver,
+        };
+        let cancel_token = CancellationToken::new();
+        let child_cancel_token = cancel_token.clone();
+        let handle = tokio::spawn(async move {
+            task.run(child_cancel_token).await.inspect_err(|err| {
+                tracing::error!(error = ? err, "Listener task execution failed.");
+            })
+        });
+
+        Ok(Self {
+            sender,
+            cancel_token,
+            handle,
+        })
+    }
+
+    /// Shuts down the listener and waits for the underlying task to complete.
+    pub async fn shutdown_and_join(self) {
+        self.cancel_token.cancel();
+        match self.handle.await {
+            Ok(Ok(())) => {
+                tracing::info!("Listener shutdown successfully.");
+            }
+            Ok(Err(_)) => {
+                // We don't need to log the error here because the underlying coroutine will log it.
+                tracing::warn!("Listener shutdown with an error.");
+            }
+            Err(err) => {
+                tracing::warn!(error = ? err, "Listener panicked.");
+            }
+        }
+    }
+
+    /// # Returns
+    /// A new `mpsc::Sender<Vec<CompressionBufferEntry>>` that can be used to send
+    /// [`CompressionBufferEntry`] values to this listener.
+    ///
+    /// The returned sender is a cheap clone of the listener's internal channel sender. It can be
+    /// freely cloned and moved to other tasks; multiple senders may concurrently send to the same
+    /// listener. Messages sent by a single sender preserve order; messages from different senders
+    /// are interleaved in the order they are received by the runtime.
+    #[must_use]
+    pub fn get_new_sender(&self) -> mpsc::Sender<Vec<CompressionBufferEntry>> {
+        self.sender.clone()
+    }
+}
+
 /// Represents a listener task that buffers incoming [`CompressionBufferEntry`] values and submits
 /// when a certain size threshold is reached or on timeout.
 ///
 /// # Type Parameters
-/// * `Submitter`: A type that implements the [`BufferSubmitter`] trait.
+///
+/// * `Submitter` - A type that implements the [`BufferSubmitter`] trait.
 struct ListenerTask<Submitter: BufferSubmitter> {
     buffer: Buffer<Submitter>,
     timeout: Duration,
@@ -96,95 +187,5 @@ impl<Submitter: BufferSubmitter + Send + 'static> ListenerTask<Submitter> {
                 }
             }
         }
-    }
-}
-
-/// Represents a listener that accepts [`CompressionBufferEntry`] values from multiple senders and
-/// buffers them for submission.
-pub struct Listener {
-    sender: mpsc::Sender<Vec<CompressionBufferEntry>>,
-    cancel_token: CancellationToken,
-    handle: tokio::task::JoinHandle<Result<()>>,
-}
-
-impl Listener {
-    /// Creates and spawns a new [`Listener`] backed by a [`ListenerTask`].
-    ///
-    /// This function spawns a [`ListenerTask`]. The spawned task will buffer incoming
-    /// [`CompressionBufferEntry`] values and call the supplied `Submitter` when either the buffer's
-    /// threshold is reached or the configured `timeout` fires.
-    ///
-    /// # Type parameters
-    ///
-    /// * [`Submitter`]: A type that implements the [`BufferSubmitter`] trait to submit buffered
-    ///   object metadata.
-    ///
-    /// # Returns
-    ///
-    /// A newly created instance of [`Listener`].
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if:
-    ///
-    /// * [`anyhow::Error`] if `channel_capacity` is 0, since [`mpsc::channel`] requires a positive
-    ///   capacity.
-    pub fn spawn<Submitter: BufferSubmitter + Send + 'static>(
-        buffer: Buffer<Submitter>,
-        timeout: Duration,
-        channel_capacity: usize,
-    ) -> Result<Self> {
-        if channel_capacity == 0 {
-            anyhow::bail!("channel capacity must be greater than 0");
-        }
-        let (sender, receiver) = mpsc::channel(channel_capacity);
-        let task = ListenerTask {
-            buffer,
-            timeout,
-            receiver,
-        };
-        let cancel_token = CancellationToken::new();
-        let child_cancel_token = cancel_token.clone();
-        let handle = tokio::spawn(async move {
-            task.run(child_cancel_token).await.inspect_err(|err| {
-                tracing::error!(error = ? err, "Listener task execution failed.");
-            })
-        });
-
-        Ok(Self {
-            sender,
-            cancel_token,
-            handle,
-        })
-    }
-
-    /// Shuts down the listener and waits for the underlying task to complete.
-    pub async fn shutdown_and_join(self) {
-        self.cancel_token.cancel();
-        match self.handle.await {
-            Ok(Ok(())) => {
-                tracing::info!("Listener shutdown successfully.");
-            }
-            Ok(Err(_)) => {
-                // We don't need to log the error here because the underlying coroutine will log it.
-                tracing::warn!("Listener shutdown with an error.");
-            }
-            Err(err) => {
-                tracing::warn!(error = ? err, "Listener panicked.");
-            }
-        }
-    }
-
-    /// # Returns
-    /// A new `mpsc::Sender<Vec<CompressionBufferEntry>>` that can be used to send
-    /// [`CompressionBufferEntry`] values to this listener.
-    ///
-    /// The returned sender is a cheap clone of the listener's internal channel sender. It can be
-    /// freely cloned and moved to other tasks; multiple senders may concurrently send to the same
-    /// listener. Messages sent by a single sender preserve order; messages from different senders
-    /// are interleaved in the order they are received by the runtime.
-    #[must_use]
-    pub fn get_new_sender(&self) -> mpsc::Sender<Vec<CompressionBufferEntry>> {
-        self.sender.clone()
     }
 }
