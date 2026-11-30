@@ -119,7 +119,7 @@ impl WebuiClient {
                 .get();
             let job_config = ExtractJsonJobConfig {
                 dataset: extraction.dataset,
-                archive_uuid: extraction.archive_uuid,
+                archive_id: extraction.archive_uuid,
                 target_chunk_size: Some(self.config.stream_output.target_uncompressed_size.get()),
             };
             tokio::time::timeout(

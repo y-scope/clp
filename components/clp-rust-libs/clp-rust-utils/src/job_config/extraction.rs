@@ -23,9 +23,7 @@ pub struct ExtractIrJobConfig {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct ExtractJsonJobConfig {
     pub dataset: DatasetName,
-    // The extraction job scheduler reads the archive's UUID as `archive_id`.
-    #[serde(rename = "archive_id")]
     #[serde_as(as = "DisplayFromStr")]
-    pub archive_uuid: ArchiveUuid,
+    pub archive_id: ArchiveUuid,
     pub target_chunk_size: Option<u64>,
 }
