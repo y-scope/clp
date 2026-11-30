@@ -13,11 +13,59 @@ use sqlx::error::BoxDynError;
 use sqlx::mysql::MySqlTypeInfo;
 use sqlx::mysql::MySqlValueRef;
 
-/// An archive's UUID. External storage keys and database values use its canonical text form.
+/// The 16 bytes of a UUID.
+pub type UuidBytes = uuid::Bytes;
+
+/// An archive's ID in the metadata database (`clp_archives.id`).
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(transparent)]
+pub struct ArchiveId {
+    value: u64,
+}
+
+crate::impl_sqlx_type!(ArchiveId => u64);
+
+impl sqlx::Encode<'_, MySql> for ArchiveId {
+    fn encode_by_ref(&self, buf: &mut Vec<u8>) -> Result<IsNull, BoxDynError> {
+        <u64 as sqlx::Encode<MySql>>::encode_by_ref(&self.value, buf)
+    }
+}
+
+impl<'decode> sqlx::Decode<'decode, MySql> for ArchiveId {
+    fn decode(value: MySqlValueRef<'decode>) -> Result<Self, BoxDynError> {
+        Ok(Self {
+            value: <u64 as sqlx::Decode<MySql>>::decode(value)?,
+        })
+    }
+}
+
+/// An archive's UUID. External storage keys and its [`sqlx`] encoding use its canonical text form.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[serde(transparent)]
 pub struct ArchiveUuid {
     value: uuid::Uuid,
+}
+
+impl ArchiveUuid {
+    /// Factory function.
+    ///
+    /// # Returns
+    ///
+    /// The archive UUID made of `bytes`.
+    #[must_use]
+    pub const fn from_bytes(bytes: UuidBytes) -> Self {
+        Self {
+            value: uuid::Uuid::from_bytes(bytes),
+        }
+    }
+
+    /// # Returns
+    ///
+    /// The 16 bytes of the archive UUID.
+    #[must_use]
+    pub const fn as_bytes(&self) -> &UuidBytes {
+        self.value.as_bytes()
+    }
 }
 
 impl FromStr for ArchiveUuid {
@@ -78,6 +126,29 @@ impl<'decode> sqlx::Decode<'decode, MySql> for ArchiveUuid {
 pub struct ParseArchiveUuidError {
     value: String,
     source: uuid::Error,
+}
+
+/// A dataset's ID in the metadata database (`clp_datasets.id`).
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(transparent)]
+pub struct DatasetId {
+    value: u16,
+}
+
+crate::impl_sqlx_type!(DatasetId => u16);
+
+impl sqlx::Encode<'_, MySql> for DatasetId {
+    fn encode_by_ref(&self, buf: &mut Vec<u8>) -> Result<IsNull, BoxDynError> {
+        <u16 as sqlx::Encode<MySql>>::encode_by_ref(&self.value, buf)
+    }
+}
+
+impl<'decode> sqlx::Decode<'decode, MySql> for DatasetId {
+    fn decode(value: MySqlValueRef<'decode>) -> Result<Self, BoxDynError> {
+        Ok(Self {
+            value: <u16 as sqlx::Decode<MySql>>::decode(value)?,
+        })
+    }
 }
 
 /// The token that identifies a session to the query tasks streaming results to it.
@@ -247,6 +318,24 @@ mod tests {
         assert!(!<ArchiveUuid as sqlx::Type<sqlx::MySql>>::compatible(
             &<[u8] as sqlx::Type<sqlx::MySql>>::type_info()
         ));
+    }
+
+    #[test]
+    fn archive_uuid_converts_to_and_from_its_bytes_in_text_order() -> anyhow::Result<()> {
+        const ARCHIVE_UUID: &str = "018e90e5-8b2a-4a61-a2fc-cac799936caf";
+        const ARCHIVE_UUID_BYTES: UuidBytes = [
+            0x01, 0x8e, 0x90, 0xe5, 0x8b, 0x2a, 0x4a, 0x61, 0xa2, 0xfc, 0xca, 0xc7, 0x99, 0x93,
+            0x6c, 0xaf,
+        ];
+        assert_eq!(
+            ArchiveUuid::from_bytes(ARCHIVE_UUID_BYTES).to_string(),
+            ARCHIVE_UUID
+        );
+        assert_eq!(
+            ARCHIVE_UUID.parse::<ArchiveUuid>()?.as_bytes(),
+            &ARCHIVE_UUID_BYTES
+        );
+        Ok(())
     }
 
     #[test]

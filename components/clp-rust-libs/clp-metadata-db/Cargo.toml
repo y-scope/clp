@@ -1,0 +1,18 @@
+[package]
+name = "clp-metadata-db"
+version = { workspace = true }
+edition = { workspace = true }
+
+[lib]
+name = "clp_metadata_db"
+path = "src/lib.rs"
+
+[dependencies]
+clp-rust-utils = { workspace = true }
+serde = { workspace = true }
+sqlx = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+anyhow = { workspace = true }
+serde_json = { workspace = true }
