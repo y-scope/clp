@@ -64,9 +64,9 @@ pub enum ClientError {
     #[error("extraction job {0} not found in the query jobs table")]
     ExtractionJobNotFound(u64),
 
-    #[error("log event {log_event_idx} not found in the stream files of archive {archive_uuid}")]
+    #[error("log event {log_event_idx} not found in the stream files of archive {archive_id}")]
     LogEventNotFound {
-        archive_uuid: ArchiveUuid,
+        archive_id: ArchiveUuid,
         log_event_idx: u64,
     },
 
