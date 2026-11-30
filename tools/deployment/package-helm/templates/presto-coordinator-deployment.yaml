@@ -16,6 +16,7 @@ spec:
   template:
     metadata:
       annotations:
+        checksum/presto-catalog: {{ include "clp.prestoCoordinatorCatalog" . | sha256sum | quote }}
         checksum/presto-config: {{ list
           (pick .Values.clpConfig.presto "coordinator" "split_filter")
           (dig "worker" "preferred_output_batch_rows" nil .Values.clpConfig.presto)
@@ -105,8 +106,8 @@ spec:
             httpGet: *presto-coordinator-health-check
       volumes:
         - name: "presto-catalog"
-          configMap:
-            name: {{ include "clp.fullname" . }}-config
+          secret:
+            secretName: {{ include "clp.fullname" . }}-presto-catalog
             items:
               - key: "presto-coordinator-catalog-clp.properties"
                 path: "clp.properties"

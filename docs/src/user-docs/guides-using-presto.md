@@ -131,6 +131,30 @@ must leave room for this memory in addition to the memory that Presto tracks, wh
 `clpConfig.presto.worker.system_memory_gb` caps. Lower values use less memory, but queries wait
 longer in the queue and scan fewer archives in parallel.
 
+### Archives on S3
+
+When archives are stored on S3 (`global.archiveOutputStorageType: "s3"`), Presto workers read them
+using the archive output's `aws_authentication` setting, whose `type` must be one of:
+
+* `credentials`: The workers use the configured access key.
+* `default`: The workers get credentials from the AWS default credential provider chain. For
+  example, on Amazon EKS, you can give CLP's pods an [IAM role for their service account][irsa]
+  (IRSA) by annotating it:
+
+  ```yaml
+  serviceAccount:
+    annotations:
+      eks.amazonaws.com/role-arn: "arn:aws:iam::<account-id>:role/<role-name>"
+  ```
+
+  The role needs permission to read the archives (`s3:GetObject`).
+
+:::{note}
+`default` authentication requires a CLP Presto connector that supports it. The chart's default
+connector doesn't yet, so until it does, set `image.clpConnector` to a connector installer image
+that does.
+:::
+
 ### Images
 
 The chart runs Presto coordinator and worker images that don't include CLP's connector, and installs
@@ -368,6 +392,7 @@ These limitations will be addressed in a future release of the Presto integratio
 [clp-releases]: https://github.com/y-scope/clp/releases
 [docker-compose]: https://docs.docker.com/compose/install/
 [Docker]: https://docs.docker.com/engine/install/
+[irsa]: https://docs.aws.amazon.com/eks/latest/userguide/iam-roles-for-service-accounts.html
 [k8s-deployment]: guides-k8s-deployment.md
 [k8s-scheduling]: guides-k8s-deployment.md#component-scheduling
 [postgresql]: https://zenodo.org/records/10516401
