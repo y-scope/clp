@@ -311,7 +311,7 @@ mod tests {
     use clp_rust_utils::job_config::ResultsCacheOutput;
     use clp_rust_utils::job_config::SearchQuery;
     use clp_rust_utils::job_config::TimeRange;
-    use clp_rust_utils::types::ArchiveId;
+    use clp_rust_utils::types::ArchiveUuid;
     use clp_rust_utils::types::non_empty_string::ExpectedNonEmpty;
     use non_empty_string::NonEmptyString;
     use spider_client::error::ClientError;
@@ -339,7 +339,7 @@ mod tests {
     struct CheckingSubmitter {
         config: QueryJobConfig,
         dataset: DatasetName,
-        archive_id: ArchiveId,
+        archive_uuid: ArchiveUuid,
         policy: ExecutionPolicy,
     }
 
@@ -359,7 +359,7 @@ mod tests {
             assert_eq!(task.get_execution_policy(), &self.policy);
 
             let payloads = input.clone().into_positional_inputs(identity);
-            let [query_job_id, query, dataset, archive_id, output] = payloads.as_slice() else {
+            let [query_job_id, query, dataset, archive_uuid, output] = payloads.as_slice() else {
                 panic!(
                     "expected five positional search task inputs, got {}",
                     payloads.len()
@@ -378,8 +378,8 @@ mod tests {
                 self.dataset
             );
             assert_eq!(
-                rmp_serde::from_slice::<ArchiveId>(archive_id).expect("decode archive ID"),
-                self.archive_id
+                rmp_serde::from_slice::<ArchiveUuid>(archive_uuid).expect("decode archive UUID"),
+                self.archive_uuid
             );
             assert_eq!(
                 rmp_serde::from_slice::<QueryOutput>(output).expect("decode query output"),
@@ -405,9 +405,9 @@ mod tests {
     #[tokio::test]
     async fn submit_passes_search_graph_and_inputs_and_forwards_registration_error() {
         let archive = ArchiveMetadata {
-            id: "00000000-0000-0000-0000-000000000001"
+            uuid: "00000000-0000-0000-0000-000000000001"
                 .parse()
-                .expect("the fixture archive ID is a valid UUID"),
+                .expect("the fixture archive UUID is valid"),
             dataset: DatasetName::default(),
             uncompressed_size: 1,
             end_timestamp: 0,
@@ -432,7 +432,7 @@ mod tests {
         let submitter = CheckingSubmitter {
             config: config.clone(),
             dataset: archive.dataset.clone(),
-            archive_id: archive.id,
+            archive_uuid: archive.uuid,
             policy: policy.clone(),
         };
 
