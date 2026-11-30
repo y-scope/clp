@@ -94,8 +94,8 @@ pub enum Frame {
 }
 
 impl Frame {
-    /// Decodes a frame from the front of `buffer`, consuming its bytes. The number of fields of
-    /// the frame's array tells a result from a trailer.
+    /// Decodes a frame from the front of `buffer`, consuming its bytes. The number of fields of the
+    /// frame's array tells a result from a trailer.
     ///
     /// # Returns
     ///
@@ -283,6 +283,11 @@ fn check_num_fields(num_fields: u32, expected: u32) -> Result<(), DecodeError> {
 
 /// Reads a msgpack string of at most `max_len` bytes, replacing each invalid UTF-8 sequence with
 /// U+FFFD.
+///
+/// # Type Parameters
+///
+/// * `'buffer` - The lifetime of the buffer that `reader` reads from and the returned string may
+///   borrow.
 ///
 /// # Returns
 ///

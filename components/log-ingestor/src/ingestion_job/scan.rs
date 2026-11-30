@@ -3,8 +3,8 @@ use aws_sdk_s3::Client;
 use clp_rust_utils::s3::ObjectMetadata;
 use non_empty_string::NonEmptyString;
 
-/// Scans all objects under the given S3 prefix using continuation tokens and invokes a callback
-/// for each non-empty scanned page.
+/// Scans all objects under the given S3 prefix using continuation tokens and invokes a callback for
+/// each non-empty scanned page.
 ///
 /// This function applies the following filters to the S3 objects:
 /// * Entries with a missing key or size are skipped.
@@ -13,7 +13,7 @@ use non_empty_string::NonEmptyString;
 ///
 /// # Type Parameters
 ///
-/// * [`CallbackType`]: The type of the async callback invoked once per non-empty scanned page of
+/// * `CallbackType` - The type of the async callback invoked once per non-empty scanned page of
 ///   object metadata. It must return (`should_continue_scanning`, `last_processed_key`), where:
 ///   * `should_continue_scanning` indicates whether the scanning should proceed.
 ///   * `last_processed_key` is the last key processed by the callback.
