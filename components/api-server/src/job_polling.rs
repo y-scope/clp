@@ -13,14 +13,9 @@ use crate::error::ClientError;
 /// Reads a job's status immediately, then polls with backoff until `evaluate_status` returns
 /// [`ControlFlow::Break`].
 ///
-/// # Type Parameters
-///
-/// * `OutputType` - The type of the value returned on success.
-/// * `ReadFutureType` - The future type returned by `read_status`.
-///
 /// # Returns
 ///
-/// The value in the result carried by [`ControlFlow::Break`] on success.
+/// The status that `evaluate_status` stopped polling on, on success.
 ///
 /// # Errors
 ///
@@ -34,22 +29,19 @@ use crate::error::ClientError;
 ///
 /// Dropping the future stops polling and drops any in-progress read future. It does not undo work
 /// already performed by the callbacks.
-pub async fn wait_for_status<
-    OutputType,
-    ReadFutureType: Future<Output = Result<Option<QueryJobStatus>, clp_rust_utils::Error>> + Send,
->(
+pub async fn wait_for_status(
     config: &QueryJobPollingConfig,
-    mut read_status: impl FnMut() -> ReadFutureType,
+    mut read_status: impl AsyncFnMut() -> Result<Option<QueryJobStatus>, clp_rust_utils::Error>,
     job_not_found: impl FnOnce() -> ClientError,
-    mut evaluate_status: impl FnMut(QueryJobStatus) -> ControlFlow<Result<OutputType, ClientError>>,
-) -> Result<OutputType, ClientError> {
+    mut evaluate_status: impl FnMut(QueryJobStatus) -> ControlFlow<Result<(), ClientError>>,
+) -> Result<QueryJobStatus, ClientError> {
     let mut backoff = Backoff::new(config);
     loop {
         let Some(status) = read_status().await? else {
             return Err(job_not_found());
         };
         if let ControlFlow::Break(result) = evaluate_status(status) {
-            return result;
+            return result.map(|()| status);
         }
         tokio::time::sleep(backoff.next_delay()).await;
     }
