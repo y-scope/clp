@@ -21,7 +21,7 @@ use clp_rust_utils::clp_config::package::config::SpiderTaskExecutorConfig;
 use clp_rust_utils::clp_config::package::config::StorageEngine;
 use clp_rust_utils::clp_config::package::config::StreamOutputStorage;
 use clp_rust_utils::task_io::extraction::ExtractTaskInput;
-use clp_rust_utils::types::ArchiveId;
+use clp_rust_utils::types::ArchiveUuid;
 use mongodb::Client;
 use mongodb::Collection;
 use mongodb::Namespace;
@@ -79,7 +79,7 @@ pub(super) fn extract(
     let batch = {
         let paths = run_clp_s_extract(runtime, clp_home, config, input, &staging_path)?;
         reject_unordered_output(&staging_path)?;
-        ChunkBatch::parse(&staging_path, input.archive_id, &paths)?
+        ChunkBatch::parse(&staging_path, input.archive_uuid, &paths)?
     };
     if batch.chunks.is_empty() {
         return Ok(());
@@ -118,7 +118,7 @@ struct Chunk {
 /// * `'staging_path` - The lifetime of the borrowed staging directory path.
 #[derive(Debug)]
 struct ChunkBatch<'staging_path> {
-    archive_id: ArchiveId,
+    archive_uuid: ArchiveUuid,
     chunks: Vec<Chunk>,
     staging_path: &'staging_path Path,
 }
@@ -136,15 +136,15 @@ impl<'staging_path> ChunkBatch<'staging_path> {
     ///
     /// * [`anyhow::Error`] if:
     ///   * A path is not the exact path of a file directly under `staging_path`.
-    ///   * A filename does not match the archive ID and chunk naming format.
+    ///   * A filename does not match the archive UUID and chunk naming format.
     ///   * The ranges do not form a contiguous sequence of positive-length ranges from index zero.
     /// * Forwards [`parse_chunk_index`]'s return values on failure.
     fn parse(
         staging_path: &'staging_path Path,
-        archive_id: ArchiveId,
+        archive_uuid: ArchiveUuid,
         paths: &[PathBuf],
     ) -> anyhow::Result<Self> {
-        let prefix = format!("{archive_id}_");
+        let prefix = format!("{archive_uuid}_");
         let mut chunks = Vec::with_capacity(paths.len());
         let mut expected_begin = 0;
         for (index, path) in paths.iter().enumerate() {
@@ -179,7 +179,7 @@ impl<'staging_path> ChunkBatch<'staging_path> {
             expected_begin = end_msg_ix;
         }
         Ok(Self {
-            archive_id,
+            archive_uuid,
             chunks,
             staging_path,
         })
@@ -192,7 +192,7 @@ impl<'staging_path> ChunkBatch<'staging_path> {
         &self,
         namespace: Namespace,
     ) -> impl Iterator<Item = ReplaceOneModel> + '_ {
-        let archive_id = self.archive_id.to_string();
+        let archive_uuid = self.archive_uuid.to_string();
         self.chunks.iter().map(move |chunk| {
             ReplaceOneModel::builder()
                 .namespace(namespace.clone())
@@ -200,7 +200,7 @@ impl<'staging_path> ChunkBatch<'staging_path> {
                 .replacement(doc! {
                     "_id": &chunk.filename,
                     "path": &chunk.filename,
-                    "stream_id": &archive_id,
+                    "stream_id": &archive_uuid,
                     "begin_msg_ix": chunk.begin_msg_ix,
                     "end_msg_ix": chunk.end_msg_ix,
                     "is_last_chunk": chunk.is_last,
@@ -449,8 +449,13 @@ fn run_clp_s_extract(
         "the clp-s extraction task requires the `clp-s` storage engine"
     );
 
-    let archive_descriptor =
-        ArchiveDescriptor::resolve(runtime, clp_home, config, &input.dataset, input.archive_id)?;
+    let archive_descriptor = ArchiveDescriptor::resolve(
+        runtime,
+        clp_home,
+        config,
+        &input.dataset,
+        input.archive_uuid,
+    )?;
     let clp_s_bin = clp_binary_path(clp_home, "clp-s");
     let mut command = build_clp_s_extract_command(
         &clp_s_bin,
@@ -644,7 +649,7 @@ mod tests {
     use clp_rust_utils::clp_config::package::config::StreamOutputStorage;
     use clp_rust_utils::dataset::DatasetName;
     use clp_rust_utils::task_io::extraction::ExtractTaskInput;
-    use clp_rust_utils::types::ArchiveId;
+    use clp_rust_utils::types::ArchiveUuid;
     use mongodb::Namespace;
     use mongodb::bson::doc;
 
@@ -661,7 +666,7 @@ mod tests {
     use crate::task::query::archive_input::ArchiveDescriptor;
     use crate::task::query::archive_input::base_s3_config;
 
-    const ARCHIVE_ID: &str = "018e90e5-8b2a-4a61-a2fc-cac799936caf";
+    const ARCHIVE_UUID: &str = "018e90e5-8b2a-4a61-a2fc-cac799936caf";
 
     /// A stream of repeated records backed by one borrowed record.
     ///
@@ -708,7 +713,7 @@ mod tests {
         }
 
         let staging_path = Path::new("/staging");
-        let archive_id = ARCHIVE_ID.parse()?;
+        let archive_uuid = ARCHIVE_UUID.parse()?;
         let namespace = Namespace::new("db", "streams");
         let cases: &[&[(i64, i64, ChunkPosition)]] = &[
             &[(0, 7, Last)],
@@ -718,13 +723,13 @@ mod tests {
         for &expected in cases {
             let filenames: Vec<_> = expected
                 .iter()
-                .map(|(begin, end, _)| format!("{ARCHIVE_ID}_{begin}_{end}.jsonl"))
+                .map(|(begin, end, _)| format!("{ARCHIVE_UUID}_{begin}_{end}.jsonl"))
                 .collect();
             let paths: Vec<_> = filenames
                 .iter()
                 .map(|filename| staging_path.join(filename))
                 .collect();
-            let batch = ChunkBatch::parse(staging_path, archive_id, &paths)?;
+            let batch = ChunkBatch::parse(staging_path, archive_uuid, &paths)?;
             let operations: Vec<_> = batch.replacement_models(namespace.clone()).collect();
             assert_eq!(operations.len(), expected.len());
             for ((filename, (begin, end, position)), operation) in
@@ -738,7 +743,7 @@ mod tests {
                     doc! {
                         "_id": filename,
                         "path": filename,
-                        "stream_id": ARCHIVE_ID,
+                        "stream_id": ARCHIVE_UUID,
                         "begin_msg_ix": *begin,
                         "end_msg_ix": *end,
                         "is_last_chunk": matches!(position, Last),
@@ -752,16 +757,16 @@ mod tests {
     #[test]
     fn chunk_batch_parse_rejects_malformed_chunk_paths() {
         let staging_path = Path::new("/staging");
-        let archive_id = ARCHIVE_ID
+        let archive_uuid = ARCHIVE_UUID
             .parse()
-            .expect("the fixture has a valid archive ID");
+            .expect("the fixture has a valid archive UUID");
         let assert_rejected = |path, expected_error| {
-            let error = ChunkBatch::parse(staging_path, archive_id, &[path])
+            let error = ChunkBatch::parse(staging_path, archive_uuid, &[path])
                 .expect_err("a malformed chunk path should be rejected");
             assert_eq!(error.to_string(), expected_error);
         };
 
-        let filename = format!("{ARCHIVE_ID}_0_1.jsonl");
+        let filename = format!("{ARCHIVE_UUID}_0_1.jsonl");
         for path in [
             PathBuf::from(&filename),
             Path::new("/other").join(&filename),
@@ -779,7 +784,7 @@ mod tests {
 
         for filename in [
             "68243977-37d6-46e1-a02d-7d0f08b04f70_0_1.jsonl".to_owned(),
-            format!("{ARCHIVE_ID}_0_1.json"),
+            format!("{ARCHIVE_UUID}_0_1.json"),
         ] {
             assert_rejected(
                 staging_path.join(&filename),
@@ -795,7 +800,7 @@ mod tests {
             ("0_01", "01"),
             ("0_9223372036854775808", "9223372036854775808"),
         ] {
-            let filename = format!("{ARCHIVE_ID}_{range}.jsonl");
+            let filename = format!("{ARCHIVE_UUID}_{range}.jsonl");
             assert_rejected(
                 staging_path.join(&filename),
                 format!(
@@ -814,9 +819,9 @@ mod tests {
         }
 
         let staging_path = Path::new("/staging");
-        let archive_id = ARCHIVE_ID
+        let archive_uuid = ARCHIVE_UUID
             .parse()
-            .expect("the fixture has a valid archive ID");
+            .expect("the fixture has a valid archive UUID");
         for case in [
             Case {
                 ranges: ["1_2", "2_3"],
@@ -851,11 +856,11 @@ mod tests {
         ] {
             let filenames = case
                 .ranges
-                .map(|range| format!("{ARCHIVE_ID}_{range}.jsonl"));
+                .map(|range| format!("{ARCHIVE_UUID}_{range}.jsonl"));
             let paths = filenames
                 .each_ref()
                 .map(|filename| staging_path.join(filename));
-            let error = ChunkBatch::parse(staging_path, archive_id, &paths)
+            let error = ChunkBatch::parse(staging_path, archive_uuid, &paths)
                 .expect_err("invalid chunk ranges should be rejected");
             assert_eq!(
                 error.to_string(),
@@ -870,7 +875,7 @@ mod tests {
     #[test]
     fn chunk_batch_parse_accepts_an_empty_ordered_stream() -> anyhow::Result<()> {
         assert_eq!(
-            ChunkBatch::parse(Path::new("/staging"), ARCHIVE_ID.parse()?, &[])?.chunks,
+            ChunkBatch::parse(Path::new("/staging"), ARCHIVE_UUID.parse()?, &[])?.chunks,
             []
         );
         Ok(())
@@ -878,7 +883,7 @@ mod tests {
 
     #[test]
     fn extract_validates_the_results_cache_only_when_ordered_chunks_exist() -> anyhow::Result<()> {
-        let filename = format!("{ARCHIVE_ID}_0_1.jsonl");
+        let filename = format!("{ARCHIVE_UUID}_0_1.jsonl");
         for (body, expected_error) in [
             (":".to_owned(), None),
             (
@@ -921,7 +926,7 @@ esac"#;
             let input = ExtractTaskInput {
                 job_id: 42,
                 dataset: DatasetName::default(),
-                archive_id: ARCHIVE_ID.parse()?,
+                archive_uuid: ARCHIVE_UUID.parse()?,
                 target_chunk_size: None,
             };
             let result = extract(runtime.handle(), clp_home.path(), &config, 19, &input);
@@ -966,15 +971,15 @@ esac"#;
         fs::create_dir(&destination)?;
         let staging = tempfile::tempdir_in(&destination)?;
         let filenames = [
-            format!("{ARCHIVE_ID}_0_2.jsonl"),
-            format!("{ARCHIVE_ID}_2_5.jsonl"),
+            format!("{ARCHIVE_UUID}_0_2.jsonl"),
+            format!("{ARCHIVE_UUID}_2_5.jsonl"),
         ];
         let paths = filenames.each_ref().map(|name| staging.path().join(name));
         fs::write(destination.join(&filenames[0]), "previous attempt")?;
         for (path, filename) in paths.iter().zip(&filenames) {
             fs::write(path, filename)?;
         }
-        let batch = ChunkBatch::parse(staging.path(), ARCHIVE_ID.parse()?, &paths)?;
+        let batch = ChunkBatch::parse(staging.path(), ARCHIVE_UUID.parse()?, &paths)?;
         let runtime = tokio::runtime::Builder::new_current_thread().build()?;
         publish_files(runtime.handle(), clp_home.path(), &config, &batch)?;
 
@@ -1006,14 +1011,14 @@ esac"#;
         fs::create_dir(&destination)?;
         let staging = tempfile::tempdir_in(&destination)?;
         let filenames = [
-            format!("{ARCHIVE_ID}_0_2.jsonl"),
-            format!("{ARCHIVE_ID}_2_5.jsonl"),
+            format!("{ARCHIVE_UUID}_0_2.jsonl"),
+            format!("{ARCHIVE_UUID}_2_5.jsonl"),
         ];
         let paths = filenames.each_ref().map(|name| staging.path().join(name));
         fs::write(&paths[0], "first chunk")?;
         symlink(&paths[0], &paths[1])?;
 
-        let batch = ChunkBatch::parse(staging.path(), ARCHIVE_ID.parse()?, &paths)?;
+        let batch = ChunkBatch::parse(staging.path(), ARCHIVE_UUID.parse()?, &paths)?;
         let runtime = tokio::runtime::Builder::new_current_thread().build()?;
         let error = publish_files(runtime.handle(), clp_home.path(), &config, &batch)
             .expect_err("a symlink is not a regular staged chunk");
@@ -1035,12 +1040,12 @@ esac"#;
     }
 
     #[test]
-    fn extract_args_use_the_filesystem_archive_id_without_a_chunk_target() {
+    fn extract_args_use_the_filesystem_archive_uuid_without_a_chunk_target() {
         let descriptor = ArchiveDescriptor::Directory {
             path: PathBuf::from("/archives/ds1"),
-            archive_id: ARCHIVE_ID
+            archive_uuid: ARCHIVE_UUID
                 .parse()
-                .expect("the fixture has a valid archive ID"),
+                .expect("the fixture has a valid archive UUID"),
         };
         let command = build_clp_s_extract_command(
             Path::new("clp-s"),
@@ -1054,7 +1059,7 @@ esac"#;
                 "x",
                 "/archives/ds1",
                 "--archive-id",
-                ARCHIVE_ID,
+                ARCHIVE_UUID,
                 "/staging",
                 "--ordered",
                 "--print-ordered-chunk-stats",
@@ -1319,9 +1324,9 @@ exec sleep 30"#
             let input = ExtractTaskInput {
                 job_id: 42,
                 dataset: DatasetName::default(),
-                archive_id: ARCHIVE_ID
-                    .parse::<ArchiveId>()
-                    .expect("the fixture has a valid archive ID"),
+                archive_uuid: ARCHIVE_UUID
+                    .parse::<ArchiveUuid>()
+                    .expect("the fixture has a valid archive UUID"),
                 target_chunk_size,
             };
             let result = run_clp_s_extract(
