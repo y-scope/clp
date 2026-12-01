@@ -120,7 +120,7 @@ impl<SubmitterType: SpiderJobSubmitter> QueryJobHandle<SubmitterType> {
 
 impl<SubmitterType: SpiderJobSubmitter> JobHandle for QueryJobHandle<SubmitterType> {
     async fn run(self) -> Result<(), Error> {
-        tracing::info!(query_job_id = % self.lifecycle.job_id(), "Starting query job.");
+        tracing::info!(job_id = % self.lifecycle.job_id(), "Starting query job.");
 
         let result = async {
             let archives_to_search = self.plan().await?;
