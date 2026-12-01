@@ -2,11 +2,14 @@
 #define CLP_S_PACKEDSTREAMREADER_HPP
 
 #include <cstddef>
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
 
 #include <ystdlib/error_handling/Result.hpp>
+
+#include <clp_s/SingleFileArchiveDefs.hpp>
 
 #include "../clp/ReaderInterface.hpp"
 #include "ArchiveReaderAdaptor.hpp"
@@ -38,11 +41,25 @@ public:
         size_t uncompressed_size;
     };
 
+    struct ColumnFrameMetadata {
+        ColumnFrameMetadata(ColumnFrameEncoding encoding, size_t inflated_size, size_t stored_size)
+                : encoding(encoding),
+                  inflated_size(inflated_size),
+                  stored_size(stored_size) {}
+
+        ColumnFrameEncoding encoding;
+        size_t inflated_size;
+        size_t stored_size;
+    };
+
     /**
-     * Reads packed stream metadata from the provided compression stream. Must be invoked before
-     * reading packed streams.
+     * Reads packed stream metadata, including the frame layout of separate-column streams, from
+     * the provided compression stream. Must be invoked before reading packed streams.
      * @param decompressor an open ZstdDecompressor pointing to the packed stream metadata
      * @return A void result on success, or an error code indicating the failure:
+     * - std::errc::illegal_byte_sequence if the separate-column stream metadata is inconsistent
+     *   with the packed stream metadata.
+     * - std::errc::not_supported if a frame uses an unsupported `ColumnFrameEncoding`.
      * - Forwards `ReaderUtils::try_uint64_to_size_t`'s return values on failure.
      */
     [[nodiscard]] auto read_metadata(ZstdDecompressor& decompressor)
@@ -83,6 +100,25 @@ public:
         return m_stream_metadata.at(stream_id).uncompressed_size;
     }
 
+    /**
+     * Checks whether a packed stream stores one compression frame per column.
+     *
+     * @param stream_id
+     * @return Whether the stream stores one compression frame per column.
+     */
+    [[nodiscard]] auto is_separate_column_stream(size_t stream_id) const -> bool {
+        return m_separate_column_stream_frames.contains(stream_id);
+    }
+
+    /**
+     * Gets the number of packed streams that store one compression frame per column.
+     *
+     * @return The number of streams that store one compression frame per column.
+     */
+    [[nodiscard]] auto get_num_separate_column_streams() const -> size_t {
+        return m_separate_column_stream_frames.size();
+    }
+
 private:
     enum PackedStreamReaderState {
         Uninitialized,
@@ -92,6 +128,7 @@ private:
     };
 
     std::vector<PackedStreamMetadata> m_stream_metadata;
+    std::map<size_t, std::vector<ColumnFrameMetadata>> m_separate_column_stream_frames;
     std::shared_ptr<ArchiveReaderAdaptor> m_adaptor;
     std::unique_ptr<clp::ReaderInterface> m_packed_stream_reader;
     ZstdDecompressor m_packed_stream_decompressor;

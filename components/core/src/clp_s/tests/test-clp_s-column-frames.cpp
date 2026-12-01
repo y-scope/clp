@@ -2,18 +2,27 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <fstream>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include <nlohmann/json.hpp>
 
+#include <clp_s/ArchiveReader.hpp>
 #include <clp_s/ErrorCode.hpp>
+#include <clp_s/FileWriter.hpp>
+#include <clp_s/InputConfig.hpp>
+#include <clp_s/JsonConstructor.hpp>
 #include <clp_s/SingleFileArchiveDefs.hpp>
+#include <clp_s/ZstdCompressor.hpp>
 #include <clp_s/ZstdDecompressor.hpp>
 
 #include "clp_s_test_utils.hpp"
@@ -24,7 +33,9 @@ constexpr std::string_view cArchiveDirectory{"test-column-frames-archive"};
 constexpr std::string_view cOutputDirectory{"test-column-frames-out"};
 constexpr std::string_view cInputFileDirectory{"test_log_files"};
 constexpr std::string_view cTableMetadataFileName{"table_metadata"};
+constexpr std::string_view cTablesFileName{"0"};
 constexpr std::string_view cColumnFramesInputFile{"test_column_frames.jsonl"};
+constexpr std::string_view cNestedInputFile{"test_no_floats_sorted.jsonl"};
 constexpr size_t cLargeThreshold{1'000'000'000ULL};
 
 struct PackedStream {
@@ -227,6 +238,135 @@ auto require_valid_separate_streams(TableMetadata const& metadata) -> void {
         }
     }
 }
+
+[[nodiscard]] auto read_canonical_records(std::filesystem::path const& path)
+        -> std::multiset<std::string> {
+    std::multiset<std::string> records;
+    std::ifstream input{path};
+    REQUIRE((input.is_open()));
+    std::string line;
+    while (std::getline(input, line)) {
+        if (line.empty()) {
+            continue;
+        }
+        records.emplace(nlohmann::json::parse(line).dump());
+    }
+    return records;
+}
+
+[[nodiscard]] auto extract_archives(std::string const& archives_dir, std::string const& output_dir)
+        -> std::filesystem::path {
+    std::filesystem::create_directories(output_dir);
+
+    clp_s::JsonConstructorOption option{};
+    option.output_dir = output_dir;
+    option.ordered = false;
+    option.target_ordered_chunk_size = 0;
+    for (auto const& archive_path : get_archive_paths(archives_dir)) {
+        // Archive splitting can leave a trailing directory archive with no tables (and thus no
+        // records). Such an archive is rejected by `ArchiveReader`, so skip it here.
+        auto const tables_path{archive_path / std::string{cTablesFileName}};
+        if (std::filesystem::is_regular_file(tables_path)
+            && 0 == std::filesystem::file_size(tables_path))
+        {
+            continue;
+        }
+        option.archive_path = clp_s::Path{
+                .source = clp_s::InputSource::Filesystem,
+                .path = archive_path.string()
+        };
+        clp_s::JsonConstructor constructor{option};
+        constructor.store();
+    }
+    return std::filesystem::path{output_dir} / "original";
+}
+
+auto require_round_trip(
+        std::string const& input_file,
+        std::string const& archives_dir,
+        std::string const& output_dir
+) -> void {
+    auto const extracted_path{extract_archives(archives_dir, output_dir)};
+    auto const expected{read_canonical_records(input_file)};
+    auto const actual{read_canonical_records(extracted_path)};
+    REQUIRE((expected.size() == actual.size()));
+    REQUIRE((expected == actual));
+}
+
+/**
+ * Re-serializes the table metadata in the format described by `ArchiveWriter::store_tables`.
+ *
+ * @param archive_path
+ * @param metadata
+ */
+auto write_table_metadata(std::filesystem::path const& archive_path, TableMetadata const& metadata)
+        -> void {
+    auto const metadata_path{archive_path / std::string{cTableMetadataFileName}};
+    clp_s::FileWriter file_writer;
+    file_writer.open(metadata_path.string(), clp_s::FileWriter::OpenMode::CreateForWriting);
+    clp_s::ZstdCompressor compressor;
+    compressor.open(file_writer);
+
+    compressor.write_numeric_value(static_cast<uint64_t>(metadata.streams.size()));
+    for (auto const& stream : metadata.streams) {
+        compressor.write_numeric_value(stream.file_offset);
+        compressor.write_numeric_value(stream.uncompressed_size);
+    }
+
+    compressor.write_numeric_value(static_cast<uint64_t>(metadata.separate_streams.size()));
+    for (auto const& separate_stream : metadata.separate_streams) {
+        compressor.write_numeric_value(separate_stream.stream_id);
+        compressor.write_numeric_value(static_cast<uint64_t>(separate_stream.frames.size()));
+        for (auto const& frame : separate_stream.frames) {
+            compressor.write_numeric_value(frame.encoding);
+        }
+        for (auto const& frame : separate_stream.frames) {
+            compressor.write_numeric_value(frame.inflated_size);
+            compressor.write_numeric_value(frame.stored_size);
+        }
+    }
+
+    compressor.write_numeric_value(static_cast<uint64_t>(metadata.schema_tables.size()));
+    for (auto const& table : metadata.schema_tables) {
+        compressor.write_numeric_value(table.stream_id);
+        compressor.write_numeric_value(table.stream_offset);
+        compressor.write_numeric_value(table.schema_id);
+        compressor.write_numeric_value(table.num_messages);
+    }
+
+    compressor.close();
+    file_writer.close();
+}
+
+/**
+ * Opens an archive and reads its dictionaries and metadata, throwing if the archive is rejected.
+ *
+ * @param archive_path
+ */
+auto read_dictionaries_and_metadata(std::filesystem::path const& archive_path) -> void {
+    clp_s::ArchiveReader archive_reader{
+            clp_s::Path{.source = clp_s::InputSource::Filesystem, .path = archive_path.string()},
+            clp_s::ArchiveReader::Options{}
+    };
+    archive_reader.read_dictionaries_and_metadata();
+}
+
+/**
+ * A corruption applied to the separate-column section of valid table metadata.
+ */
+enum class MetadataCorruption : uint8_t {
+    InflatedSumMismatch,
+    StoredSumMismatch,
+    EmptyFrameMismatch,
+    StreamIdOutOfRange,
+    StreamIdsNotAscending,
+    NonZeroTableOffset,
+    SharedTableInSeparateStream,
+    DuplicateSchemaIdInSeparateStream,
+    SeparateStreamWithoutTable,
+    StreamOffsetsNotAscending,
+    UnknownFrameEncoding,
+};
 }  // namespace
 
 TEST_CASE("clp-s-column-frames-default-threshold-writes-shared-streams", "[clp-s][column-frames]") {
@@ -307,4 +447,239 @@ TEST_CASE("clp-s-column-frames-interleave-with-shared-streams", "[clp-s][column-
         REQUIRE((metadata.streams.at(idx - 1).file_offset < metadata.streams.at(idx).file_offset));
     }
     require_valid_separate_streams(metadata);
+}
+
+TEST_CASE("clp-s-column-frames-round-trip", "[clp-s][column-frames]") {
+    auto const threshold{GENERATE(size_t{0}, size_t{1})};
+    auto const record_log_order{GENERATE(true, false)};
+    auto const single_file_archive{GENERATE(true, false)};
+    auto const structurize_arrays{GENERATE(true, false)};
+    auto const min_table_size{GENERATE(size_t{1}, cDefaultTestMinTableSize)};
+    CAPTURE(threshold, record_log_order, single_file_archive, structurize_arrays, min_table_size);
+
+    TestOutputCleaner const test_cleanup{
+            {std::string{cArchiveDirectory}, std::string{cOutputDirectory}}
+    };
+    auto const input_file{get_test_input_local_path(cColumnFramesInputFile)};
+    REQUIRE_NOTHROW(
+            std::ignore = compress_archive(
+                    input_file,
+                    std::string{cArchiveDirectory},
+                    std::nullopt,
+                    false,
+                    single_file_archive,
+                    structurize_arrays,
+                    std::nullopt,
+                    std::nullopt,
+                    threshold,
+                    min_table_size,
+                    record_log_order
+            )
+    );
+    require_round_trip(input_file, std::string{cArchiveDirectory}, std::string{cOutputDirectory});
+}
+
+TEST_CASE("clp-s-column-frames-archive-splitting", "[clp-s][column-frames]") {
+    TestOutputCleaner const test_cleanup{
+            {std::string{cArchiveDirectory}, std::string{cOutputDirectory}}
+    };
+    auto const input_file{get_test_input_local_path(cColumnFramesInputFile)};
+    REQUIRE_NOTHROW(
+            std::ignore = compress_archive(
+                    input_file,
+                    std::string{cArchiveDirectory},
+                    std::nullopt,
+                    false,
+                    false,
+                    false,
+                    std::nullopt,
+                    512,
+                    1
+            )
+    );
+    REQUIRE((1 < get_archive_paths(std::string{cArchiveDirectory}).size()));
+    require_round_trip(input_file, std::string{cArchiveDirectory}, std::string{cOutputDirectory});
+}
+
+TEST_CASE("clp-s-column-frames-nested-input", "[clp-s][column-frames]") {
+    auto const structurize_arrays{GENERATE(true, false)};
+    CAPTURE(structurize_arrays);
+
+    TestOutputCleaner const test_cleanup{
+            {std::string{cArchiveDirectory}, std::string{cOutputDirectory}}
+    };
+    auto const input_file{get_test_input_local_path(cNestedInputFile)};
+    REQUIRE_NOTHROW(
+            std::ignore = compress_archive(
+                    input_file,
+                    std::string{cArchiveDirectory},
+                    std::nullopt,
+                    false,
+                    false,
+                    structurize_arrays,
+                    std::nullopt,
+                    std::nullopt,
+                    1
+            )
+    );
+    auto const archive_paths{get_archive_paths(std::string{cArchiveDirectory})};
+    REQUIRE((1 == archive_paths.size()));
+    auto const metadata{read_table_metadata(archive_paths.front())};
+    REQUIRE_FALSE(metadata.separate_streams.empty());
+    require_valid_separate_streams(metadata);
+    require_round_trip(input_file, std::string{cArchiveDirectory}, std::string{cOutputDirectory});
+}
+
+TEST_CASE("clp-s-column-frames-reader-rejects-invalid-metadata", "[clp-s][column-frames]") {
+    auto const corruption{GENERATE(
+            MetadataCorruption::InflatedSumMismatch,
+            MetadataCorruption::StoredSumMismatch,
+            MetadataCorruption::EmptyFrameMismatch,
+            MetadataCorruption::StreamIdOutOfRange,
+            MetadataCorruption::StreamIdsNotAscending,
+            MetadataCorruption::NonZeroTableOffset,
+            MetadataCorruption::SharedTableInSeparateStream,
+            MetadataCorruption::DuplicateSchemaIdInSeparateStream,
+            MetadataCorruption::SeparateStreamWithoutTable,
+            MetadataCorruption::StreamOffsetsNotAscending,
+            MetadataCorruption::UnknownFrameEncoding
+    )};
+    CAPTURE(static_cast<int>(corruption));
+
+    TestOutputCleaner const test_cleanup{
+            {std::string{cArchiveDirectory}, std::string{cOutputDirectory}}
+    };
+    auto const input_file{get_test_input_local_path(cColumnFramesInputFile)};
+    // Disabling log order leaves the fixture with two multi-column tables (the separate-column
+    // streams) and a shared stream holding the single-column tables, interleaved between them.
+    REQUIRE_NOTHROW(
+            std::ignore = compress_archive(
+                    input_file,
+                    std::string{cArchiveDirectory},
+                    std::nullopt,
+                    false,
+                    false,
+                    false,
+                    std::nullopt,
+                    std::nullopt,
+                    1,
+                    std::nullopt,
+                    false
+            )
+    );
+    auto const archive_paths{get_archive_paths(std::string{cArchiveDirectory})};
+    REQUIRE((1 == archive_paths.size()));
+    auto const& archive_path{archive_paths.front()};
+    auto metadata{read_table_metadata(archive_path)};
+    REQUIRE((2 == metadata.separate_streams.size()));
+    REQUIRE((2 <= metadata.separate_streams.at(0).frames.size()));
+
+    // Sanity check: re-serializing unmodified metadata must not change how the archive reads. This
+    // ensures the corruption cases below fail because of the corruption rather than the serializer.
+    write_table_metadata(archive_path, metadata);
+    REQUIRE_NOTHROW(read_dictionaries_and_metadata(archive_path));
+
+    auto& separate_stream{metadata.separate_streams.at(0)};
+    auto const is_separate_stream = [&](uint64_t stream_id) {
+        return std::ranges::any_of(metadata.separate_streams, [&](auto const& candidate) {
+            return candidate.stream_id == stream_id;
+        });
+    };
+    switch (corruption) {
+        case MetadataCorruption::InflatedSumMismatch:
+            REQUIRE((0 < separate_stream.frames.at(0).inflated_size));
+            ++separate_stream.frames.at(0).inflated_size;
+            break;
+        case MetadataCorruption::StoredSumMismatch:
+            REQUIRE((0 < separate_stream.frames.at(0).stored_size));
+            REQUIRE((separate_stream.stream_id + 1 < metadata.streams.size()));
+            ++separate_stream.frames.at(0).stored_size;
+            break;
+        case MetadataCorruption::EmptyFrameMismatch: {
+            REQUIRE((0 < separate_stream.frames.at(0).inflated_size));
+            REQUIRE((0 != separate_stream.frames.at(0).stored_size));
+            auto const removed_inflated_size{separate_stream.frames.at(0).inflated_size};
+            separate_stream.frames.at(0).inflated_size = 0;
+            separate_stream.frames.at(1).inflated_size += removed_inflated_size;
+            break;
+        }
+        case MetadataCorruption::StreamIdOutOfRange:
+            separate_stream.stream_id = metadata.streams.size();
+            break;
+        case MetadataCorruption::StreamIdsNotAscending:
+            REQUIRE((2 == metadata.separate_streams.size()));
+            std::swap(metadata.separate_streams.at(0), metadata.separate_streams.at(1));
+            break;
+        case MetadataCorruption::NonZeroTableOffset: {
+            auto const table_it{
+                    std::ranges::find_if(metadata.schema_tables, [&](auto const& table) {
+                        return table.stream_id == separate_stream.stream_id;
+                    })
+            };
+            REQUIRE((metadata.schema_tables.end() != table_it));
+            table_it->stream_offset = 1;
+            break;
+        }
+        case MetadataCorruption::SharedTableInSeparateStream: {
+            auto const table_it{
+                    std::ranges::find_if(metadata.schema_tables, [&](auto const& table) {
+                        return false == is_separate_stream(table.stream_id)
+                               && 0 == table.stream_offset;
+                    })
+            };
+            REQUIRE((metadata.schema_tables.end() != table_it));
+            table_it->stream_id = separate_stream.stream_id;
+            break;
+        }
+        case MetadataCorruption::DuplicateSchemaIdInSeparateStream: {
+            // Duplicate a table in the first separate-column stream so that two tables share a
+            // schema ID. A check run over the schema-ID-keyed metadata map would miss this.
+            auto const duplicate_it{
+                    std::ranges::find_if(metadata.schema_tables, [&](auto const& table) {
+                        return table.stream_id == separate_stream.stream_id;
+                    })
+            };
+            REQUIRE((metadata.schema_tables.end() != duplicate_it));
+            metadata.schema_tables.emplace_back(*duplicate_it);
+            break;
+        }
+        case MetadataCorruption::SeparateStreamWithoutTable: {
+            auto const& separate_stream_to_empty{metadata.separate_streams.at(1)};
+            auto const table_it{
+                    std::ranges::find_if(metadata.schema_tables, [&](auto const& table) {
+                        return table.stream_id == separate_stream_to_empty.stream_id;
+                    })
+            };
+            REQUIRE((metadata.schema_tables.end() != table_it));
+            // Move the table to the end of a shared stream so it stays in ascending offset order
+            // and within the stream's bounds, leaving the separate-column stream with no table.
+            size_t shared_stream_id{0};
+            while (is_separate_stream(shared_stream_id)) {
+                ++shared_stream_id;
+            }
+            REQUIRE((shared_stream_id < metadata.streams.size()));
+            table_it->stream_id = shared_stream_id;
+            table_it->stream_offset = metadata.streams.at(shared_stream_id).uncompressed_size;
+            break;
+        }
+        case MetadataCorruption::StreamOffsetsNotAscending: {
+            // The first stream begins at file offset zero, so raise it above the next stream
+            // instead of lowering the next stream below zero. This makes the next stream appear to
+            // start before the current one.
+            auto const stream_id{separate_stream.stream_id};
+            REQUIRE((stream_id + 1 < metadata.streams.size()));
+            metadata.streams.at(stream_id).file_offset
+                    = metadata.streams.at(stream_id + 1).file_offset + 1;
+            break;
+        }
+        case MetadataCorruption::UnknownFrameEncoding:
+            separate_stream.frames.at(0).encoding = 1;
+            break;
+    }
+
+    write_table_metadata(archive_path, metadata);
+    REQUIRE_THROWS_AS(
+            read_dictionaries_and_metadata(archive_path),
+            clp_s::ArchiveReader::OperationFailed
+    );
 }

@@ -2,8 +2,15 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <limits>
+#include <optional>
+#include <system_error>
+#include <utility>
+#include <vector>
 
 #include <ystdlib/error_handling/Result.hpp>
+
+#include <clp_s/SingleFileArchiveDefs.hpp>
 
 #include "../clp/BoundedReader.hpp"
 #include "../clp/ErrorCode.hpp"
@@ -60,6 +67,111 @@ auto PackedStreamReader::read_metadata(ZstdDecompressor& decompressor)
         )};
         m_stream_metadata.emplace_back(file_offset, uncompressed_size);
     }
+
+    uint64_t num_separate_streams_u64{0};
+    if (auto const error{decompressor.try_read_numeric_value(num_separate_streams_u64)};
+        ErrorCodeSuccess != error)
+    {
+        throw OperationFailed(error, __FILENAME__, __LINE__);
+    }
+    auto const num_separate_streams{
+            YSTDLIB_ERROR_HANDLING_TRYX(ReaderUtils::try_uint64_to_size_t(num_separate_streams_u64))
+    };
+    std::optional<size_t> optional_prev_stream_id;
+    for (size_t i{0}; i < num_separate_streams; ++i) {
+        uint64_t stream_id_u64{0};
+        uint64_t num_frames_u64{0};
+        if (auto const error{decompressor.try_read_numeric_value(stream_id_u64)};
+            ErrorCodeSuccess != error)
+        {
+            throw OperationFailed(error, __FILENAME__, __LINE__);
+        }
+        if (auto const error{decompressor.try_read_numeric_value(num_frames_u64)};
+            ErrorCodeSuccess != error)
+        {
+            throw OperationFailed(error, __FILENAME__, __LINE__);
+        }
+        auto const stream_id{
+                YSTDLIB_ERROR_HANDLING_TRYX(ReaderUtils::try_uint64_to_size_t(stream_id_u64))
+        };
+        auto const num_frames{
+                YSTDLIB_ERROR_HANDLING_TRYX(ReaderUtils::try_uint64_to_size_t(num_frames_u64))
+        };
+        if (stream_id >= num_streams) {
+            return std::errc::illegal_byte_sequence;
+        }
+        if (optional_prev_stream_id.has_value() && stream_id <= *optional_prev_stream_id) {
+            return std::errc::illegal_byte_sequence;
+        }
+
+        // NOTE: `num_frames` is untrusted, so it isn't used to reserve capacity.
+        std::vector<ColumnFrameEncoding> encodings;
+        for (size_t frame_idx{0}; frame_idx < num_frames; ++frame_idx) {
+            uint8_t encoding_u8{0};
+            if (auto const error{decompressor.try_read_numeric_value(encoding_u8)};
+                ErrorCodeSuccess != error)
+            {
+                throw OperationFailed(error, __FILENAME__, __LINE__);
+            }
+            auto const encoding{static_cast<ColumnFrameEncoding>(encoding_u8)};
+            if (ColumnFrameEncoding::ArchiveDefault != encoding) {
+                return std::errc::not_supported;
+            }
+            encodings.push_back(encoding);
+        }
+
+        std::vector<ColumnFrameMetadata> frames;
+        size_t total_inflated_size{0};
+        size_t total_stored_size{0};
+        for (size_t frame_idx{0}; frame_idx < num_frames; ++frame_idx) {
+            uint64_t inflated_size_u64{0};
+            uint64_t stored_size_u64{0};
+            if (auto const error{decompressor.try_read_numeric_value(inflated_size_u64)};
+                ErrorCodeSuccess != error)
+            {
+                throw OperationFailed(error, __FILENAME__, __LINE__);
+            }
+            if (auto const error{decompressor.try_read_numeric_value(stored_size_u64)};
+                ErrorCodeSuccess != error)
+            {
+                throw OperationFailed(error, __FILENAME__, __LINE__);
+            }
+            auto const inflated_size{YSTDLIB_ERROR_HANDLING_TRYX(
+                    ReaderUtils::try_uint64_to_size_t(inflated_size_u64)
+            )};
+            auto const stored_size{
+                    YSTDLIB_ERROR_HANDLING_TRYX(ReaderUtils::try_uint64_to_size_t(stored_size_u64))
+            };
+            if ((0 == inflated_size) != (0 == stored_size)) {
+                return std::errc::illegal_byte_sequence;
+            }
+            if (inflated_size > std::numeric_limits<size_t>::max() - total_inflated_size
+                || stored_size > std::numeric_limits<size_t>::max() - total_stored_size)
+            {
+                return std::errc::illegal_byte_sequence;
+            }
+            total_inflated_size += inflated_size;
+            total_stored_size += stored_size;
+            frames.emplace_back(encodings[frame_idx], inflated_size, stored_size);
+        }
+
+        auto const& stream{m_stream_metadata[stream_id]};
+        if (total_inflated_size != stream.uncompressed_size) {
+            return std::errc::illegal_byte_sequence;
+        }
+        // The stored extent is only implied for streams followed by another stream.
+        if (stream_id + 1 < num_streams) {
+            auto const next_file_offset{m_stream_metadata[stream_id + 1].file_offset};
+            if (next_file_offset < stream.file_offset
+                || total_stored_size != next_file_offset - stream.file_offset)
+            {
+                return std::errc::illegal_byte_sequence;
+            }
+        }
+
+        m_separate_column_stream_frames.emplace(stream_id, std::move(frames));
+        optional_prev_stream_id = stream_id;
+    }
     return ystdlib::error_handling::success();
 }
 
@@ -99,6 +211,7 @@ void PackedStreamReader::close() {
     m_prev_stream_id = 0ULL;
     m_begin_offset = 0ULL;
     m_stream_metadata.clear();
+    m_separate_column_stream_frames.clear();
     m_state = PackedStreamReaderState::Uninitialized;
 }
 

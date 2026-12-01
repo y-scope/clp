@@ -1,5 +1,6 @@
 #include <sys/wait.h>
 
+#include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
@@ -86,13 +87,16 @@ auto check_structurized_text_nested_in_structurized_array() -> void;
  * @param flavour The flavour to compress with.
  * @param structurize_arrays
  * @param single_file_archive
+ * @param separate_column_min_size The separate-column-frame threshold, or the default threshold if
+ * empty.
  * @return The path of the extracted JSON file.
  */
 auto compress_and_extract(
         std::string_view input_file,
         clp_s::ClpFlavour flavour,
         bool structurize_arrays,
-        bool single_file_archive
+        bool single_file_archive,
+        std::optional<size_t> separate_column_min_size
 ) -> std::filesystem::path;
 
 /**
@@ -231,7 +235,8 @@ auto compress_and_extract(
         std::string_view input_file,
         clp_s::ClpFlavour flavour,
         bool structurize_arrays,
-        bool single_file_archive
+        bool single_file_archive,
+        std::optional<size_t> separate_column_min_size
 ) -> std::filesystem::path {
     auto const parsing_spec_path{
             clp_s::ClpFlavour::Clpp == flavour
@@ -246,7 +251,9 @@ auto compress_and_extract(
                     false,
                     single_file_archive,
                     structurize_arrays,
-                    parsing_spec_path
+                    parsing_spec_path,
+                    std::nullopt,
+                    separate_column_min_size
             )
     );
     validate_archive_header(flavour);
@@ -435,9 +442,13 @@ TEST_CASE("clp-s-compress-extract-no-floats", "[clp-s][end-to-end]") {
     auto const flavour{GENERATE(clp_s::ClpFlavour::Clps, clp_s::ClpFlavour::Clpp)};
     auto const structurize_arrays{GENERATE(true, false)};
     auto const single_file_archive{GENERATE(true, false)};
+    auto const separate_column_min_size{
+            GENERATE(std::optional<size_t>{}, std::optional<size_t>{1})
+    };
     CAPTURE(flavour);
     CAPTURE(structurize_arrays);
     CAPTURE(single_file_archive);
+    CAPTURE(separate_column_min_size);
 
     TestOutputCleaner const test_cleanup{
             {std::string{cTestEndToEndArchiveDirectory},
@@ -449,7 +460,8 @@ TEST_CASE("clp-s-compress-extract-no-floats", "[clp-s][end-to-end]") {
             cTestEndToEndInputFile,
             flavour,
             structurize_arrays,
-            single_file_archive
+            single_file_archive,
+            separate_column_min_size
     )};
     compare(extracted_json_path);
 }
@@ -560,7 +572,8 @@ TEST_CASE("clp-s-compress-extract-empty-containers", "[clp-s][end-to-end]") {
             cTestEndToEndEmptyContainersInputFile,
             clp_s::ClpFlavour::Clps,
             structurize_arrays,
-            single_file_archive
+            single_file_archive,
+            std::nullopt
     )};
     compare_with_input(
             get_test_input_local_path(cTestEndToEndEmptyContainersInputFile),
@@ -576,9 +589,13 @@ TEST_CASE("clp-s-compress-extract-text-in-arrays", "[clp-s][end-to-end]") {
     auto const flavour{GENERATE(clp_s::ClpFlavour::Clps, clp_s::ClpFlavour::Clpp)};
     auto const structurize_arrays{GENERATE(true, false)};
     auto const single_file_archive{GENERATE(true, false)};
+    auto const separate_column_min_size{
+            GENERATE(std::optional<size_t>{}, std::optional<size_t>{1})
+    };
     CAPTURE(flavour);
     CAPTURE(structurize_arrays);
     CAPTURE(single_file_archive);
+    CAPTURE(separate_column_min_size);
 
     TestOutputCleaner const test_cleanup{
             {std::string{cTestEndToEndArchiveDirectory},
@@ -591,7 +608,8 @@ TEST_CASE("clp-s-compress-extract-text-in-arrays", "[clp-s][end-to-end]") {
             cTestEndToEndTextInArraysInputFile,
             flavour,
             structurize_arrays,
-            single_file_archive
+            single_file_archive,
+            separate_column_min_size
     )};
 
     if (clp_s::ClpFlavour::Clpp == flavour && structurize_arrays) {

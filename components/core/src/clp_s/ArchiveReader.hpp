@@ -145,6 +145,8 @@ public:
     /**
      * Reads the metadata from the archive.
      * @return A void result on success, or an error code indicating the failure:
+     * - std::errc::illegal_byte_sequence if a separate-column stream doesn't contain exactly one
+     *   schema table at offset zero.
      * - Forwards `ArchiveReader::read_single_schema_metadata`'s return values on failure.
      * - Forwards `PackedStreamReader::read_metadata`'s return values on failure.
      * @throws OperationFailed if archive metadata is empty or corrupt.
