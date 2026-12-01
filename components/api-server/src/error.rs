@@ -6,7 +6,7 @@ use aws_sdk_s3::primitives::ByteStreamError;
 use clp_rust_utils::dataset::DatasetName;
 use clp_rust_utils::job_config::QueryJobStatus;
 use clp_rust_utils::logs_input::LogsInputError;
-use clp_rust_utils::types::ArchiveId;
+use clp_rust_utils::types::ArchiveUuid;
 use num_enum::TryFromPrimitive;
 use query_result_listener::SessionError;
 use thiserror::Error;
@@ -66,7 +66,7 @@ pub enum ClientError {
 
     #[error("log event {log_event_idx} not found in the stream files of archive {archive_id}")]
     LogEventNotFound {
-        archive_id: ArchiveId,
+        archive_id: ArchiveUuid,
         log_event_idx: u64,
     },
 
@@ -82,17 +82,6 @@ pub enum ClientError {
     #[error(transparent)]
     Telemetry(#[from] opentelemetry_otlp::ExporterBuildError),
 }
-
-/// Empty trait to mark errors that indicate malformed data.
-trait IsMalformedData {}
-
-impl IsMalformedData for serde_json::Error {}
-
-impl IsMalformedData for rmp_serde::encode::Error {}
-
-impl IsMalformedData for rmp_serde::decode::Error {}
-
-impl<Enum: TryFromPrimitive> IsMalformedData for num_enum::TryFromPrimitiveError<Enum> {}
 
 impl<T: IsMalformedData> From<T> for ClientError {
     fn from(_value: T) -> Self {
@@ -141,3 +130,14 @@ impl From<clp_rust_utils::timeline::Error> for ClientError {
         }
     }
 }
+
+/// Empty trait to mark errors that indicate malformed data.
+trait IsMalformedData {}
+
+impl IsMalformedData for serde_json::Error {}
+
+impl IsMalformedData for rmp_serde::encode::Error {}
+
+impl IsMalformedData for rmp_serde::decode::Error {}
+
+impl<Enum: TryFromPrimitive> IsMalformedData for num_enum::TryFromPrimitiveError<Enum> {}

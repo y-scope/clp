@@ -12,7 +12,7 @@ use clp_rust_utils::job_config::ExtractJsonJobConfig;
 use clp_rust_utils::job_config::QUERY_JOBS_TABLE_NAME;
 use clp_rust_utils::job_config::QueryJobStatus;
 use clp_rust_utils::job_config::QueryJobType;
-use clp_rust_utils::types::ArchiveId;
+use clp_rust_utils::types::ArchiveUuid;
 use mongodb::bson::doc;
 use non_empty_string::NonEmptyString;
 use serde::Deserialize;
@@ -28,7 +28,7 @@ use crate::webui_client::WebuiClient;
 pub struct StreamFileExtraction {
     /// ID of the archive to extract the JSON stream from.
     #[schema(value_type = String, format = "uuid")]
-    pub archive_id: ArchiveId,
+    pub archive_id: ArchiveUuid,
     /// The dataset of the archive to extract the stream from. Defaults to the default dataset when
     /// absent or `null`.
     #[schema(value_type = Option<String>)]

@@ -1,6 +1,7 @@
 //! Handles for driving query jobs to completion.
 
 mod archive;
+mod lifecycle;
 mod query;
 
 use std::num::NonZeroU64;
@@ -9,26 +10,10 @@ use std::time::Duration;
 
 use clp_rust_utils::clp_config::package::config::Database;
 use clp_rust_utils::dataset::DatasetName;
-use clp_rust_utils::types::ArchiveId;
+use clp_rust_utils::types::ArchiveUuid;
 use sqlx::MySqlPool;
 
 pub use self::query::QueryJobHandle;
-
-/// Metadata for an archive in a dataset.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ArchiveMetadata {
-    /// The archive's ID.
-    pub id: ArchiveId,
-
-    /// The archive's dataset.
-    pub dataset: DatasetName,
-
-    /// The archive's uncompressed size in bytes.
-    pub uncompressed_size: u64,
-
-    /// The archive's end timestamp in Unix epoch milliseconds.
-    pub end_timestamp: i64,
-}
 
 /// Options for a query job running in Spider.
 pub struct SpiderOption {
@@ -48,4 +33,20 @@ pub struct QueryJobHandleContext {
     pub db_config: Database,
     pub archive_selection_options: ArchiveSelectionOptions,
     pub spider_option: SpiderOption,
+}
+
+/// Metadata for an archive in a dataset.
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct ArchiveMetadata {
+    /// The archive's UUID.
+    uuid: ArchiveUuid,
+
+    /// The archive's dataset.
+    dataset: DatasetName,
+
+    /// The archive's uncompressed size in bytes.
+    uncompressed_size: u64,
+
+    /// The archive's end timestamp in Unix epoch milliseconds.
+    end_timestamp: i64,
 }
