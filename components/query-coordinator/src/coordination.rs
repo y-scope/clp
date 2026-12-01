@@ -523,7 +523,7 @@ const MILLISECS_PER_MINUTE: NonZeroU64 =
     NonZeroU64::new(60_000).expect("constant should not be zero");
 
 /// A query job that was submitted to Spider by a previous coordinator instance.
-#[derive(Debug, sqlx::FromRow)]
+#[derive(sqlx::FromRow)]
 struct SubmittedJob {
     id: QueryJobId,
     #[sqlx(rename = "spider_id")]
