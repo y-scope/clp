@@ -7,14 +7,13 @@ use clp_rust_utils::job_config::QUERY_JOBS_TABLE_NAME;
 use clp_rust_utils::job_config::QueryJobId;
 use clp_rust_utils::job_config::QueryJobStatus;
 use const_format::formatcp;
-use spider_core::task::TaskGraph;
 use spider_core::types::id::JobId as SpiderJobId;
 use spider_core::types::id::ResourceGroupId;
-use spider_core::types::io::TaskGraphInput;
 use sqlx::MySql;
 use sqlx::MySqlPool;
 use sqlx::Transaction;
 
+use super::JobPlan;
 use crate::Error;
 use crate::spider_job_submitter::JobOutcome;
 use crate::spider_job_submitter::SpiderJobSubmitter;
@@ -44,13 +43,6 @@ impl JobLifecycle {
         }
     }
 
-    /// # Returns
-    ///
-    /// The CLP job ID.
-    pub(super) const fn job_id(&self) -> QueryJobId {
-        self.job_id
-    }
-
     /// Plans and drives a dispatched job to completion.
     ///
     /// When the plan has no work, persists success without registering a Spider job. On failure,
@@ -59,7 +51,7 @@ impl JobLifecycle {
     /// # Type Parameters
     ///
     /// * `SubmitterType` - The type of the Spider job submitter.
-    /// * `PlanFutureType` - The type of the future that produces the task graph and its inputs.
+    /// * `PlanFutureType` - The type of the future that produces a [`JobPlan`].
     ///
     /// # Errors
     ///
@@ -71,7 +63,7 @@ impl JobLifecycle {
     /// * Forwards [`Self::to_completion`]'s return values on failure.
     pub(super) async fn run<
         SubmitterType: SpiderJobSubmitter,
-        PlanFutureType: Future<Output = Result<Option<(TaskGraph, TaskGraphInput)>, Error>> + Send,
+        PlanFutureType: Future<Output = Result<Option<JobPlan>, Error>> + Send,
     >(
         &self,
         submitter: &SubmitterType,
@@ -81,12 +73,10 @@ impl JobLifecycle {
         tracing::info!(job_id = % self.job_id, "Starting job.");
 
         let result = async {
-            let Some((graph, input)) = plan.await? else {
+            let Some(job_plan) = plan.await? else {
                 return self.terminate(JobOutcome::Succeeded).await;
             };
-            let spider_job_id = self
-                .submit(submitter, resource_group_id, &graph, &input)
-                .await?;
+            let spider_job_id = self.submit(submitter, resource_group_id, &job_plan).await?;
             self.to_completion(submitter, spider_job_id).await
         }
         .await;
@@ -153,9 +143,9 @@ impl JobLifecycle {
         &self,
         submitter: &SubmitterType,
         resource_group_id: ResourceGroupId,
-        graph: &TaskGraph,
-        input: &TaskGraphInput,
+        job_plan: &JobPlan,
     ) -> Result<SpiderJobId, Error> {
+        let JobPlan { graph, input } = job_plan;
         let num_tasks = graph.get_num_tasks();
         let num_tasks = i32::try_from(num_tasks).map_err(|_| Error::TooManyTasks(num_tasks))?;
         let spider_job_id = submitter
@@ -577,6 +567,8 @@ mod tests {
         use spider_core::task::TdlContext;
         use spider_core::types::io::TaskGraphInputBuilder;
 
+        use crate::job_handle::JobPlan;
+
         let lifecycle = create_lifecycle();
         lifecycle.db_pool.close().await;
         let mut graph = TaskGraph::new(None, None).expect("create a task graph");
@@ -592,13 +584,16 @@ mod tests {
                 input_sources: None,
             })
             .expect("insert one task");
-        let input = TaskGraphInputBuilder::new().build();
+        let job_plan = JobPlan {
+            graph,
+            input: TaskGraphInputBuilder::new().build(),
+        };
 
         let error = lifecycle
             .run(
                 &FailingRegistrationSubmitter,
                 RESOURCE_GROUP_ID,
-                ready(Ok(Some((graph, input)))),
+                ready(Ok(Some(job_plan))),
             )
             .await
             .expect_err("Spider registration should fail");

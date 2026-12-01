@@ -19,6 +19,7 @@
 //! * `CANCEL_REQUESTED` is non-terminal and is reachable from both `PENDING` and `RUNNING`.
 //! * `CANCELLING` is non-terminal and is reachable only from `CANCEL_REQUESTED`.
 
+use std::future::Future;
 use std::num::NonZeroU64;
 use std::sync::Arc;
 use std::time::Duration;
@@ -50,8 +51,8 @@ use crate::cancellation_monitor::CancellationMonitor;
 use crate::job_handle::ArchiveSelectionOptions;
 use crate::job_handle::JobHandle;
 use crate::job_handle::JobHandleContext;
-use crate::job_handle::QueryJobHandle;
 use crate::job_handle::SpiderOption;
+use crate::job_handle::query;
 
 /// Coordinator for fetching new query jobs and submitting them to Spider.
 pub struct Coordinator {
@@ -254,8 +255,6 @@ impl Coordinator {
             id: job_id,
             spider_job_id,
             status,
-            query_job_config,
-            job_creation_timestamp_millisecs,
         } in self.fetch_submitted_jobs().await?
         {
             tracing::info!(
@@ -264,14 +263,7 @@ impl Coordinator {
                 status = ? status,
                 "Recovering a previously submitted job."
             );
-            let job_handle = QueryJobHandle::new(
-                self.job_handle_context.clone(),
-                job_id,
-                self.spider_client.clone(),
-                self.resource_group_id,
-                query_job_config,
-                job_creation_timestamp_millisecs,
-            );
+            let job_handle = self.create_job_handle(job_id);
             tokio::spawn(async move {
                 // `JobHandle::recover` already logs and attempts to persist failures.
                 let _ = job_handle.recover(spider_job_id).await;
@@ -351,15 +343,6 @@ impl Coordinator {
                     }
                 };
             tracing::info!(job_id = % job_id, "Scheduling new job.");
-            let job_handle = QueryJobHandle::new(
-                self.job_handle_context.clone(),
-                job_id,
-                self.spider_client.clone(),
-                self.resource_group_id,
-                query_job_config,
-                job_row.job_creation_timestamp_millisecs,
-            );
-
             let permit = self
                 .job_handler_sem
                 .clone()
@@ -369,21 +352,46 @@ impl Coordinator {
                     Error::Semaphore(format!("failed to acquire a job handler permit: {e}"))
                 })?;
 
-            Self::spawn_job(permit, job_handle);
+            let job_handle = self.create_job_handle(job_id);
+            let plan = query::plan(
+                self.job_handle_context.clone(),
+                job_id,
+                query_job_config,
+                job_row.job_creation_timestamp_millisecs,
+            );
+            Self::spawn_job(permit, job_handle.run(plan));
         }
         Ok(dispatched_job_ids)
     }
 
-    /// Spawns a job and holds its admission permit until the handle finishes.
+    /// Creates a handle with the coordinator's Spider execution settings.
+    ///
+    /// # Returns
+    ///
+    /// A [`JobHandle`] for the given job.
+    fn create_job_handle(&self, job_id: QueryJobId) -> JobHandle<SpiderClient> {
+        JobHandle::new(
+            self.db_pool.clone(),
+            self.job_handle_context.spider_option.poll_interval,
+            job_id,
+            self.spider_client.clone(),
+            self.resource_group_id,
+        )
+    }
+
+    /// Spawns a job and holds its admission permit until it finishes.
     ///
     /// # Type Parameters
     ///
-    /// * `HandleType` - The type of the job handle.
-    fn spawn_job<HandleType: JobHandle>(permit: OwnedSemaphorePermit, handle: HandleType) {
+    /// * `JobFutureType` - The type of the future that drives the job to completion.
+    fn spawn_job<JobFutureType: Future<Output = Result<(), Error>> + Send + 'static>(
+        permit: OwnedSemaphorePermit,
+        job: JobFutureType,
+    ) {
         tokio::spawn(async move {
             let _permit = permit;
             // `JobHandle::run` already logs and attempts to persist failures.
-            let _ = handle.run().await;
+            let _ = job.await;
         });
     }
 
@@ -488,7 +496,7 @@ impl Coordinator {
     ///
     /// # Returns
     ///
-    /// A vector of [`SubmittedJob`]s on success, each represents a submitted query job to recover.
+    /// The submitted query jobs to recover on success.
     ///
     /// # Errors
     ///
@@ -497,51 +505,45 @@ impl Coordinator {
     /// * Forwards [`sqlx::query::QueryAs::fetch_all`]'s return values on failure.
     async fn fetch_submitted_jobs(&self) -> Result<Vec<SubmittedJob>, Error> {
         const QUERY: &str = formatcp!(
-            "SELECT `id`, `spider_id`, `status`, `job_config`, \
-             CAST(UNIX_TIMESTAMP(`creation_time`) * 1000 AS SIGNED) AS \
-             `job_creation_timestamp_millisecs` FROM `{table}` WHERE `type` = ? AND `status` IN \
-             (?, ?, ?) AND `spider_id` IS NOT NULL;",
+            "SELECT `id`, `spider_id`, `status`, `job_config` FROM `{table}` WHERE `type` = ? AND \
+             `status` IN (?, ?, ?) AND `spider_id` IS NOT NULL;",
             table = QUERY_JOBS_TABLE_NAME,
         );
 
-        let mut recovery_context = Vec::new();
-        for row in sqlx::query_as::<_, SubmittedJobRowProjection>(QUERY)
+        let rows = sqlx::query_as::<_, SubmittedJobRowProjection>(QUERY)
             .bind(QueryJobType::SearchOrAggregation)
             .bind(QueryJobStatus::Running)
             .bind(QueryJobStatus::CancelRequested)
             .bind(QueryJobStatus::Cancelling)
             .fetch_all(&self.db_pool)
-            .await?
-        {
-            let query_job_config: QueryJobConfig = match rmp_serde::from_slice(
-                &row.serialized_query_job_config,
-            ) {
-                Ok(query_job_config) => query_job_config,
-                Err(e) => {
-                    tracing::error!(
-                        error = % e,
-                        job_id = % row.id,
-                        "Failed to deserialize query job config of a submitted job. The database \
-                         might be corrupted. Skipping."
-                    );
-                    self.mark_job_failed(
-                        row.id,
-                        &format!("Failed to deserialize query job config: {e}"),
-                    )
-                    .await;
-                    continue;
-                }
-            };
-            recovery_context.push(SubmittedJob {
+            .await?;
+
+        let mut jobs = Vec::new();
+        for row in rows {
+            if let Err(error) =
+                rmp_serde::from_slice::<QueryJobConfig>(&row.serialized_query_job_config)
+            {
+                tracing::error!(
+                    error = % error,
+                    job_id = % row.id,
+                    "Failed to deserialize query job config of a submitted job. The database \
+                     might be corrupted. Skipping."
+                );
+                self.mark_job_failed(
+                    row.id,
+                    &format!("Failed to deserialize query job config: {error}"),
+                )
+                .await;
+                continue;
+            }
+            jobs.push(SubmittedJob {
                 id: row.id,
                 spider_job_id: row.spider_job_id,
                 status: row.status,
-                query_job_config,
-                job_creation_timestamp_millisecs: row.job_creation_timestamp_millisecs,
             });
         }
 
-        Ok(recovery_context)
+        Ok(jobs)
     }
 }
 
@@ -553,8 +555,6 @@ struct SubmittedJob {
     id: QueryJobId,
     spider_job_id: SpiderJobId,
     status: QueryJobStatus,
-    query_job_config: QueryJobConfig,
-    job_creation_timestamp_millisecs: i64,
 }
 
 /// A projection of the columns read from a [`QueryJobStatus::Pending`] query job row.
@@ -575,5 +575,4 @@ struct SubmittedJobRowProjection {
     status: QueryJobStatus,
     #[sqlx(rename = "job_config")]
     serialized_query_job_config: Vec<u8>,
-    job_creation_timestamp_millisecs: i64,
 }
