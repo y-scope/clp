@@ -76,7 +76,7 @@ impl JobLifecycle {
             let Some(job_plan) = plan.await? else {
                 return self.terminate(JobOutcome::Succeeded).await;
             };
-            let spider_job_id = self.submit(submitter, resource_group_id, &job_plan).await?;
+            let spider_job_id = self.submit(submitter, resource_group_id, job_plan).await?;
             self.to_completion(submitter, spider_job_id).await
         }
         .await;
@@ -143,14 +143,14 @@ impl JobLifecycle {
         &self,
         submitter: &SubmitterType,
         resource_group_id: ResourceGroupId,
-        job_plan: &JobPlan,
+        job_plan: JobPlan,
     ) -> Result<SpiderJobId, Error> {
-        let JobPlan { graph, input } = job_plan;
-        let num_tasks = graph.get_num_tasks();
+        let num_tasks = job_plan.graph.get_num_tasks();
         let num_tasks = i32::try_from(num_tasks).map_err(|_| Error::TooManyTasks(num_tasks))?;
         let spider_job_id = submitter
-            .submit_job(resource_group_id, graph, input)
+            .submit_job(resource_group_id, &job_plan.graph, &job_plan.input)
             .await?;
+        drop(job_plan);
         tracing::info!(
             job_id = % self.job_id,
             spider_job_id = % spider_job_id,
