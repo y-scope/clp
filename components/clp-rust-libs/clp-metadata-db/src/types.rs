@@ -7,13 +7,12 @@ use clp_rust_utils::types::ArchiveId;
 use clp_rust_utils::types::ArchiveUuid;
 use clp_rust_utils::types::DatasetId;
 use serde::Deserialize;
-use serde::Serialize;
 
 /// An archive's inclusive range of timestamps, in Unix epoch milliseconds.
 ///
 /// The begin timestamp never exceeds the end timestamp. An archive without timestamps has the range
 /// [`ArchiveTimestampRange::WITHOUT_TIMESTAMPS`].
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Debug, Deserialize, Eq, PartialEq)]
 #[serde(try_from = "UncheckedArchiveTimestampRange")]
 pub struct ArchiveTimestampRange {
     begin_timestamp_millisecs: i64,
@@ -76,8 +75,7 @@ impl ArchiveTimestampRange {
 
     /// # Returns
     ///
-    /// The span of the range, `end - begin`, computed with [`i64::abs_diff`]. It can't overflow,
-    /// because the span of any valid range fits in a `u64`.
+    /// The span of the range, `end - begin`. It never overflows.
     #[must_use]
     pub const fn span_millisecs(&self) -> u64 {
         self.end_timestamp_millisecs
@@ -135,7 +133,7 @@ pub enum ColumnType {
 }
 
 /// A dataset's configurable settings, stored in its `clp_datasets` row.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub struct DatasetConfig {
     /// The directory or S3 key prefix that the dataset's archives are written to.
     pub archive_storage_path: String,
@@ -146,14 +144,14 @@ pub struct DatasetConfig {
 }
 
 /// A dataset to create.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub struct DatasetDescriptor {
     pub name: DatasetName,
     pub config: DatasetConfig,
 }
 
 /// A live dataset, as stored.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub struct Dataset {
     pub id: DatasetId,
     pub name: DatasetName,
@@ -161,7 +159,7 @@ pub struct Dataset {
 }
 
 /// The fields an archive is inserted with. The DB assigns its ID and creation time.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct ArchiveDescriptor {
     pub uuid: ArchiveUuid,
     pub timestamp_range: ArchiveTimestampRange,
@@ -170,7 +168,7 @@ pub struct ArchiveDescriptor {
 }
 
 /// A stored archive, as manual deletion selects it.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub struct ArchiveMetadata {
     pub id: ArchiveId,
     pub dataset_id: DatasetId,

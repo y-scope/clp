@@ -17,8 +17,7 @@ use sqlx::mysql::MySqlValueRef;
 pub type UuidBytes = uuid::Bytes;
 
 /// An archive's ID in the metadata database (`clp_archives.id`).
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(transparent)]
+#[derive(Debug)]
 pub struct ArchiveId {
     value: u64,
 }
@@ -129,8 +128,7 @@ pub struct ParseArchiveUuidError {
 }
 
 /// A dataset's ID in the metadata database (`clp_datasets.id`).
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(transparent)]
+#[derive(Debug)]
 pub struct DatasetId {
     value: u16,
 }

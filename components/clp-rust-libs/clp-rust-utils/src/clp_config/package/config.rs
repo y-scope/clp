@@ -285,7 +285,7 @@ impl Default for Database {
 }
 
 /// The clp-s metadata tables that every dataset shares, identified by their names.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct MetadataTables {
     datasets: String,
     archives: String,

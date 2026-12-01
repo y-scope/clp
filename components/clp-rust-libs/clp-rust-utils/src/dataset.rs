@@ -119,8 +119,6 @@ impl sqlx::Type<MySql> for DatasetName {
     }
 
     fn compatible(ty: &MySqlTypeInfo) -> bool {
-        // The server reports a column with a binary collation, like `utf8mb4_bin`, as binary.
-        // Decoding still checks that the value is valid UTF-8.
         <str as sqlx::Type<MySql>>::compatible(ty) || <[u8] as sqlx::Type<MySql>>::compatible(ty)
     }
 }
