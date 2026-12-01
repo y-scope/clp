@@ -3,7 +3,8 @@
 #include <array>
 #include <memory>
 
-#include "ColumnDescriptor.hpp"
+#include <clp_s/search/ast/ColumnDescriptor.hpp>
+
 #include "ConstantProp.hpp"
 #include "EmptyExpr.hpp"
 #include "FilterExpr.hpp"
