@@ -677,7 +677,7 @@ export interface components {
         };
         /** @description The data of a streaming query's result event. */
         StreamingQueryResultEvent: {
-            /** @description The ID of the archive that contains the result. */
+            /** @description The UUID of the archive that contains the result. */
             archive_id: string;
             /** @description The result's message with its trailing newline removed. */
             message: string;

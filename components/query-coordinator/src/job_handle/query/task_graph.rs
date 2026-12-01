@@ -112,7 +112,7 @@ pub(super) fn build_query_task_graph(
             }
         };
         inputs.append_shared_task_input(dataset_input)?;
-        inputs.append_task_input(&archive.id)?;
+        inputs.append_task_input(&archive.uuid)?;
         inputs.append_shared_task_input(output_input)?;
     }
 
@@ -146,19 +146,19 @@ mod tests {
         use std::convert::identity;
 
         use clp_rust_utils::job_config::QueryJobId;
-        use clp_rust_utils::types::ArchiveId;
+        use clp_rust_utils::types::ArchiveUuid;
 
         let job_id: QueryJobId = 42;
         let archive = ArchiveMetadata {
-            id: "00000000-0000-0000-0000-000000000001"
+            uuid: "00000000-0000-0000-0000-000000000001"
                 .parse()
-                .expect("the fixture archive ID is a valid UUID"),
+                .expect("the fixture archive UUID is valid"),
             dataset: DatasetName::default(),
             uncompressed_size: 1,
             end_timestamp: 0,
         };
         let dataset = archive.dataset.clone();
-        let archive_id = archive.id;
+        let archive_uuid = archive.uuid;
         let query = SearchQuery {
             datasets: NonEmptyDatasetNames::try_from(vec![dataset.clone()])
                 .expect("the fixture query searches one dataset"),
@@ -189,7 +189,7 @@ mod tests {
             job_id_payload,
             query_payload,
             dataset_payload,
-            archive_payload,
+            archive_uuid_payload,
             output_payload,
         ] = payloads.as_slice()
         else {
@@ -211,8 +211,9 @@ mod tests {
             dataset
         );
         assert_eq!(
-            rmp_serde::from_slice::<ArchiveId>(archive_payload).expect("decode archive ID"),
-            archive_id
+            rmp_serde::from_slice::<ArchiveUuid>(archive_uuid_payload)
+                .expect("decode archive UUID"),
+            archive_uuid
         );
         assert_eq!(
             rmp_serde::from_slice::<QueryOutput>(output_payload).expect("decode query output"),
@@ -261,7 +262,7 @@ mod tests {
                 &output,
                 vec![(
                     ArchiveMetadata {
-                        id: "00000000-0000-0000-0000-000000000001".parse()?,
+                        uuid: "00000000-0000-0000-0000-000000000001".parse()?,
                         dataset: DatasetName::default(),
                         uncompressed_size: 1,
                         end_timestamp: 0,

@@ -14,6 +14,7 @@
 
 #include <clp/Query.hpp>
 #include <clp_s/ColumnReader.hpp>
+#include <clp_s/Defs.hpp>
 
 #include "ast/AndExpr.hpp"
 #include "ast/Expression.hpp"
@@ -119,7 +120,7 @@ clp_string_matches(ClpStringColumnReader* reader, clp::Query const& query, uint6
         uint64_t num_messages,
         std::vector<VariableStringColumnReader*> const& readers,
         FilterOperation operation,
-        std::unordered_set<int64_t> const& matching_vars
+        std::unordered_set<variable_dictionary_id_t> const& matching_vars
 ) -> ColumnScan::Bitmap;
 
 /**
@@ -270,14 +271,12 @@ clp_string_matches(ClpStringColumnReader* reader, clp::Query const& query, uint6
         uint64_t num_messages,
         std::vector<VariableStringColumnReader*> const& readers,
         FilterOperation operation,
-        std::unordered_set<int64_t> const& matching_vars
+        std::unordered_set<variable_dictionary_id_t> const& matching_vars
 ) -> ColumnScan::Bitmap {
     ColumnScan::Bitmap bitmap(num_messages, 0);
     for (auto* reader : readers) {
         for (uint64_t message_index{0}; message_index < num_messages; ++message_index) {
-            auto const matched = matching_vars.contains(
-                    static_cast<int64_t>(reader->get_variable_id(message_index))
-            );
+            auto const matched = matching_vars.contains(reader->get_variable_id(message_index));
             bitmap[message_index] |= ((FilterOperation::EQ == operation) == matched) ? 1 : 0;
         }
     }
@@ -449,14 +448,14 @@ auto ColumnScan::can_build_filter(
             return true;
         case LiteralType::BooleanT:
             return is_equality_operation(operation);
-        case LiteralType::ClpStringT:
-            return is_equality_operation(operation) && clp_queries.contains(filter);
-        case LiteralType::VarStringT:
         case LiteralType::StringT: {
             if (false == is_equality_operation(operation)) {
                 return false;
             }
-            auto const matching_vars = var_matches.find(filter);
+            if (clp_queries.contains(filter)) {
+                return true;
+            }
+            auto const matching_vars{var_matches.find(filter)};
             return var_matches.end() != matching_vars && nullptr != matching_vars->second;
         }
         case LiteralType::NullT:
@@ -628,24 +627,21 @@ auto ColumnScan::build_filter(
                     static_cast<uint8_t>(operand_value)
             );
         }
-        case LiteralType::ClpStringT: {
-            auto* const query = clp_queries.at(filter);
-            return build_clp_string_filter(
-                    m_num_messages,
-                    clp_string_readers,
-                    node_id,
-                    operation,
-                    query
-            );
-        }
-        case LiteralType::VarStringT:
         case LiteralType::StringT: {
-            auto const* matching_vars = var_matches.at(filter);
+            if (auto const query{clp_queries.find(filter)}; clp_queries.end() != query) {
+                return build_clp_string_filter(
+                        m_num_messages,
+                        clp_string_readers,
+                        node_id,
+                        operation,
+                        query->second
+                );
+            }
             return build_var_string_filter(
                     m_num_messages,
                     get_var_string_readers(),
                     operation,
-                    *matching_vars
+                    *var_matches.at(filter)
             );
         }
         case LiteralType::TimestampT: {

@@ -6,7 +6,7 @@ use std::num::NonZeroU64;
 use clp_rust_utils::clp_config::package::config::Database;
 use clp_rust_utils::dataset::DatasetName;
 use clp_rust_utils::dataset::NonEmptyDatasetNames;
-use clp_rust_utils::types::ArchiveId;
+use clp_rust_utils::types::ArchiveUuid;
 use spider_core::task::ExecutionPolicy;
 use spider_core::task::TimeoutPolicy;
 use sqlx::MySqlPool;
@@ -21,8 +21,8 @@ pub(super) const SEARCH_TIMEOUT_RATES: ArchiveTaskTimeoutRates = ArchiveTaskTime
 /// Metadata for an archive in a dataset.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct ArchiveMetadata {
-    /// The archive's ID.
-    pub(super) id: ArchiveId,
+    /// The archive's UUID.
+    pub(super) uuid: ArchiveUuid,
 
     /// The archive's dataset.
     pub(super) dataset: DatasetName,
