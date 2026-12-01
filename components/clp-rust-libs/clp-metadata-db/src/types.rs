@@ -11,7 +11,9 @@ use serde::Deserialize;
 /// An archive's inclusive range of timestamps, in Unix epoch milliseconds.
 ///
 /// The begin timestamp never exceeds the end timestamp. An archive without timestamps has the range
-/// [`ArchiveTimestampRange::WITHOUT_TIMESTAMPS`].
+/// [`ArchiveTimestampRange::WITHOUT_TIMESTAMPS`], since `clp_archives` stores both timestamps as
+/// `NOT NULL` columns (the begin timestamp is part of its primary and partition keys). An archive
+/// whose events all have timestamp 0 has the same range, so the two can't be told apart.
 #[derive(Debug, Deserialize, Eq, PartialEq)]
 #[serde(try_from = "UncheckedArchiveTimestampRange")]
 pub struct ArchiveTimestampRange {
