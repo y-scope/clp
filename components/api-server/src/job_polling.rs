@@ -56,6 +56,8 @@ struct Backoff {
 }
 
 impl Backoff {
+    /// Factory function.
+    ///
     /// # Returns
     ///
     /// A backoff initialized from `config`.
