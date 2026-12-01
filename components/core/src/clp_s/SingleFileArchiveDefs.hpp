@@ -53,7 +53,7 @@ constexpr auto decompose_archive_version(ArchiveVersion archive_version)
 
 // define the version
 constexpr uint8_t cArchiveMajorVersion{0};
-constexpr uint8_t cArchiveMinorVersion{7};
+constexpr uint8_t cArchiveMinorVersion{8};
 constexpr uint16_t cArchivePatchVersion{0};
 constexpr ArchiveVersion cArchiveVersion{
         make_archive_version(cArchiveMajorVersion, cArchiveMinorVersion, cArchivePatchVersion)
@@ -113,6 +113,16 @@ struct ArchiveHeader {
 
 enum class ArchiveCompressionType : uint16_t {
     Zstd = 0,
+};
+
+/**
+ * The encoding of a frame in a separate-column stream.
+ */
+enum class ColumnFrameEncoding : uint8_t {
+    // The frame is encoded with the archive-level compression type specified by
+    // `ArchiveHeader::compression_type`.
+    ArchiveDefault = 0,
+    // Other values are reserved for future per-frame encodings, such as pass-through.
 };
 
 enum struct ArchiveMetadataPacketType : uint8_t {

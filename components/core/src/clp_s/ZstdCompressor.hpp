@@ -66,6 +66,13 @@ public:
      */
     void flush();
 
+    /**
+     * @return The number of uncompressed bytes written since the compressor was last opened.
+     */
+    [[nodiscard]] auto get_uncompressed_stream_pos() const -> size_t {
+        return m_uncompressed_stream_pos;
+    }
+
     // Methods implementing the Compressor interface
     /**
      * Closes the compressor

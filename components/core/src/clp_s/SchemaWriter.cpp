@@ -31,4 +31,8 @@ void SchemaWriter::store(ZstdCompressor& compressor) {
         writer->store(compressor);
     }
 }
+
+auto SchemaWriter::store_column(size_t column_idx, ZstdCompressor& compressor) -> void {
+    m_columns.at(column_idx)->store(compressor);
+}
 }  // namespace clp_s

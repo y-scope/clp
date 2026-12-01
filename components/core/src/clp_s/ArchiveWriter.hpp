@@ -42,6 +42,7 @@ struct ArchiveWriterOption {
     bool print_archive_stats;
     bool single_file_archive;
     size_t min_table_size;
+    size_t separate_column_min_size;
     std::vector<std::string> authoritative_timestamp;
     std::string authoritative_timestamp_namespace;
     ClpFlavour flavour{ClpFlavour::Clps};
@@ -346,6 +347,24 @@ public:
 
 private:
     // Types
+    struct ColumnFrameMetadata {
+        ColumnFrameMetadata(uint64_t inflated_size, uint64_t stored_size)
+                : inflated_size(inflated_size),
+                  stored_size(stored_size) {}
+
+        uint64_t inflated_size{};
+        uint64_t stored_size{};
+    };
+
+    struct SeparateColumnStreamMetadata {
+        SeparateColumnStreamMetadata(uint64_t stream_id, std::vector<ColumnFrameMetadata> frames)
+                : stream_id(stream_id),
+                  frames(std::move(frames)) {}
+
+        uint64_t stream_id{};
+        std::vector<ColumnFrameMetadata> frames;
+    };
+
     struct Clpp {
         std::shared_ptr<VariableDictionaryWriter> log_shape_dict;
         std::string parsing_spec;
@@ -368,6 +387,25 @@ private:
      *         - The size of the compressed tables in bytes.
      */
     [[nodiscard]] std::pair<size_t, size_t> store_tables();
+
+    /**
+     * Decides whether a schema table is large and multi-column enough to be stored separately.
+     *
+     * @param schema_writer
+     * @return Whether the schema table should be stored as its own stream with one compression
+     * frame per column.
+     */
+    [[nodiscard]] auto is_separate_column_table(SchemaWriter const& schema_writer) const -> bool;
+
+    /**
+     * Stores a schema table as a sequence of independent Zstd frames, one per column in schema
+     * order, appended to the tables file.
+     *
+     * @param schema_writer
+     * @return The inflated and stored size of each frame.
+     */
+    [[nodiscard]] auto store_separate_column_table(SchemaWriter& schema_writer)
+            -> std::vector<ColumnFrameMetadata>;
 
     /**
      * Compresses, stores, and clears the log shape statistics.
@@ -456,6 +494,7 @@ private:
     bool m_print_archive_stats{};
     bool m_single_file_archive{};
     size_t m_min_table_size{};
+    size_t m_separate_column_min_size{};
 
     std::vector<std::string> m_authoritative_timestamp;
     std::string m_authoritative_timestamp_namespace;

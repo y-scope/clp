@@ -41,6 +41,7 @@ void ArchiveWriter::open(ArchiveWriterOption const& option) {
     m_print_archive_stats = option.print_archive_stats;
     m_single_file_archive = option.single_file_archive;
     m_min_table_size = option.min_table_size;
+    m_separate_column_min_size = option.separate_column_min_size;
     m_archives_dir = option.archives_dir;
     m_authoritative_timestamp = option.authoritative_timestamp;
     m_authoritative_timestamp_namespace = option.authoritative_timestamp_namespace;
@@ -445,9 +446,24 @@ std::pair<size_t, size_t> ArchiveWriter::store_tables() {
      *   - For each stream:
      *     - Offset into the file: <64-bit integer>
      *     - Uncompressed size: <64-bit integer>
-     *   - Number of separate column schemas: <64-bit integer>
-     *     It is always 0 in the current implementation.
-     *   - Undefined section for separate column schemas, reserved for future support.
+     *   - Number of separate column streams: <64-bit integer>
+     *   - For each separate column stream:
+     *     - Stream ID: <64-bit integer> (strictly ascending and less than the number of streams)
+     *     - Number of frames: <64-bit integer> (one per column, in schema column order)
+     *     - Encoding of each frame: <8-bit integer> (one per column, in schema column order)
+     *     - Size of each frame: <64-bit inflated size, 64-bit stored size> (one per column, in
+     *       schema column order)
+     *
+     * A separate-column stream holds exactly one schema table, at offset zero, stored as one
+     * independent compression frame per column in schema order. Concatenating the decoded frames
+     * yields exactly the bytes the table would occupy in a shared stream, so the stream's
+     * uncompressed size is the sum of its frames' inflated sizes. A column that stores no bytes is
+     * recorded as a frame with zero inflated and stored size.
+     *
+     * Each frame's encoding is a `ColumnFrameEncoding` tag. `ArchiveDefault` means the frame is
+     * encoded with the archive-level compression type (`ArchiveHeader::compression_type`). Other
+     * tag values are reserved for future per-frame encodings, such as pass-through; this writer
+     * always emits `ArchiveDefault`.
      *
      * Section 2: Schema Tables Metadata
      * - Contains metadata about schema tables associated with each compression stream.
@@ -459,9 +475,10 @@ std::pair<size_t, size_t> ArchiveWriter::store_tables() {
      *     - Schema ID: <32-bit integer>
      *     - Number of messages: <64-bit integer>
      *
-     * We buffer the first half of the metadata in the "stream_metadata" vector, and the second half
-     * of the metadata in the "schema_metadata" vector as we compress the tables. The metadata is
-     * flushed once all of the schema tables have been compressed.
+     * We buffer the first half of the metadata in the "stream_metadata" and
+     * "separate_column_stream_metadata" vectors, and the second half of the metadata in the
+     * "schema_metadata" vector as we compress the tables. The metadata is flushed once all of the
+     * schema tables have been compressed.
      */
     using schema_map_it = decltype(m_id_to_schema_writer)::iterator;
     std::vector<schema_map_it> schemas;
@@ -479,32 +496,66 @@ std::pair<size_t, size_t> ArchiveWriter::store_tables() {
     };
     std::sort(schemas.begin(), schemas.end(), comp);
 
-    uint64_t current_stream_offset{0};
+    std::vector<SeparateColumnStreamMetadata> separate_column_stream_metadata;
+
     uint64_t current_stream_id{0};
+    uint64_t current_stream_offset{0};
     uint64_t current_table_file_offset{0};
-    m_tables_compressor.open(m_tables_file_writer, m_compression_level);
+    bool is_shared_stream_open{false};
+    auto const close_shared_stream = [&]() -> void {
+        if (false == is_shared_stream_open) {
+            return;
+        }
+        stream_metadata.emplace_back(current_table_file_offset, current_stream_offset);
+        m_tables_compressor.close();
+        is_shared_stream_open = false;
+        current_stream_offset = 0;
+        ++current_stream_id;
+    };
+
     for (auto it : schemas) {
-        it->second->store(m_tables_compressor);
+        auto const schema_id{it->first};
+        auto& schema_writer{*it->second};
+
+        if (is_separate_column_table(schema_writer)) {
+            close_shared_stream();
+            auto const stream_file_offset{m_tables_file_writer.get_pos()};
+            separate_column_stream_metadata.emplace_back(
+                    current_stream_id,
+                    store_separate_column_table(schema_writer)
+            );
+            stream_metadata.emplace_back(
+                    stream_file_offset,
+                    schema_writer.get_total_uncompressed_size()
+            );
+            schema_metadata.emplace_back(
+                    current_stream_id,
+                    0,
+                    schema_id,
+                    schema_writer.get_num_messages()
+            );
+            ++current_stream_id;
+            continue;
+        }
+
+        if (false == is_shared_stream_open) {
+            current_table_file_offset = m_tables_file_writer.get_pos();
+            m_tables_compressor.open(m_tables_file_writer, m_compression_level);
+            is_shared_stream_open = true;
+        }
+        schema_writer.store(m_tables_compressor);
         schema_metadata.emplace_back(
                 current_stream_id,
                 current_stream_offset,
-                it->first,
-                it->second->get_num_messages()
+                schema_id,
+                schema_writer.get_num_messages()
         );
-        current_stream_offset += it->second->get_total_uncompressed_size();
-
-        if (current_stream_offset > m_min_table_size || schemas.size() == schema_metadata.size()) {
-            stream_metadata.emplace_back(current_table_file_offset, current_stream_offset);
-            m_tables_compressor.close();
-            current_stream_offset = 0;
-            ++current_stream_id;
-            current_table_file_offset = m_tables_file_writer.get_pos();
-
-            if (schemas.size() != schema_metadata.size()) {
-                m_tables_compressor.open(m_tables_file_writer, m_compression_level);
-            }
+        current_stream_offset += schema_writer.get_total_uncompressed_size();
+        if (current_stream_offset > m_min_table_size) {
+            close_shared_stream();
         }
     }
+    close_shared_stream();
 
     m_table_metadata_compressor.write_numeric_value(static_cast<uint64_t>(stream_metadata.size()));
     for (auto& stream : stream_metadata) {
@@ -512,10 +563,22 @@ std::pair<size_t, size_t> ArchiveWriter::store_tables() {
         m_table_metadata_compressor.write_numeric_value(stream.uncompressed_size);
     }
 
-    // The current implementation doesn't store large tables as separate columns, so this is always
-    // zero.
-    uint64_t const num_separate_column_schemas{0};
-    m_table_metadata_compressor.write_numeric_value(num_separate_column_schemas);
+    m_table_metadata_compressor.write_numeric_value(
+            static_cast<uint64_t>(separate_column_stream_metadata.size())
+    );
+    for (auto const& [stream_id, frames] : separate_column_stream_metadata) {
+        m_table_metadata_compressor.write_numeric_value(stream_id);
+        m_table_metadata_compressor.write_numeric_value(static_cast<uint64_t>(frames.size()));
+        for (size_t frame_idx{0}; frame_idx < frames.size(); ++frame_idx) {
+            m_table_metadata_compressor.write_numeric_value(
+                    static_cast<uint8_t>(ColumnFrameEncoding::ArchiveDefault)
+            );
+        }
+        for (auto const& [inflated_size, stored_size] : frames) {
+            m_table_metadata_compressor.write_numeric_value(inflated_size);
+            m_table_metadata_compressor.write_numeric_value(stored_size);
+        }
+    }
 
     m_table_metadata_compressor.write_numeric_value(static_cast<uint64_t>(schema_metadata.size()));
     for (auto& schema : schema_metadata) {
@@ -533,6 +596,28 @@ std::pair<size_t, size_t> ArchiveWriter::store_tables() {
     m_tables_file_writer.close();
 
     return {table_metadata_compressed_size, table_compressed_size};
+}
+
+auto ArchiveWriter::is_separate_column_table(SchemaWriter const& schema_writer) const -> bool {
+    return 0 != m_separate_column_min_size && 1 < schema_writer.get_num_columns()
+           && schema_writer.get_total_uncompressed_size() >= m_separate_column_min_size;
+}
+
+auto ArchiveWriter::store_separate_column_table(SchemaWriter& schema_writer)
+        -> std::vector<ColumnFrameMetadata> {
+    std::vector<ColumnFrameMetadata> frames;
+    auto const num_columns{schema_writer.get_num_columns()};
+    frames.reserve(num_columns);
+    for (size_t column_idx{0}; column_idx < num_columns; ++column_idx) {
+        auto const frame_file_offset{m_tables_file_writer.get_pos()};
+        m_tables_compressor.open(m_tables_file_writer, m_compression_level);
+        schema_writer.store_column(column_idx, m_tables_compressor);
+        auto const inflated_size{m_tables_compressor.get_uncompressed_stream_pos()};
+        m_tables_compressor.close();
+        auto const stored_size{m_tables_file_writer.get_pos() - frame_file_offset};
+        frames.emplace_back(inflated_size, stored_size);
+    }
+    return frames;
 }
 
 auto ArchiveWriter::update_parent_rule_shapes(clpp::ParentRuleShapes shapes)
