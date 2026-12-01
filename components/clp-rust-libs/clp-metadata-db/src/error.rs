@@ -18,7 +18,7 @@ pub enum Error {
 
     /// A stored archive row has a begin timestamp after its end timestamp.
     #[error("invalid stored archive timestamp range: {0}")]
-    InvalidArchiveTimestampRange(#[from] InvalidArchiveTimestampRangeError),
+    InvalidArchiveTimestampRange(#[source] InvalidArchiveTimestampRangeError),
 
     /// `create_or_get_dataset` found the dataset, but with other settings than requested.
     #[error("the dataset exists with other settings than requested: {existing:?}")]
