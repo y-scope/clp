@@ -125,7 +125,8 @@ ColumnDescriptor::ColumnDescriptor(ColumnDescriptor const& other)
           m_bound_node_id{other.m_bound_node_id},
           m_pinned_leaf{other.m_pinned_leaf},
           m_bound_by_decomposition{other.m_bound_by_decomposition},
-          m_excludes_decomposable_nodes{other.m_excludes_decomposable_nodes} {}
+          m_excludes_decomposable_nodes{other.m_excludes_decomposable_nodes},
+          m_holds_when_undefined{other.m_holds_when_undefined} {}
 
 auto ColumnDescriptor::copy() const -> std::shared_ptr<ColumnDescriptor> {
     std::shared_ptr<ColumnDescriptor> copied{new ColumnDescriptor{*this}};
@@ -246,6 +247,7 @@ auto ColumnDescriptor::operator==(ColumnDescriptor const& rhs) const -> bool {
            && m_pinned_leaf == rhs.m_pinned_leaf && m_namespace == rhs.m_namespace
            && m_pure_wildcard == rhs.m_pure_wildcard && m_subtree_type == rhs.m_subtree_type
            && m_excludes_decomposable_nodes == rhs.m_excludes_decomposable_nodes
+           && m_holds_when_undefined == rhs.m_holds_when_undefined
            && m_unresolved_descriptors == rhs.m_unresolved_descriptors
            && m_unresolved_tokens == rhs.m_unresolved_tokens;
 }

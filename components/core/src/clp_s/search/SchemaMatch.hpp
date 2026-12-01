@@ -87,12 +87,15 @@ private:
      * Decomposable nodes are covered separately by per-node filters.
      * @param column The pure wildcard column.
      * @param filter The pure wildcard filter to copy.
+     * @param holds_when_undefined Whether the copy holds on a record with no compatible
+     * non-decomposable value (see `ast::ColumnDescriptor::holds_when_undefined`).
      * @return The filter, or nullptr if `column` is a shape() column (shapes exist only on
      * decomposable nodes).
      */
     [[nodiscard]] static auto build_non_decomposable_wildcard_filter(
             ast::ColumnDescriptor const& column,
-            ast::FilterExpr const& filter
+            ast::FilterExpr const& filter,
+            bool holds_when_undefined
     ) -> std::shared_ptr<ast::Expression>;
 
     /**
@@ -454,7 +457,9 @@ private:
     /**
      * Builds the negated expression for one group of schemas that contain exactly the decomposable
      * nodes `node_ids`: an AND of a `NarrowSchemasExpr` for `schema_ids`, the inverted
-     * non-decomposable wildcard filter, and the negated filter of every node in `node_ids`.
+     * non-decomposable wildcard filter, and the negated filter of every node in `node_ids`. When
+     * `node_ids` is non-empty, every record in the group has a compatible (decomposable) value, so
+     * the non-decomposable filter holds on a record where it is undefined.
      * @param column The pure wildcard column.
      * @param filter The inverted filter.
      * @param node_ids The nodes contained by every schema in `schema_ids` (may be empty).

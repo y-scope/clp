@@ -143,6 +143,9 @@ This doesn't apply when the value restricts the kv-pair's type. For example, `*:
 log events with at least one kv-pair whose value is `null`, and `NOT *: null` only matches log events
 with at least one kv-pair whose value isn't `null` (so it doesn't match `{}`). This is consistent
 with `key: null` and `NOT key: null`, which only match log events that contain `key`.
+
+Likewise, `NOT *: value` only matches log events with at least one kv-pair whose value could match
+`value` (e.g., a string value for `NOT *: "some text"`) and where no such kv-pair does match.
 :::
 
 To search for a kv-pair where only some parts of a nested key are known, you can replace the unknown
