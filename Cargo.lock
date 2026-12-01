@@ -960,8 +960,6 @@ version = "0.13.1-dev"
 dependencies = [
  "anyhow",
  "clp-rust-utils",
- "serde",
- "serde_json",
  "sqlx",
  "thiserror",
 ]

@@ -6,7 +6,6 @@ use clp_rust_utils::dataset::DatasetName;
 use clp_rust_utils::types::ArchiveId;
 use clp_rust_utils::types::ArchiveUuid;
 use clp_rust_utils::types::DatasetId;
-use serde::Deserialize;
 
 /// An archive's inclusive range of timestamps, in Unix epoch milliseconds.
 ///
@@ -14,8 +13,7 @@ use serde::Deserialize;
 /// [`ArchiveTimestampRange::WITHOUT_TIMESTAMPS`], since `clp_archives` stores both timestamps as
 /// `NOT NULL` columns (the begin timestamp is part of its primary and partition keys). An archive
 /// whose events all have timestamp 0 has the same range, so the two can't be told apart.
-#[derive(Debug, Deserialize, Eq, PartialEq)]
-#[serde(try_from = "UncheckedArchiveTimestampRange")]
+#[derive(Debug, Eq, PartialEq)]
 pub struct ArchiveTimestampRange {
     begin_timestamp_millisecs: i64,
     end_timestamp_millisecs: i64,
@@ -82,17 +80,6 @@ impl ArchiveTimestampRange {
     pub const fn span_millisecs(&self) -> u64 {
         self.end_timestamp_millisecs
             .abs_diff(self.begin_timestamp_millisecs)
-    }
-}
-
-impl TryFrom<UncheckedArchiveTimestampRange> for ArchiveTimestampRange {
-    type Error = InvalidArchiveTimestampRangeError;
-
-    fn try_from(value: UncheckedArchiveTimestampRange) -> Result<Self, Self::Error> {
-        Self::new(
-            value.begin_timestamp_millisecs,
-            value.end_timestamp_millisecs,
-        )
     }
 }
 
@@ -194,14 +181,6 @@ pub struct SpaceSavings {
     pub num_compressed_bytes: u64,
 }
 
-/// The fields of an [`ArchiveTimestampRange`] before its invariant is checked.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct UncheckedArchiveTimestampRange {
-    begin_timestamp_millisecs: i64,
-    end_timestamp_millisecs: i64,
-}
-
 #[cfg(test)]
 mod tests {
     use super::ArchiveTimestampRange;
@@ -223,33 +202,6 @@ mod tests {
                 })
             );
         }
-        Ok(())
-    }
-
-    #[test]
-    fn archive_timestamp_range_deserialization_rejects_a_begin_after_the_end() -> anyhow::Result<()>
-    {
-        let range: ArchiveTimestampRange = serde_json::from_value(serde_json::json!({
-            "begin_timestamp_millisecs": 1,
-            "end_timestamp_millisecs": 2,
-        }))?;
-        assert_eq!(range, ArchiveTimestampRange::new(1, 2)?);
-
-        let error = serde_json::from_value::<ArchiveTimestampRange>(serde_json::json!({
-            "begin_timestamp_millisecs": 2,
-            "end_timestamp_millisecs": 1,
-        }))
-        .expect_err("a reversed range should be rejected");
-        // `serde_json::Error` keeps a custom error only as its message, so the message is the only
-        // way to check that the range's own error caused the rejection.
-        assert_eq!(
-            error.to_string(),
-            InvalidArchiveTimestampRangeError {
-                begin_timestamp_millisecs: 2,
-                end_timestamp_millisecs: 1,
-            }
-            .to_string()
-        );
         Ok(())
     }
 

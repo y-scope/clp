@@ -60,7 +60,7 @@ pub fn create_table_statements(tables: &MetadataTables) -> [String; 4] {
             "CREATE TABLE IF NOT EXISTS `{column_metadata}` (
                 `dataset_id` SMALLINT UNSIGNED NOT NULL,
                 `name` VARBINARY(2048) NOT NULL,
-                `type` TINYINT NOT NULL,
+                `type` TINYINT UNSIGNED NOT NULL,
                 PRIMARY KEY (`dataset_id`, `name`, `type`)
             )"
         ),

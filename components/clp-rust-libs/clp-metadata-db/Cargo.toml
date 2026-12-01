@@ -9,10 +9,8 @@ path = "src/lib.rs"
 
 [dependencies]
 clp-rust-utils = { workspace = true }
-serde = { workspace = true }
 sqlx = { workspace = true }
 thiserror = { workspace = true }
 
 [dev-dependencies]
 anyhow = { workspace = true }
-serde_json = { workspace = true }

@@ -355,7 +355,7 @@ mod tests {
     }
 
     #[test]
-    fn dataset_name_decodes_from_mysql_string_and_binary_columns() {
+    fn dataset_name_is_compatible_with_mysql_string_and_binary_columns() {
         for type_info in [
             <str as sqlx::Type<MySql>>::type_info(),
             <[u8] as sqlx::Type<MySql>>::type_info(),
