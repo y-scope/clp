@@ -234,13 +234,13 @@ impl JobLifecycle {
         match &transition {
             TerminalTransition::CancelledAfterCompletion => {
                 tracing::info!(
-                    query_job_id = % self.job_id,
+                    job_id = % self.job_id,
                     "{CANCELLED_AFTER_COMPLETION_MESSAGE}",
                 );
             }
             TerminalTransition::UnexpectedCancellation => {
                 tracing::error!(
-                    query_job_id = % self.job_id,
+                    job_id = % self.job_id,
                     "{CANCELLED_UNEXPECTED_MESSAGE}",
                 );
             }

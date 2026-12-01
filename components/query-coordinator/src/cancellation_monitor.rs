@@ -96,13 +96,13 @@ impl<SubmitterType: SpiderJobSubmitter> CancellationMonitor<SubmitterType> {
 
         for query_job_id in query_job_ids {
             tracing::info!(
-                query_job_id = % query_job_id,
+                job_id = % query_job_id,
                 "Cancelling a query job that was never submitted.",
             );
             if let Err(e) = self.cancel_unsubmitted_job(query_job_id).await {
                 tracing::error!(
                     error = % e,
-                    query_job_id = % query_job_id,
+                    job_id = % query_job_id,
                     "Failed to cancel a query job that was never submitted. Skipping.",
                 );
             }
@@ -197,7 +197,7 @@ impl<SubmitterType: SpiderJobSubmitter> CancellationMonitor<SubmitterType> {
             Ok(()) => {}
             Err(Error::SpiderClient(ClientError::JobNotFound)) => {
                 tracing::error!(
-                    query_job_id = % query_job_id,
+                    job_id = % query_job_id,
                     spider_job_id = % spider_job_id,
                     "The query job's Spider job was not found. Failing the query job.",
                 );
@@ -212,7 +212,7 @@ impl<SubmitterType: SpiderJobSubmitter> CancellationMonitor<SubmitterType> {
             Err(e) => return Err(e),
         }
         tracing::info!(
-            query_job_id = % query_job_id,
+            job_id = % query_job_id,
             spider_job_id = % spider_job_id,
             "Relayed the query job cancellation to Spider.",
         );
@@ -274,7 +274,7 @@ impl<SubmitterType: SpiderJobSubmitter> CancellationMonitor<SubmitterType> {
             .ok_or(Error::JobMetadataCorrupted(query_job_id))?;
         if QueryJobStatus::CancelRequested != observed_status {
             tracing::info!(
-                query_job_id = % query_job_id,
+                job_id = % query_job_id,
                 observed_status = ? observed_status,
                 to = ? to,
                 "Skipping the cancellation transition: the query job is no longer in \
