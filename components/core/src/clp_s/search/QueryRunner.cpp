@@ -815,7 +815,7 @@ bool QueryRunner::evaluate_clp_string_filter(
 bool QueryRunner::evaluate_var_string_filter(
         FilterOperation op,
         std::vector<VariableStringColumnReader*> const& readers,
-        std::unordered_set<int64_t>* matching_vars
+        std::unordered_set<variable_dictionary_id_t>* matching_vars
 ) const {
     if (FilterOperation::EXISTS == op || FilterOperation::NEXISTS == op) {
         return true;
@@ -826,7 +826,7 @@ bool QueryRunner::evaluate_var_string_filter(
     }
 
     for (VariableStringColumnReader* reader : readers) {
-        int64_t id = reader->get_variable_id(m_cur_message);
+        auto const id = reader->get_variable_id(m_cur_message);
         bool matched = matching_vars->count(id) > 0;
 
         if ((FilterOperation::EQ == op) == matched) {
@@ -1157,7 +1157,7 @@ auto QueryRunner::get_or_build_clp_query(std::string const& query_string) -> clp
 }
 
 auto QueryRunner::get_or_build_var_matches(std::string const& query_string)
-        -> std::unordered_set<int64_t>* {
+        -> std::unordered_set<variable_dictionary_id_t>* {
     auto const [it, inserted]{m_string_var_match_map.try_emplace(query_string)};
     auto& matching_vars{it->second};
     if (false == inserted) {

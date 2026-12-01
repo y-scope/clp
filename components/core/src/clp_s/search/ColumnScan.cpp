@@ -14,6 +14,7 @@
 
 #include <clp/Query.hpp>
 #include <clp_s/ColumnReader.hpp>
+#include <clp_s/Defs.hpp>
 
 #include "ast/AndExpr.hpp"
 #include "ast/Expression.hpp"
@@ -119,7 +120,7 @@ clp_string_matches(ClpStringColumnReader* reader, clp::Query const& query, uint6
         uint64_t num_messages,
         std::vector<VariableStringColumnReader*> const& readers,
         FilterOperation operation,
-        std::unordered_set<int64_t> const& matching_vars
+        std::unordered_set<variable_dictionary_id_t> const& matching_vars
 ) -> ColumnScan::Bitmap;
 
 /**
@@ -270,14 +271,12 @@ clp_string_matches(ClpStringColumnReader* reader, clp::Query const& query, uint6
         uint64_t num_messages,
         std::vector<VariableStringColumnReader*> const& readers,
         FilterOperation operation,
-        std::unordered_set<int64_t> const& matching_vars
+        std::unordered_set<variable_dictionary_id_t> const& matching_vars
 ) -> ColumnScan::Bitmap {
     ColumnScan::Bitmap bitmap(num_messages, 0);
     for (auto* reader : readers) {
         for (uint64_t message_index{0}; message_index < num_messages; ++message_index) {
-            auto const matched = matching_vars.contains(
-                    static_cast<int64_t>(reader->get_variable_id(message_index))
-            );
+            auto const matched = matching_vars.contains(reader->get_variable_id(message_index));
             bitmap[message_index] |= ((FilterOperation::EQ == operation) == matched) ? 1 : 0;
         }
     }

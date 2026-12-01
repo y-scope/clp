@@ -17,6 +17,7 @@
 #include <simdjson.h>
 
 #include <clp/ReaderInterface.hpp>
+#include <clp_s/Defs.hpp>
 #include <clp_s/search/ColumnScan.hpp>
 
 #include "../../clp/Query.hpp"
@@ -184,13 +185,14 @@ private:
     std::shared_ptr<ReaderUtils::SchemaMap> m_schemas;
 
     std::map<std::string, std::optional<clp::Query>> m_string_query_map;
-    std::map<std::string, std::unordered_set<int64_t>> m_string_var_match_map;
+    std::map<std::string, std::unordered_set<variable_dictionary_id_t>> m_string_var_match_map;
     std::unordered_map<ast::Expression*, clp::Query*> m_expr_clp_query;
-    std::unordered_map<ast::Expression*, std::unordered_set<int64_t>*> m_expr_var_match_map;
+    std::unordered_map<ast::Expression*, std::unordered_set<variable_dictionary_id_t>*>
+            m_expr_var_match_map;
     // The variable-match set for a pure-wildcard filter whose literal can never equal a `VarString`
     // value. It must stay empty.
-    std::unique_ptr<std::unordered_set<int64_t>> m_empty_var_match_set{
-            std::make_unique<std::unordered_set<int64_t>>()
+    std::unique_ptr<std::unordered_set<variable_dictionary_id_t>> m_empty_var_match_set{
+            std::make_unique<std::unordered_set<variable_dictionary_id_t>>()
     };
     std::unordered_map<int32_t, std::vector<ClpStringColumnReader*>> m_clp_string_readers;
     std::unordered_map<int32_t, std::vector<VariableStringColumnReader*>> m_var_string_readers;
@@ -362,7 +364,7 @@ private:
     auto evaluate_var_string_filter(
             ast::FilterOperation op,
             std::vector<VariableStringColumnReader*> const& readers,
-            std::unordered_set<int64_t>* matching_vars
+            std::unordered_set<variable_dictionary_id_t>* matching_vars
     ) const -> bool;
 
     /**
@@ -600,7 +602,7 @@ private:
      * first use.
      */
     [[nodiscard]] auto get_or_build_var_matches(std::string const& query_string)
-            -> std::unordered_set<int64_t>*;
+            -> std::unordered_set<variable_dictionary_id_t>*;
 
     /**
      * Populates the set of internal columns that get ignored during dynamic wildcard expansion.
