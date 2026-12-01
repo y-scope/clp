@@ -135,6 +135,9 @@ impl ClpDbTransaction<'_> {
         Ok(self.transaction.rollback().await?)
     }
 
+    /// An interim accessor, until the job tables move into this library and their statements become
+    /// library operations.
+    ///
     /// # Returns
     ///
     /// The underlying `sqlx` transaction, for statements on tables outside this library (e.g. the
