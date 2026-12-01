@@ -815,7 +815,7 @@ bool QueryRunner::evaluate_clp_string_filter(
 bool QueryRunner::evaluate_var_string_filter(
         FilterOperation op,
         std::vector<VariableStringColumnReader*> const& readers,
-        std::unordered_set<variable_dictionary_id_t>* matching_vars
+        std::unordered_set<variable_dictionary_id_t> const* matching_vars
 ) const {
     if (FilterOperation::EXISTS == op || FilterOperation::NEXISTS == op) {
         return true;

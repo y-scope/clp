@@ -25,8 +25,8 @@ public:
             = std::unordered_map<int32_t, std::vector<VariableStringColumnReader*>>;
     using TimestampReaderMap = std::unordered_map<int32_t, TimestampColumnReader*>;
     using ClpQueryMap = std::unordered_map<ast::Expression*, clp::Query*>;
-    using VarMatchMap
-            = std::unordered_map<ast::Expression*, std::unordered_set<variable_dictionary_id_t>*>;
+    using VarMatchMap = std::
+            unordered_map<ast::Expression*, std::unordered_set<variable_dictionary_id_t> const*>;
 
     /**
      * Column readers pinned to a leaf placeholder position, keyed by the filter expression. A
