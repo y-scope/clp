@@ -183,7 +183,7 @@ impl JobLifecycle {
             Error::InvalidJobStatusTransition { from, .. } if from.is_terminal() => return,
             Error::JobCancelled => JobOutcome::Cancelled,
             error => JobOutcome::Failed {
-                error_message: format!("Query job failed: {error}"),
+                error_message: format!("Job failed: {error}"),
             },
         };
 
