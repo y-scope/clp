@@ -45,7 +45,7 @@ impl JobLifecycle {
 
     /// Plans and drives a dispatched job to completion.
     ///
-    /// When the plan has no work, persists success without registering a Spider job. On failure,
+    /// When the plan has no work, finalizes the job without registering it with Spider. On failure,
     /// logs the error and attempts to persist a terminal status.
     ///
     /// # Type Parameters
