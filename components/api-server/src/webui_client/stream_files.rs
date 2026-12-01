@@ -8,6 +8,7 @@ use clp_rust_utils::aws::AWS_DEFAULT_REGION;
 use clp_rust_utils::clp_config::package::config::ApiServer;
 use clp_rust_utils::clp_config::package::config::StorageEngine;
 use clp_rust_utils::clp_config::package::config::StreamOutputStorage;
+use clp_rust_utils::database::mysql::query_job;
 use clp_rust_utils::dataset::DatasetName;
 use clp_rust_utils::job_config::ExtractJsonJobConfig;
 use clp_rust_utils::job_config::QUERY_JOBS_TABLE_NAME;
@@ -163,10 +164,9 @@ impl WebuiClient {
         .last_insert_id();
 
         job_polling::wait_for_status(
-            &self.sql_pool,
-            job_id,
             &self.get_api_server_config().query_job_polling,
-            ClientError::ExtractionJobNotFound,
+            || query_job::get_status(&self.sql_pool, job_id),
+            || ClientError::ExtractionJobNotFound(job_id),
             |status| extraction_poll_result(job_id, status),
         )
         .await

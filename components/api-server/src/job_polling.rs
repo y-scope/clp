@@ -6,45 +6,53 @@ use std::ops::ControlFlow;
 use std::time::Duration;
 
 use clp_rust_utils::clp_config::package::config::QueryJobPollingConfig;
-use clp_rust_utils::database::mysql::query_job;
 use clp_rust_utils::job_config::QueryJobStatus;
-use sqlx::MySqlPool;
 
 use crate::error::ClientError;
 
-/// Polls a job's status according to the supplied policy.
+/// Reads a job's status immediately, then polls with backoff until `evaluate_status` returns
+/// [`ControlFlow::Break`].
 ///
 /// # Type Parameters
 ///
-/// * `OutputType` - The value returned when polling ends successfully.
+/// * `OutputType` - The type of the value returned on success.
+/// * `ReadFutureType` - The future type returned by `read_status`.
 ///
 /// # Returns
 ///
-/// The value supplied by `evaluate_status` on success.
+/// The value in the result carried by [`ControlFlow::Break`] on success.
 ///
 /// # Errors
 ///
 /// Returns an error if:
 ///
-/// * Forwards [`poll_status`]'s return values on failure.
+/// * [`ClientError`] if the job doesn't exist. The error is supplied by `job_not_found`.
+/// * Forwards `read_status`'s return values on failure.
+/// * Forwards `evaluate_status`'s return values on failure.
 ///
 /// # Cancel safety
 ///
-/// Dropping the future stops polling without cancelling or modifying the job.
-pub async fn wait_for_status<OutputType>(
-    sql_pool: &MySqlPool,
-    job_id: u64,
+/// Dropping the future stops polling and drops any in-progress read future. It does not undo work
+/// already performed by the callbacks.
+pub async fn wait_for_status<
+    OutputType,
+    ReadFutureType: Future<Output = Result<Option<QueryJobStatus>, clp_rust_utils::Error>> + Send,
+>(
     config: &QueryJobPollingConfig,
-    job_not_found: impl FnOnce(u64) -> ClientError,
-    evaluate_status: impl FnMut(QueryJobStatus) -> ControlFlow<Result<OutputType, ClientError>>,
+    mut read_status: impl FnMut() -> ReadFutureType,
+    job_not_found: impl FnOnce() -> ClientError,
+    mut evaluate_status: impl FnMut(QueryJobStatus) -> ControlFlow<Result<OutputType, ClientError>>,
 ) -> Result<OutputType, ClientError> {
-    poll_status(
-        config,
-        || query_job::get_status(sql_pool, job_id),
-        || job_not_found(job_id),
-        evaluate_status,
-    )
-    .await
+    let mut backoff = Backoff::new(config);
+    loop {
+        let Some(status) = read_status().await? else {
+            return Err(job_not_found());
+        };
+        if let ControlFlow::Break(result) = evaluate_status(status) {
+            return result;
+        }
+        tokio::time::sleep(backoff.next_delay()).await;
+    }
 }
 
 /// The backoff between status reads. The initial delay is at least one millisecond, and each next
@@ -89,51 +97,6 @@ impl Backoff {
     }
 }
 
-/// Reads a job's status immediately, then polls with backoff until `evaluate_status` returns
-/// [`ControlFlow::Break`].
-///
-/// # Type Parameters
-///
-/// * `OutputType` - The type of the value returned on success.
-/// * `ReadFutureType` - The future type returned by `read_status`.
-///
-/// # Returns
-///
-/// The value in the result carried by [`ControlFlow::Break`] on success.
-///
-/// # Errors
-///
-/// Returns an error if:
-///
-/// * [`ClientError`] if the job doesn't exist. The error is supplied by `job_not_found`.
-/// * Forwards `read_status`'s return values on failure.
-/// * Forwards `evaluate_status`'s return values on failure.
-///
-/// # Cancel safety
-///
-/// Dropping the future stops polling and drops any in-progress read future. It does not undo work
-/// already performed by the callbacks.
-async fn poll_status<
-    OutputType,
-    ReadFutureType: Future<Output = Result<Option<QueryJobStatus>, clp_rust_utils::Error>> + Send,
->(
-    config: &QueryJobPollingConfig,
-    mut read_status: impl FnMut() -> ReadFutureType,
-    job_not_found: impl FnOnce() -> ClientError,
-    mut evaluate_status: impl FnMut(QueryJobStatus) -> ControlFlow<Result<OutputType, ClientError>>,
-) -> Result<OutputType, ClientError> {
-    let mut backoff = Backoff::new(config);
-    loop {
-        let Some(status) = read_status().await? else {
-            return Err(job_not_found());
-        };
-        if let ControlFlow::Break(result) = evaluate_status(status) {
-            return result;
-        }
-        tokio::time::sleep(backoff.next_delay()).await;
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::future::ready;
@@ -143,7 +106,7 @@ mod tests {
     use clp_rust_utils::clp_config::package::config::QueryJobPollingConfig;
 
     use super::Backoff;
-    use super::poll_status;
+    use super::wait_for_status;
     use crate::error::ClientError;
 
     const POLL_CONFIG: QueryJobPollingConfig = QueryJobPollingConfig {
@@ -219,7 +182,7 @@ mod tests {
 
         let terminal_status = tokio::time::timeout(
             POLL_TIMEOUT,
-            poll_status(
+            wait_for_status(
                 &POLL_CONFIG,
                 || {
                     read_times.push(start.elapsed());
@@ -261,7 +224,7 @@ mod tests {
         let mut read_result = Some(Ok(None));
         let result: Result<(), _> = tokio::time::timeout(
             POLL_TIMEOUT,
-            poll_status(
+            wait_for_status(
                 &POLL_CONFIG,
                 || {
                     ready(
@@ -288,7 +251,7 @@ mod tests {
         let mut read_result = Some(Err(sqlx::Error::PoolTimedOut.into()));
         let result: Result<(), _> = tokio::time::timeout(
             POLL_TIMEOUT,
-            poll_status(
+            wait_for_status(
                 &POLL_CONFIG,
                 || {
                     ready(
