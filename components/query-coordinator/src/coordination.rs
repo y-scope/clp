@@ -491,9 +491,6 @@ impl Coordinator {
     /// in [`QueryJobStatus::Running`], [`QueryJobStatus::CancelRequested`], or
     /// [`QueryJobStatus::Cancelling`].
     ///
-    /// A submitted job whose config cannot be deserialized is marked [`QueryJobStatus::Failed`] and
-    /// skipped.
-    ///
     /// # Returns
     ///
     /// The submitted query jobs to recover on success.
@@ -505,43 +502,18 @@ impl Coordinator {
     /// * Forwards [`sqlx::query::QueryAs::fetch_all`]'s return values on failure.
     async fn fetch_submitted_jobs(&self) -> Result<Vec<SubmittedJob>, Error> {
         const QUERY: &str = formatcp!(
-            "SELECT `id`, `spider_id`, `status`, `job_config` FROM `{table}` WHERE `type` = ? AND \
-             `status` IN (?, ?, ?) AND `spider_id` IS NOT NULL;",
+            "SELECT `id`, `spider_id`, `status` FROM `{table}` WHERE `type` = ? AND `status` IN \
+             (?, ?, ?) AND `spider_id` IS NOT NULL;",
             table = QUERY_JOBS_TABLE_NAME,
         );
 
-        let rows = sqlx::query_as::<_, SubmittedJobRowProjection>(QUERY)
+        let jobs = sqlx::query_as::<_, SubmittedJob>(QUERY)
             .bind(QueryJobType::SearchOrAggregation)
             .bind(QueryJobStatus::Running)
             .bind(QueryJobStatus::CancelRequested)
             .bind(QueryJobStatus::Cancelling)
             .fetch_all(&self.db_pool)
             .await?;
-
-        let mut jobs = Vec::new();
-        for row in rows {
-            if let Err(error) =
-                rmp_serde::from_slice::<QueryJobConfig>(&row.serialized_query_job_config)
-            {
-                tracing::error!(
-                    error = % error,
-                    job_id = % row.id,
-                    "Failed to deserialize query job config of a submitted job. The database \
-                     might be corrupted. Skipping."
-                );
-                self.mark_job_failed(
-                    row.id,
-                    &format!("Failed to deserialize query job config: {error}"),
-                )
-                .await;
-                continue;
-            }
-            jobs.push(SubmittedJob {
-                id: row.id,
-                spider_job_id: row.spider_job_id,
-                status: row.status,
-            });
-        }
 
         Ok(jobs)
     }
@@ -551,8 +523,10 @@ const MILLISECS_PER_MINUTE: NonZeroU64 =
     NonZeroU64::new(60_000).expect("constant should not be zero");
 
 /// A query job that was submitted to Spider by a previous coordinator instance.
+#[derive(Debug, sqlx::FromRow)]
 struct SubmittedJob {
     id: QueryJobId,
+    #[sqlx(rename = "spider_id")]
     spider_job_id: SpiderJobId,
     status: QueryJobStatus,
 }
@@ -564,15 +538,4 @@ struct PendingJobRowProjection {
     #[sqlx(rename = "job_config")]
     serialized_query_job_config: Vec<u8>,
     job_creation_timestamp_millisecs: i64,
-}
-
-/// A projection of the columns read from a query job row that was submitted to Spider.
-#[derive(Debug, sqlx::FromRow)]
-struct SubmittedJobRowProjection {
-    id: QueryJobId,
-    #[sqlx(rename = "spider_id")]
-    spider_job_id: SpiderJobId,
-    status: QueryJobStatus,
-    #[sqlx(rename = "job_config")]
-    serialized_query_job_config: Vec<u8>,
 }
