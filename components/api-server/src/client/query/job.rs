@@ -182,6 +182,7 @@ impl Client {
             query_success_poll_result,
         )
         .await
+        .map(|_| ())
     }
 
     /// Loads the configuration of a previously submitted query job.
@@ -232,13 +233,13 @@ impl Client {
 
 /// # Returns
 ///
-/// [`ControlFlow::Break`] with `Ok(status)` if the status is terminal, or [`ControlFlow::Continue`]
+/// [`ControlFlow::Break`] with `Ok(())` if the status is terminal, or [`ControlFlow::Continue`]
 /// otherwise.
 const fn query_termination_poll_result(
     status: QueryJobStatus,
-) -> ControlFlow<Result<QueryJobStatus, ClientError>> {
+) -> ControlFlow<Result<(), ClientError>> {
     if status.is_terminal() {
-        ControlFlow::Break(Ok(status))
+        ControlFlow::Break(Ok(()))
     } else {
         ControlFlow::Continue(())
     }
@@ -316,16 +317,16 @@ mod tests {
         for (status, expected) in [
             (Status::Pending, ControlFlow::Continue(())),
             (Status::Running, ControlFlow::Continue(())),
-            (Status::Succeeded, ControlFlow::Break(Status::Succeeded)),
-            (Status::Failed, ControlFlow::Break(Status::Failed)),
+            (Status::Succeeded, ControlFlow::Break(())),
+            (Status::Failed, ControlFlow::Break(())),
             (Status::CancelRequested, ControlFlow::Continue(())),
             (Status::Cancelling, ControlFlow::Continue(())),
-            (Status::Cancelled, ControlFlow::Break(Status::Cancelled)),
-            (Status::Killed, ControlFlow::Break(Status::Killed)),
+            (Status::Cancelled, ControlFlow::Break(())),
+            (Status::Killed, ControlFlow::Break(())),
         ] {
             assert_eq!(
                 query_termination_poll_result(status)
-                    .map_break(|result| result.expect("the terminal status should be returned")),
+                    .map_break(|result| result.expect("the policy should not return an error")),
                 expected,
                 "status: {status:?}"
             );

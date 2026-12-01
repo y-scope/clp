@@ -13,9 +13,13 @@ use crate::error::ClientError;
 /// Reads a job's status immediately, then polls with backoff until `evaluate_status` returns
 /// [`ControlFlow::Break`].
 ///
+/// # Type Parameters
+///
+/// * `ReadFutureType` - The future type returned by `read_status`.
+///
 /// # Returns
 ///
-/// The status that `evaluate_status` stopped polling on, on success.
+/// The job status at which polling stopped on success.
 ///
 /// # Errors
 ///
@@ -29,9 +33,11 @@ use crate::error::ClientError;
 ///
 /// Dropping the future stops polling and drops any in-progress read future. It does not undo work
 /// already performed by the callbacks.
-pub async fn wait_for_status(
+pub async fn wait_for_status<
+    ReadFutureType: Future<Output = Result<Option<QueryJobStatus>, clp_rust_utils::Error>> + Send,
+>(
     config: &QueryJobPollingConfig,
-    mut read_status: impl AsyncFnMut() -> Result<Option<QueryJobStatus>, clp_rust_utils::Error>,
+    mut read_status: impl FnMut() -> ReadFutureType,
     job_not_found: impl FnOnce() -> ClientError,
     mut evaluate_status: impl FnMut(QueryJobStatus) -> ControlFlow<Result<(), ClientError>>,
 ) -> Result<QueryJobStatus, ClientError> {
@@ -188,7 +194,7 @@ mod tests {
                 |status| {
                     observed_statuses.push(status);
                     if status == QueryJobStatus::Succeeded {
-                        ControlFlow::Break(Ok(status))
+                        ControlFlow::Break(Ok(()))
                     } else {
                         ControlFlow::Continue(())
                     }
@@ -214,7 +220,7 @@ mod tests {
         const JOB_ID: u64 = 42;
 
         let mut read_result = Some(Ok(None));
-        let result: Result<(), _> = tokio::time::timeout(
+        let result = tokio::time::timeout(
             POLL_TIMEOUT,
             wait_for_status(
                 &POLL_CONFIG,
@@ -241,7 +247,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn polling_propagates_the_status_read_error() {
         let mut read_result = Some(Err(sqlx::Error::PoolTimedOut.into()));
-        let result: Result<(), _> = tokio::time::timeout(
+        let result = tokio::time::timeout(
             POLL_TIMEOUT,
             wait_for_status(
                 &POLL_CONFIG,

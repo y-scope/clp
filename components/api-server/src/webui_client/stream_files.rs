@@ -170,6 +170,7 @@ impl WebuiClient {
             |status| extraction_poll_result(job_id, status),
         )
         .await
+        .map(|_| ())
     }
 
     /// # Returns
