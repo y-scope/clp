@@ -3,7 +3,7 @@
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering;
 
-use clp_rust_utils::types::ArchiveUuid;
+use clp_rust_utils::archive::ArchiveUuid;
 
 /// The outcome of claiming a result index on a [`TaskCursor`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -81,7 +81,7 @@ mod tests {
     ///
     /// A cursor for the test archive.
     fn new_cursor() -> TaskCursor {
-        use clp_rust_utils::types::ArchiveUuid;
+        use clp_rust_utils::archive::ArchiveUuid;
 
         use crate::test_utils::ARCHIVE_UUID;
 

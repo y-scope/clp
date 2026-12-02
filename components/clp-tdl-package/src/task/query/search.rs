@@ -9,6 +9,7 @@ use std::process::Command;
 use std::process::Stdio;
 
 use anyhow::Context;
+use clp_rust_utils::archive::ArchiveUuid;
 use clp_rust_utils::clp_config::S3Config;
 use clp_rust_utils::clp_config::package::config::ResultsCache;
 use clp_rust_utils::clp_config::package::config::SpiderTaskExecutorConfig;
@@ -21,7 +22,6 @@ use clp_rust_utils::job_config::QueryJobId;
 use clp_rust_utils::job_config::QueryOutput;
 use clp_rust_utils::job_config::SearchQuery;
 use clp_rust_utils::timeline;
-use clp_rust_utils::types::ArchiveUuid;
 use spider_core::task::TaskIndex;
 use spider_core::types::id::TaskId;
 
@@ -526,6 +526,7 @@ mod tests {
     use std::path::Path;
     use std::path::PathBuf;
 
+    use clp_rust_utils::archive::ArchiveUuid;
     use clp_rust_utils::clp_config::S3Config;
     use clp_rust_utils::clp_config::package::config::Package;
     use clp_rust_utils::clp_config::package::config::ResultsCache;
@@ -541,7 +542,6 @@ mod tests {
     use clp_rust_utils::job_config::ResultsCacheOutput;
     use clp_rust_utils::job_config::SearchQuery;
     use clp_rust_utils::job_config::TimeRange;
-    use clp_rust_utils::types::ArchiveUuid;
     use clp_rust_utils::types::PositiveI64;
     use clp_rust_utils::types::SessionToken;
     use clp_rust_utils::types::non_empty_string::ExpectedNonEmpty;

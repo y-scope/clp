@@ -145,8 +145,8 @@ mod tests {
     fn search_task_uses_positional_query_inputs() {
         use std::convert::identity;
 
+        use clp_rust_utils::archive::ArchiveUuid;
         use clp_rust_utils::job_config::QueryJobId;
-        use clp_rust_utils::types::ArchiveUuid;
 
         let job_id: QueryJobId = 42;
         let archive = ArchiveMetadata {

@@ -8,7 +8,7 @@ use axum::body::Bytes;
 use axum::response::IntoResponse;
 use axum::response::Response;
 use clp_rust_utils::api_server::SSE_KEEP_ALIVE_INTERVAL;
-use clp_rust_utils::types::ArchiveUuid;
+use clp_rust_utils::archive::ArchiveUuid;
 use futures::Stream;
 use futures::StreamExt;
 use query_result_listener::encoding::ResultEncoder;

@@ -8,10 +8,10 @@ use std::path::PathBuf;
 use non_empty_string::NonEmptyString;
 use serde::Deserialize;
 
+use crate::archive::ArchiveUuid;
 use crate::clp_config::AwsAuthentication;
 use crate::clp_config::S3Config;
 use crate::dataset::DatasetName;
-use crate::types::ArchiveUuid;
 use crate::types::non_empty_string::ExpectedNonEmpty;
 
 /// Mirror of `clp_py_utils.clp_config.CLP_METADATA_TABLE_PREFIX`. Must be kept in sync.
@@ -899,9 +899,9 @@ mod tests {
     fn dataset_archive_object_key_joins_prefix_dataset_and_id() {
         use non_empty_string::NonEmptyString;
 
+        use crate::archive::ArchiveUuid;
         use crate::clp_config::AwsAuthentication;
         use crate::clp_config::S3Config;
-        use crate::types::ArchiveUuid;
         use crate::types::non_empty_string::ExpectedNonEmpty;
 
         const ARCHIVE_UUID: &str = "018e90e5-8b2a-4a61-a2fc-cac799936caf";

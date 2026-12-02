@@ -2,8 +2,8 @@
 
 use std::time::Duration;
 
-use clp_rust_utils::types::ArchiveUuid;
-use clp_rust_utils::types::ParseArchiveUuidError;
+use clp_rust_utils::archive::ArchiveUuid;
+use clp_rust_utils::archive::ParseArchiveUuidError;
 use clp_rust_utils::types::ParseSessionTokenError;
 use clp_rust_utils::types::SessionToken;
 use spider_core::task::TaskIndex;

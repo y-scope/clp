@@ -8,7 +8,7 @@ use std::borrow::Cow;
 
 use bytes::Buf;
 use bytes::BytesMut;
-use clp_rust_utils::types::ArchiveUuid;
+use clp_rust_utils::archive::ArchiveUuid;
 use clp_rust_utils::types::SessionToken;
 use rmp::decode::Bytes;
 use rmp::decode::NumValueReadError;
@@ -325,7 +325,7 @@ fn read_str<'buffer>(
 #[cfg(test)]
 mod tests {
     use bytes::BytesMut;
-    use clp_rust_utils::types::ArchiveUuid;
+    use clp_rust_utils::archive::ArchiveUuid;
     use clp_rust_utils::types::SessionToken;
     use spider_core::task::TaskIndex;
 

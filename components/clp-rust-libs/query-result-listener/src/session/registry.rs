@@ -207,7 +207,7 @@ impl<EncodingType: ResultEncoding> Drop for Registration<EncodingType> {
 mod tests {
     use std::sync::Arc;
 
-    use clp_rust_utils::types::ArchiveUuid;
+    use clp_rust_utils::archive::ArchiveUuid;
     use clp_rust_utils::types::SessionToken;
 
     use super::Session;

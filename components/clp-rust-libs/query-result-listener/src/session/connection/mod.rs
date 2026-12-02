@@ -322,7 +322,7 @@ mod tests {
     use std::sync::Arc;
     use std::time::Duration;
 
-    use clp_rust_utils::types::ArchiveUuid;
+    use clp_rust_utils::archive::ArchiveUuid;
     use spider_core::task::TaskIndex;
     use tokio::io::AsyncReadExt;
     use tokio::io::AsyncWriteExt;

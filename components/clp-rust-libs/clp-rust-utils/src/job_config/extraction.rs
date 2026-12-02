@@ -6,8 +6,8 @@ use serde::Serialize;
 use serde_with::DisplayFromStr;
 use serde_with::serde_as;
 
+use crate::archive::ArchiveUuid;
 use crate::dataset::DatasetName;
-use crate::types::ArchiveUuid;
 
 /// Config of a job that extracts the IR stream of an original file containing a given log event.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]

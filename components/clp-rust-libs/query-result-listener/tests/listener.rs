@@ -4,9 +4,9 @@ use std::num::NonZeroU64;
 use std::time::Duration;
 
 use anyhow::Result;
+use clp_rust_utils::archive::ArchiveUuid;
 use clp_rust_utils::job_config::NetworkOutput;
 use clp_rust_utils::job_config::QueryJobStatus;
-use clp_rust_utils::types::ArchiveUuid;
 use clp_rust_utils::types::SessionToken;
 use futures::Stream;
 use futures::StreamExt;

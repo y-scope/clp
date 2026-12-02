@@ -11,6 +11,7 @@ use std::process::Stdio;
 use std::sync::Arc;
 
 use anyhow::Context;
+use clp_rust_utils::archive::ArchiveUuid;
 use clp_rust_utils::aws::AWS_DEFAULT_REGION;
 use clp_rust_utils::clp_config::package::config::ArchiveOutput;
 use clp_rust_utils::clp_config::package::config::ArchiveOutputStorage;
@@ -26,7 +27,6 @@ use clp_rust_utils::task_io::compression::ClpSCompressionOption;
 use clp_rust_utils::task_io::compression::CompressionTaskOutput;
 use clp_rust_utils::task_io::compression::FsInputSource;
 use clp_rust_utils::task_io::compression::S3InputSource;
-use clp_rust_utils::types::ArchiveUuid;
 use clp_rust_utils::types::non_empty_string::ExpectedNonEmpty;
 use non_empty_string::NonEmptyString;
 
@@ -1476,7 +1476,7 @@ mod tests {
         let fixture = FsFixture::new();
         let staging = fixture.root.join("staging");
         std::fs::create_dir(&staging).expect("archive staging should be created");
-        let archive_uuid: clp_rust_utils::types::ArchiveUuid =
+        let archive_uuid: clp_rust_utils::archive::ArchiveUuid =
             "d545842b-f959-4f2f-9c12-206b107c6713"
                 .parse()
                 .expect("test archive UUID should be valid");
@@ -1513,7 +1513,7 @@ mod tests {
         let fixture = FsFixture::new();
         let staging = fixture.root.join("staging");
         std::fs::create_dir(&staging).expect("archive staging should be created");
-        let archive_uuid: clp_rust_utils::types::ArchiveUuid =
+        let archive_uuid: clp_rust_utils::archive::ArchiveUuid =
             "d545842b-f959-4f2f-9c12-206b107c6713"
                 .parse()
                 .expect("test archive UUID should be valid");

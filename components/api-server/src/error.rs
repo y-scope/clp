@@ -3,10 +3,10 @@
 use aws_sdk_s3::error::DisplayErrorContext;
 use aws_sdk_s3::error::SdkError;
 use aws_sdk_s3::primitives::ByteStreamError;
+use clp_rust_utils::archive::ArchiveUuid;
 use clp_rust_utils::dataset::DatasetName;
 use clp_rust_utils::job_config::QueryJobStatus;
 use clp_rust_utils::logs_input::LogsInputError;
-use clp_rust_utils::types::ArchiveUuid;
 use num_enum::TryFromPrimitive;
 use query_result_listener::SessionError;
 use thiserror::Error;

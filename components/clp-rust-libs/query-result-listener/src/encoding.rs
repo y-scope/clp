@@ -1,6 +1,6 @@
 //! Encodes query results into transport-specific batches.
 
-use clp_rust_utils::types::ArchiveUuid;
+use clp_rust_utils::archive::ArchiveUuid;
 
 /// A transport-specific encoding of query results.
 ///
@@ -69,7 +69,7 @@ pub trait ResultEncoder: Send + Sized + 'static {
 #[cfg(test)]
 mod tests {
     use anyhow::Result;
-    use clp_rust_utils::types::ArchiveUuid;
+    use clp_rust_utils::archive::ArchiveUuid;
 
     use super::ResultEncoder;
     use super::ResultEncoding;

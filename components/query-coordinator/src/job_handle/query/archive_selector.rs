@@ -2,12 +2,12 @@
 
 use std::cmp::Reverse;
 
+use clp_rust_utils::archive::ArchiveUuid;
 use clp_rust_utils::clp_config::package::config::Database;
 use clp_rust_utils::dataset::DatasetName;
 use clp_rust_utils::dataset::NonEmptyDatasetNames;
 use clp_rust_utils::job_config::SearchQuery;
 use clp_rust_utils::job_config::TimeRange;
-use clp_rust_utils::types::ArchiveUuid;
 use spider_core::task::ExecutionPolicy;
 use sqlx::MySql;
 use sqlx::MySqlPool;

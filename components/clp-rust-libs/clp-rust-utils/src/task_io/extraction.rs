@@ -7,9 +7,9 @@ use serde::Serialize;
 use serde_with::DisplayFromStr;
 use serde_with::serde_as;
 
+use crate::archive::ArchiveUuid;
 use crate::dataset::DatasetName;
 use crate::job_config::QueryJobId;
-use crate::types::ArchiveUuid;
 
 /// Input for extracting one archive into ordered JSON chunks.
 #[serde_as]
@@ -28,8 +28,8 @@ mod tests {
     use std::num::NonZeroU64;
 
     use super::ExtractTaskInput;
+    use crate::archive::ArchiveUuid;
     use crate::dataset::DatasetName;
-    use crate::types::ArchiveUuid;
 
     #[test]
     fn extract_task_input_requires_an_explicit_dataset() {

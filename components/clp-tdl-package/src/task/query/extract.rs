@@ -16,12 +16,12 @@ use std::thread;
 use std::thread::ScopedJoinHandle;
 
 use anyhow::Context;
+use clp_rust_utils::archive::ArchiveUuid;
 use clp_rust_utils::clp_config::package::config::ResultsCache;
 use clp_rust_utils::clp_config::package::config::SpiderTaskExecutorConfig;
 use clp_rust_utils::clp_config::package::config::StorageEngine;
 use clp_rust_utils::clp_config::package::config::StreamOutputStorage;
 use clp_rust_utils::task_io::extraction::ExtractTaskInput;
-use clp_rust_utils::types::ArchiveUuid;
 use mongodb::Client;
 use mongodb::Collection;
 use mongodb::Namespace;
@@ -639,6 +639,7 @@ mod tests {
     use std::process::Stdio;
     use std::time::Duration;
 
+    use clp_rust_utils::archive::ArchiveUuid;
     use clp_rust_utils::clp_config::package::config::ArchiveOutput;
     use clp_rust_utils::clp_config::package::config::ArchiveOutputStorage;
     use clp_rust_utils::clp_config::package::config::Package;
@@ -649,7 +650,6 @@ mod tests {
     use clp_rust_utils::clp_config::package::config::StreamOutputStorage;
     use clp_rust_utils::dataset::DatasetName;
     use clp_rust_utils::task_io::extraction::ExtractTaskInput;
-    use clp_rust_utils::types::ArchiveUuid;
     use mongodb::Namespace;
     use mongodb::bson::doc;
 
