@@ -1,0 +1,16 @@
+[package]
+name = "clp-db"
+version = { workspace = true }
+edition = { workspace = true }
+
+[lib]
+name = "clp_db"
+path = "src/lib.rs"
+
+[dependencies]
+clp-rust-utils = { workspace = true }
+sqlx = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+anyhow = { workspace = true }
