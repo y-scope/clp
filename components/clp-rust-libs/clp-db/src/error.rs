@@ -20,11 +20,13 @@ pub enum Error {
     #[error("invalid stored archive timestamp range: {0}")]
     InvalidArchiveTimestampRange(#[source] InvalidArchiveTimestampRangeError),
 
-    /// `create_or_get_dataset` found the dataset, but with other settings than requested.
+    /// [`create_or_get_dataset`](crate::DatasetManagement::create_or_get_dataset) found the
+    /// dataset, but with other settings than requested.
     #[error("the dataset exists with other settings than requested: {existing:?}")]
     DatasetConfigMismatch { existing: DatasetConfig },
 
-    /// `find_archive_ids_by_uuids` found more than one archive with the same UUID.
+    /// [`find_archive_ids_by_uuids`](crate::ArchiveLookup::find_archive_ids_by_uuids) found more
+    /// than one archive with the same UUID.
     #[error("more than one archive has the UUID {uuid}")]
     AmbiguousArchiveUuid { uuid: ArchiveUuid },
 
