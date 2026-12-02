@@ -1,4 +1,4 @@
-//! The datasets that the metadata database stores.
+//! The datasets that the CLP database stores.
 
 use clp_rust_utils::dataset::DatasetConfig;
 use clp_rust_utils::dataset::DatasetId;

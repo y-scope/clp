@@ -1,4 +1,4 @@
-//! The metadata database client and the connection and transaction handles it hands out.
+//! The CLP database client and the connection and transaction handles it hands out.
 
 use std::sync::Arc;
 
@@ -15,8 +15,8 @@ use crate::schema::create_column_metadata_table_statement;
 use crate::schema::create_datasets_table_statement;
 use crate::schema::create_long_span_archives_table_statement;
 
-/// A client of the CLP metadata database. It holds the component's connection pool, and hands out
-/// connection and transaction handles that implement the operation traits.
+/// A client of the CLP database. It holds the component's connection pool, and hands out connection
+/// and transaction handles that implement the operation traits.
 #[derive(Clone)]
 pub struct ClpDbClient {
     inner: Arc<ClientInner>,

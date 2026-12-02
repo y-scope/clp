@@ -1,4 +1,4 @@
-//! The values that the metadata database operations take and return.
+//! The values that the CLP database operations take and return.
 
 mod archive;
 mod column_metadata;

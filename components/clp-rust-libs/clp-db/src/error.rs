@@ -1,11 +1,11 @@
-//! The error type of every metadata database operation.
+//! The error type of every CLP database operation.
 
 use clp_rust_utils::archive::ArchiveUuid;
 use clp_rust_utils::dataset::DatasetConfig;
 
 use crate::types::InvalidArchiveTimestampRangeError;
 
-/// An error returned by a metadata database operation.
+/// An error returned by a CLP database operation.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     /// The dataset is marked as deleted.

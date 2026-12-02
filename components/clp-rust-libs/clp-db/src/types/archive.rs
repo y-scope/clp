@@ -1,4 +1,4 @@
-//! The archives that the metadata database stores, and their timestamp ranges.
+//! The archives that the CLP database stores, and their timestamp ranges.
 
 use clp_rust_utils::archive::ArchiveId;
 use clp_rust_utils::archive::ArchiveUuid;

@@ -1,4 +1,4 @@
-//! The columns of the datasets that the metadata database stores.
+//! The columns of the datasets that the CLP database stores.
 
 /// The type of a dataset's column.
 ///

@@ -1,4 +1,4 @@
-//! Statistics summed over the archives that the metadata database stores.
+//! Statistics summed over the archives that the CLP database stores.
 
 /// The uncompressed and compressed sizes summed over a set of archives.
 #[derive(Debug)]
