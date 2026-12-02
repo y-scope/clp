@@ -1,10 +1,10 @@
 [package]
-name = "clp-metadata-db"
+name = "clp-db"
 version = { workspace = true }
 edition = { workspace = true }
 
 [lib]
-name = "clp_metadata_db"
+name = "clp_db"
 path = "src/lib.rs"
 
 [dependencies]

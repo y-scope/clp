@@ -1,4 +1,4 @@
-//! The interface of the clp-s metadata tables that every dataset shares.
+//! A client of the CLP database and the operations to access it.
 //!
 //! A [`ClpDbClient`] wraps a component's connection pool and hands out [`ClpDbConnection`]s for
 //! reads and [`ClpDbTransaction`]s for writes.
