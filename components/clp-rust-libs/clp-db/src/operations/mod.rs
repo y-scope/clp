@@ -142,7 +142,7 @@ pub trait ArchiveLookup {
     /// The archives of the live dataset that overlap `time_range` and whose end timestamp is within
     /// `retention_period_minutes` of `job_creation_timestamp_millisecs` (no bound if `None`),
     /// ordered by descending end timestamp, on success. Archives without timestamps pass the
-    /// retention bound and come last, as today.
+    /// retention bound and come last.
     ///
     /// # Errors
     ///
@@ -164,8 +164,9 @@ pub trait ArchiveLookup {
     ///
     /// # Returns
     ///
-    /// The archives of the live dataset whose timestamp range lies within `time_range`, as
-    /// `archive_manager.py` selects them, on success.
+    /// The archives of the live dataset whose begin timestamp is at or after `time_range`'s begin
+    /// and whose end timestamp is at or before its end, on success. A missing bound of `time_range`
+    /// leaves that side unbounded.
     ///
     /// # Errors
     ///
@@ -279,7 +280,7 @@ pub trait ArchiveManagement {
     async fn delete_archives(&mut self, ids: &[ArchiveId]) -> Result<Vec<ArchiveId>, Error>;
 }
 
-/// Statistics over the archives of the live datasets.
+/// Statistics over the archives and columns of the live datasets.
 #[async_trait]
 pub trait MetadataStatistics {
     /// # Parameters
