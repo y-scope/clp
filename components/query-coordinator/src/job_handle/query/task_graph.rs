@@ -155,7 +155,7 @@ mod tests {
                 .expect("the fixture archive UUID is valid"),
             dataset: DatasetName::default(),
             uncompressed_size: 1,
-            end_timestamp: 0,
+            end_timestamp: None,
         };
         let dataset = archive.dataset.clone();
         let archive_uuid = archive.uuid;
@@ -265,7 +265,7 @@ mod tests {
                         uuid: "00000000-0000-0000-0000-000000000001".parse()?,
                         dataset: DatasetName::default(),
                         uncompressed_size: 1,
-                        end_timestamp: 0,
+                        end_timestamp: None,
                     },
                     ExecutionPolicy::default(),
                 )],

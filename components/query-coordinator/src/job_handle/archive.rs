@@ -1,6 +1,7 @@
 //! Shared helpers for archive planning.
 
 use std::collections::HashSet;
+use std::num::NonZeroI64;
 use std::num::NonZeroU64;
 
 use clp_rust_utils::clp_config::package::config::Database;
@@ -35,17 +36,18 @@ pub(super) struct ArchiveMetadata {
     /// The archive's uncompressed size in bytes.
     pub(super) uncompressed_size: u64,
 
-    /// The archive's end timestamp in Unix epoch milliseconds.
-    pub(super) end_timestamp: i64,
+    /// The archive's end timestamp in Unix epoch milliseconds, if known.
+    pub(super) end_timestamp: Option<NonZeroI64>,
 }
 
 impl ArchiveMetadata {
     /// # Returns
     ///
-    /// Whether the archive ends before the retention cutoff. An end timestamp of zero is exempt.
+    /// Whether the archive has a known end timestamp before the retention cutoff.
     pub(super) fn is_outside_retention(&self, cutoff_millisecs: Option<i64>) -> bool {
-        cutoff_millisecs
-            .is_some_and(|cutoff| self.end_timestamp != 0 && self.end_timestamp < cutoff)
+        self.end_timestamp
+            .zip(cutoff_millisecs)
+            .is_some_and(|(end_timestamp, cutoff)| end_timestamp.get() < cutoff)
     }
 }
 
@@ -174,7 +176,7 @@ pub(super) async fn fetch_archive_metadata(
         uuid: archive_uuid,
         dataset,
         uncompressed_size: row.uncompressed_size,
-        end_timestamp: row.end_timestamp,
+        end_timestamp: NonZeroI64::new(row.end_timestamp),
     })
 }
 
@@ -263,7 +265,9 @@ mod tests {
     }
 
     #[test]
-    fn retention_exempts_zero_and_includes_the_cutoff() {
+    fn retention_exempts_unknown_end_timestamps_and_includes_the_cutoff() {
+        use std::num::NonZeroI64;
+
         use clp_rust_utils::dataset::DatasetName;
 
         use super::ArchiveMetadata;
@@ -274,7 +278,7 @@ mod tests {
                 .expect("the fixture archive UUID is valid"),
             dataset: DatasetName::default(),
             uncompressed_size: 1,
-            end_timestamp: 0,
+            end_timestamp: None,
         };
         for (end_timestamp, cutoff, is_expired) in [
             (499, None, false),
@@ -285,7 +289,7 @@ mod tests {
             (501, Some(500), false),
         ] {
             let archive = ArchiveMetadata {
-                end_timestamp,
+                end_timestamp: NonZeroI64::new(end_timestamp),
                 ..archive.clone()
             };
             assert_eq!(

@@ -1,6 +1,7 @@
 //! Archive selection for search queries.
 
 use std::cmp::Reverse;
+use std::num::NonZeroI64;
 
 use clp_rust_utils::clp_config::package::config::Database;
 use clp_rust_utils::dataset::DatasetName;
@@ -56,8 +57,8 @@ impl<'context_lifetime> ArchiveSelector<'context_lifetime> {
     /// This method validates and deduplicates the job's requested datasets, then retrieves from the
     /// CLP database the metadata of the archives matching the query, ordered by descending archive
     /// end timestamp, and attaches an execution policy derived from each archive's uncompressed
-    /// size to its task. The retention filter excludes archives that end before the cutoff, except
-    /// archives with an end timestamp of zero.
+    /// size to its task. The retention filter excludes archives with a known end timestamp before
+    /// the cutoff.
     ///
     /// # Returns
     ///
@@ -93,7 +94,7 @@ impl<'context_lifetime> ArchiveSelector<'context_lifetime> {
                     .await?,
             );
         }
-        selected_archives.sort_by_key(|archive| Reverse(archive.end_timestamp));
+        sort_by_descending_end_timestamp(&mut selected_archives);
 
         Ok(selected_archives
             .into_iter()
@@ -172,7 +173,7 @@ impl<'context_lifetime> ArchiveSelector<'context_lifetime> {
                 uuid: row.uuid,
                 dataset: dataset.clone(),
                 uncompressed_size: row.uncompressed_size,
-                end_timestamp: row.end_timestamp,
+                end_timestamp: NonZeroI64::new(row.end_timestamp),
             })
             .collect())
     }
@@ -189,6 +190,12 @@ struct ArchiveRowProjection {
     #[sqlx(try_from = "i64")]
     uncompressed_size: u64,
     end_timestamp: i64,
+}
+
+/// Sorts archives by descending end timestamp, keeping unknown timestamps at their legacy position
+/// between timestamps after and before the Unix epoch.
+fn sort_by_descending_end_timestamp(archives: &mut [ArchiveMetadata]) {
+    archives.sort_by_key(|archive| Reverse(archive.end_timestamp.map_or(0, NonZeroI64::get)));
 }
 
 /// Builds an archive metadata query for the supplied time bounds.
@@ -238,6 +245,34 @@ mod tests {
     use super::build_archive_query;
     use crate::Error;
     use crate::job_handle::ArchiveSelectionOptions;
+
+    #[test]
+    fn archive_order_places_unknown_end_timestamps_between_positive_and_negative_ones() {
+        use std::num::NonZeroI64;
+
+        use super::sort_by_descending_end_timestamp;
+        use crate::job_handle::ArchiveMetadata;
+
+        let archive = ArchiveMetadata {
+            uuid: "018e90e5-8b2a-4a61-a2fc-cac799936caf"
+                .parse()
+                .expect("the fixture archive UUID is valid"),
+            dataset: DatasetName::default(),
+            uncompressed_size: 1,
+            end_timestamp: None,
+        };
+        let mut archives = [-2, 13, 0, -7].map(|end_timestamp| ArchiveMetadata {
+            end_timestamp: NonZeroI64::new(end_timestamp),
+            ..archive.clone()
+        });
+
+        sort_by_descending_end_timestamp(&mut archives);
+
+        assert_eq!(
+            archives.map(|archive| archive.end_timestamp),
+            [13, 0, -2, -7].map(NonZeroI64::new)
+        );
+    }
 
     #[tokio::test]
     async fn duplicate_requested_datasets_count_once_toward_max_datasets_per_query() {
