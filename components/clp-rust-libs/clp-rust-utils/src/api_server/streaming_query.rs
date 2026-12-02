@@ -6,11 +6,11 @@ use utoipa::ToSchema;
 
 use crate::job_config::QueryJobStatus;
 use crate::job_config::SearchQuery;
-use crate::types::ArchiveId;
+use crate::types::ArchiveUuid;
 
 /// Defines the request configuration for submitting a query job whose results are streamed instead
 /// of buffered.
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Deserialize, Serialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct StreamingQueryConfig {
     /// The query to run.
@@ -28,7 +28,7 @@ pub enum StreamingQueryEventData {
 }
 
 /// The data of a streaming query's `job` event.
-#[derive(Serialize, ToSchema)]
+#[derive(Deserialize, Serialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct StreamingQueryJobEvent {
     /// The ID of the query's job.
@@ -39,9 +39,11 @@ pub struct StreamingQueryJobEvent {
 #[derive(Serialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct StreamingQueryResultEvent {
-    /// The ID of the archive that contains the result.
+    /// The UUID of the archive that contains the result.
+    // Search results keep reporting the UUID under the `archive_id` key of the public API.
+    #[serde(rename = "archive_id")]
     #[schema(value_type = String)]
-    pub archive_id: ArchiveId,
+    pub archive_uuid: ArchiveUuid,
 
     /// The result's timestamp, in milliseconds since the Unix epoch.
     pub timestamp_millisecs: i64,
@@ -51,7 +53,7 @@ pub struct StreamingQueryResultEvent {
 }
 
 /// The data of a streaming query's `end` event.
-#[derive(Serialize, ToSchema)]
+#[derive(Deserialize, Serialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct StreamingQueryEndEvent {
     /// The terminal status of the query's job.
@@ -62,7 +64,7 @@ pub struct StreamingQueryEndEvent {
 }
 
 /// The data of a streaming query's `error` event.
-#[derive(Serialize, ToSchema)]
+#[derive(Deserialize, Serialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct StreamingQueryErrorEvent {
     /// A generic description of the error.

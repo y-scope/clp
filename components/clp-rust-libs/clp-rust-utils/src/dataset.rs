@@ -1,7 +1,9 @@
-//! Dataset names and the validation rules that the CLP package applies to them.
+//! Dataset IDs, names and settings, and the validation rules that the CLP package applies to
+//! dataset names.
 
 use std::fmt::Display;
 use std::fmt::Formatter;
+use std::num::NonZeroU32;
 use std::str::FromStr;
 use std::sync::LazyLock;
 
@@ -16,6 +18,11 @@ use sqlx::mysql::MySqlValueRef;
 
 use crate::clp_config::package::config::CLP_METADATA_TABLE_PREFIX;
 
+crate::types::define_id!(
+    /// A dataset's ID in the metadata database (`clp_datasets.id`).
+    pub DatasetId => u16
+);
+
 /// A validated dataset name.
 ///
 /// A dataset name is non-empty, only contains `_` or Unicode letters and numbers (general
@@ -26,8 +33,8 @@ use crate::clp_config::package::config::CLP_METADATA_TABLE_PREFIX;
 /// same rules as its [`FromStr`] implementation, or from a `null` or missing value, which gives the
 /// default dataset name ([`DatasetName::default_name`]).
 ///
-/// A dataset name binds to and decodes from MySQL as a string, validated on decode by the same
-/// rules.
+/// A dataset name binds to MySQL as a string, and decodes from a string or binary column, validated
+/// on decode by the same rules.
 #[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[serde(try_from = "Option<String>", into = "String")]
 pub struct DatasetName {
@@ -119,7 +126,7 @@ impl sqlx::Type<MySql> for DatasetName {
     }
 
     fn compatible(ty: &MySqlTypeInfo) -> bool {
-        <str as sqlx::Type<MySql>>::compatible(ty)
+        <str as sqlx::Type<MySql>>::compatible(ty) || <[u8] as sqlx::Type<MySql>>::compatible(ty)
     }
 }
 
@@ -202,14 +209,25 @@ impl From<NonEmptyDatasetNames> for Vec<DatasetName> {
 #[error("at least one dataset name is required")]
 pub struct EmptyDatasetNamesError;
 
+/// A dataset's configurable settings, stored in its `clp_datasets` row.
+#[derive(Debug)]
+pub struct DatasetConfig {
+    /// The directory or S3 key prefix that the dataset's archives are written to.
+    pub archive_storage_path: String,
+
+    /// How long archives are kept, by end timestamp. Always `None` in this release: the
+    /// package-wide retention period applies.
+    pub retention_period_minutes: Option<NonZeroU32>,
+}
+
 /// The name of the dataset used when none is specified.
 const CLP_DEFAULT_DATASET_NAME: &str = "default";
 
 /// The maximum number of characters in a dataset name.
 ///
-/// The bound ensures that the longest metadata table name, `<table prefix><dataset>_<longest
-/// suffix>` with the table prefix [`CLP_METADATA_TABLE_PREFIX`], fits MySQL's 64-character
-/// table-name limit.
+/// The bound ensures that the longest metadata table name,
+/// `<table prefix><dataset>_<longest suffix>` with the table prefix [`CLP_METADATA_TABLE_PREFIX`],
+/// fits MySQL's 64-character table-name limit.
 const DATASET_NAME_MAX_LEN: usize =
     MYSQL_TABLE_NAME_MAX_LEN - CLP_METADATA_TABLE_PREFIX.len() - 1 - TABLE_SUFFIX_MAX_LEN;
 
@@ -352,6 +370,19 @@ mod tests {
             assert!(matches!(expected_is_null, IsNull::No));
             assert_eq!(encoded, expected);
         }
+    }
+
+    #[test]
+    fn dataset_name_is_compatible_with_mysql_string_and_binary_columns() {
+        for type_info in [
+            <str as sqlx::Type<MySql>>::type_info(),
+            <[u8] as sqlx::Type<MySql>>::type_info(),
+        ] {
+            assert!(<DatasetName as sqlx::Type<MySql>>::compatible(&type_info));
+        }
+        assert!(!<DatasetName as sqlx::Type<MySql>>::compatible(
+            &<u16 as sqlx::Type<MySql>>::type_info()
+        ));
     }
 
     #[test]

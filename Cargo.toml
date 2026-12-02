@@ -4,6 +4,8 @@ exclude = [
 ]
 members = [
     "components/api-server",
+    "components/clp-package-cli",
+    "components/clp-rust-libs/clp-db",
     "components/clp-rust-libs/clp-rust-utils",
     "components/clp-rust-libs/query-result-listener",
     "components/clp-tdl-package",
@@ -39,9 +41,11 @@ num_enum = "0.7.6"
 opentelemetry = "0.32.0"
 opentelemetry-otlp = { version = "0.32.0", default-features = false, features = ["metrics", "http-proto"] }
 opentelemetry_sdk = { version = "0.32.1", features = ["metrics", "rt-tokio"] }
+paste = "1.0.15"
 pin-project-lite = "0.2.17"
 query-result-listener = { path = "components/clp-rust-libs/query-result-listener" }
 regex = "1.13.1"
+reqwest = { version = "0.13.4", default-features = false, features = ["json"] }
 rmp = "0.8.15"
 rmp-serde = "1.3.1"
 secrecy = { version = "0.10.3", features = ["serde"] }

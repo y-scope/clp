@@ -677,7 +677,7 @@ export interface components {
         };
         /** @description The data of a streaming query's result event. */
         StreamingQueryResultEvent: {
-            /** @description The ID of the archive that contains the result. */
+            /** @description The UUID of the archive that contains the result. */
             archive_id: string;
             /** @description The result's message with its trailing newline removed. */
             message: string;
@@ -1040,8 +1040,8 @@ export interface operations {
         parameters: {
             query: {
                 /**
-                 * @description The logs-input path of the directory to list: relative to the logs-input mount point, with
-                 *     a leading `/` that denotes the mount point itself.
+                 * @description The logs-input path of the directory to list: relative to the logs-input mount point, where
+                 *     a leading `/` denotes the mount point itself.
                  */
                 path: string;
             };
@@ -1332,8 +1332,8 @@ export interface operations {
                 raw_docs?: boolean;
                 /**
                  * @description When `true`, results buffered in `MongoDB` are streamed sorted by timestamp descending;
-                 *     otherwise, they're streamed in insertion order. Only applies to query jobs whose results
-                 *     are buffered in `MongoDB`.
+                 *     otherwise, they're streamed in insertion order. Only applies to query jobs with results
+                 *     buffered in `MongoDB`.
                  */
                 sorted?: boolean;
             };
@@ -1504,10 +1504,9 @@ export interface operations {
                 /** @description End of usage window (epoch milliseconds, exclusive). */
                 time_range_end_millisecs: number;
                 /**
-                 * @description Job statuses to include as a comma-separated list (e.g.
-                 *     `job_status=succeeded,failed`). Recognized values (case-insensitive):
-                 *     `PENDING`, `RUNNING`, `SUCCEEDED`, `FAILED`.
-                 *     Defaults to `SUCCEEDED,FAILED` (all terminal states).
+                 * @description Job statuses to include as a comma-separated list (e.g. `job_status=succeeded,failed`).
+                 *     Recognized values (case-insensitive): `PENDING`, `RUNNING`, `SUCCEEDED`, `FAILED`. Defaults
+                 *     to `SUCCEEDED,FAILED` (all terminal states).
                  */
                 job_status?: string;
                 /** @description Maximum number of jobs to return. Must be > 0; defaults to 1000. */

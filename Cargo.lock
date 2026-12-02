@@ -955,6 +955,33 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c8d4a3bb8b1e0c1050499d1815f5ab16d04f0959b233085fb31653fbfc9d98f9"
 
 [[package]]
+name = "clp-db"
+version = "0.13.1-dev"
+dependencies = [
+ "anyhow",
+ "clp-rust-utils",
+ "sqlx",
+ "thiserror",
+]
+
+[[package]]
+name = "clp-package-cli"
+version = "0.13.1-dev"
+dependencies = [
+ "anyhow",
+ "bytes",
+ "clap",
+ "clp-rust-utils",
+ "non-empty-string",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "clp-rust-utils"
 version = "0.13.1-dev"
 dependencies = [
@@ -970,6 +997,7 @@ dependencies = [
  "opentelemetry",
  "opentelemetry-otlp",
  "opentelemetry_sdk",
+ "paste",
  "regex",
  "rmp-serde",
  "secrecy",
@@ -3318,7 +3346,6 @@ dependencies = [
  "non-empty-string",
  "rmp-serde",
  "secrecy",
- "serde",
  "spider-client",
  "spider-core",
  "sqlx",
@@ -3526,6 +3553,8 @@ dependencies = [
  "log",
  "percent-encoding",
  "pin-project-lite",
+ "serde",
+ "serde_json",
  "sync_wrapper",
  "tokio",
  "tower",
