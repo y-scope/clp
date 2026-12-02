@@ -1,7 +1,6 @@
 //! Shared helpers for archive planning.
 
 use std::collections::HashSet;
-use std::num::NonZeroI64;
 use std::num::NonZeroU64;
 
 use clp_rust_utils::clp_config::package::config::Database;
@@ -13,11 +12,6 @@ use spider_core::task::TimeoutPolicy;
 use sqlx::MySqlPool;
 
 use crate::Error;
-
-pub(super) const EXTRACTION_TIMEOUT_RATES: ArchiveTaskTimeoutRates = ArchiveTaskTimeoutRates {
-    soft_millisecs_per_mib: 500,
-    hard_millisecs_per_mib: 2000,
-};
 
 pub(super) const SEARCH_TIMEOUT_RATES: ArchiveTaskTimeoutRates = ArchiveTaskTimeoutRates {
     soft_millisecs_per_mib: 10,
@@ -36,19 +30,8 @@ pub(super) struct ArchiveMetadata {
     /// The archive's uncompressed size in bytes.
     pub(super) uncompressed_size: u64,
 
-    /// The archive's end timestamp in Unix epoch milliseconds, if known.
-    pub(super) end_timestamp: Option<NonZeroI64>,
-}
-
-impl ArchiveMetadata {
-    /// # Returns
-    ///
-    /// Whether the archive has a known end timestamp before the retention cutoff.
-    pub(super) fn is_outside_retention(&self, cutoff_millisecs: Option<i64>) -> bool {
-        self.end_timestamp
-            .zip(cutoff_millisecs)
-            .is_some_and(|(end_timestamp, cutoff)| end_timestamp.get() < cutoff)
-    }
+    /// The archive's end timestamp in Unix epoch milliseconds.
+    pub(super) end_timestamp: i64,
 }
 
 /// Timeout rates in milliseconds per MiB of uncompressed archive data.
@@ -93,16 +76,6 @@ impl<'dataset_lifetime> From<&'dataset_lifetime NonEmptyDatasetNames>
     }
 }
 
-impl<'dataset_lifetime> From<&'dataset_lifetime DatasetName>
-    for NonEmptyDatasetNameSet<'dataset_lifetime>
-{
-    fn from(dataset: &'dataset_lifetime DatasetName) -> Self {
-        Self {
-            names: HashSet::from([dataset]),
-        }
-    }
-}
-
 /// Checks that every requested dataset exists in the metadata database.
 ///
 /// # Errors
@@ -137,47 +110,6 @@ pub(super) async fn ensure_datasets_exist(
     }
 
     Ok(())
-}
-
-/// Looks up one archive in the given dataset's metadata table.
-///
-/// # Returns
-///
-/// The requested archive's metadata on success.
-///
-/// # Errors
-///
-/// Returns an error if:
-///
-/// * [`Error::InvalidJobConfig`] if the archive doesn't exist in the dataset.
-/// * Forwards [`ensure_datasets_exist`]'s return values on failure.
-/// * Forwards [`sqlx::query::QueryAs::fetch_optional`]'s return values on failure.
-pub(super) async fn fetch_archive_metadata(
-    db_pool: &MySqlPool,
-    db_config: &Database,
-    dataset: DatasetName,
-    archive_uuid: ArchiveUuid,
-) -> Result<ArchiveMetadata, Error> {
-    ensure_datasets_exist(db_pool, db_config, &NonEmptyDatasetNameSet::from(&dataset)).await?;
-    let archives_table = db_config.archives_table_name(&dataset);
-    let Some(row) = sqlx::query_as::<_, ArchiveSizeAndTimestamp>(&format!(
-        "SELECT `uncompressed_size`, `end_timestamp` FROM `{archives_table}` WHERE `id` = ?"
-    ))
-    .bind(archive_uuid)
-    .fetch_optional(db_pool)
-    .await?
-    else {
-        return Err(Error::InvalidJobConfig(format!(
-            "archive {archive_uuid} doesn't exist in dataset {dataset}"
-        )));
-    };
-
-    Ok(ArchiveMetadata {
-        uuid: archive_uuid,
-        dataset,
-        uncompressed_size: row.uncompressed_size,
-        end_timestamp: NonZeroI64::new(row.end_timestamp),
-    })
 }
 
 /// Computes the retention cutoff relative to the job's creation time.
@@ -233,14 +165,6 @@ pub(super) fn task_execution_policy(
     }
 }
 
-/// The size and end timestamp columns in an archives table.
-#[derive(sqlx::FromRow)]
-struct ArchiveSizeAndTimestamp {
-    #[sqlx(try_from = "i64")]
-    uncompressed_size: u64,
-    end_timestamp: i64,
-}
-
 #[cfg(test)]
 mod tests {
     use std::num::NonZeroU64;
@@ -265,42 +189,6 @@ mod tests {
     }
 
     #[test]
-    fn retention_exempts_unknown_end_timestamps_and_includes_the_cutoff() {
-        use std::num::NonZeroI64;
-
-        use clp_rust_utils::dataset::DatasetName;
-
-        use super::ArchiveMetadata;
-
-        let archive = ArchiveMetadata {
-            uuid: "018e90e5-8b2a-4a61-a2fc-cac799936caf"
-                .parse()
-                .expect("the fixture archive UUID is valid"),
-            dataset: DatasetName::default(),
-            uncompressed_size: 1,
-            end_timestamp: None,
-        };
-        for (end_timestamp, cutoff, is_expired) in [
-            (499, None, false),
-            (0, Some(500), false),
-            (-1, Some(500), true),
-            (499, Some(500), true),
-            (500, Some(500), false),
-            (501, Some(500), false),
-        ] {
-            let archive = ArchiveMetadata {
-                end_timestamp: NonZeroI64::new(end_timestamp),
-                ..archive.clone()
-            };
-            assert_eq!(
-                archive.is_outside_retention(cutoff),
-                is_expired,
-                "end timestamp {end_timestamp} and cutoff {cutoff:?}"
-            );
-        }
-    }
-
-    #[test]
     fn search_task_timeouts_scale_with_archive_size_and_respect_limits() {
         const MIB: u64 = 1024 * 1024;
         const MAX_NUM_RETRY: u32 = 3;
@@ -320,29 +208,6 @@ mod tests {
                 "hard timeout for {archive_size} bytes"
             );
             assert_eq!(policy.max_num_retry, MAX_NUM_RETRY);
-        }
-    }
-
-    #[test]
-    fn extraction_task_timeouts_scale_with_archive_size_and_respect_limits() {
-        use super::EXTRACTION_TIMEOUT_RATES;
-
-        const MIB: u64 = 1024 * 1024;
-
-        for (archive_size, expected_soft_timeout_ms, expected_hard_timeout_ms) in [
-            (1, 1_000, 10_000),
-            (100 * MIB + MIB / 2, 50_250, 201_000),
-            (u64::MAX, 86_399_999, 86_400_000),
-        ] {
-            let policy = task_execution_policy(archive_size, &EXTRACTION_TIMEOUT_RATES, 3);
-            assert_eq!(
-                policy.timeout_policy.soft_timeout_ms, expected_soft_timeout_ms,
-                "soft timeout for {archive_size} bytes"
-            );
-            assert_eq!(
-                policy.timeout_policy.hard_timeout_ms, expected_hard_timeout_ms,
-                "hard timeout for {archive_size} bytes"
-            );
         }
     }
 }

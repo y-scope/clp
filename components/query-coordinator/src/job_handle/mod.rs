@@ -7,8 +7,8 @@ mod lifecycle;
 pub(crate) mod query;
 
 use self::archive::ArchiveMetadata;
-pub use self::handle::ArchiveSelectionOptions;
+pub(crate) use self::handle::ArchiveSelectionOptions;
 pub(crate) use self::handle::JobHandle;
-pub use self::handle::JobHandleContext;
+pub(crate) use self::handle::JobHandleContext;
 pub use self::handle::JobPlan;
-pub use self::handle::SpiderOption;
+pub(crate) use self::handle::SpiderOption;
