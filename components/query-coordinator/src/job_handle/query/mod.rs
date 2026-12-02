@@ -1,7 +1,7 @@
-//! Planning and execution of search queries.
+//! Planning of search queries.
 
 mod archive_selector;
-mod handle;
+mod plan;
 mod task_graph;
 
-pub use handle::QueryJobHandle;
+pub use self::plan::plan;
