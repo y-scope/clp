@@ -41,6 +41,7 @@ num_enum = "0.7.6"
 opentelemetry = "0.32.0"
 opentelemetry-otlp = { version = "0.32.0", default-features = false, features = ["metrics", "http-proto"] }
 opentelemetry_sdk = { version = "0.32.1", features = ["metrics", "rt-tokio"] }
+paste = "1.0.15"
 pin-project-lite = "0.2.17"
 query-result-listener = { path = "components/clp-rust-libs/query-result-listener" }
 regex = "1.13.1"

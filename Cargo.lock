@@ -997,6 +997,7 @@ dependencies = [
  "opentelemetry",
  "opentelemetry-otlp",
  "opentelemetry_sdk",
+ "paste",
  "regex",
  "rmp-serde",
  "secrecy",

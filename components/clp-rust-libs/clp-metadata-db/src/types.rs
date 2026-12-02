@@ -2,10 +2,10 @@
 
 use std::num::NonZeroU32;
 
+use clp_rust_utils::archive::ArchiveId;
+use clp_rust_utils::dataset::DatasetId;
 use clp_rust_utils::dataset::DatasetName;
-use clp_rust_utils::types::ArchiveId;
 use clp_rust_utils::types::ArchiveUuid;
-use clp_rust_utils::types::DatasetId;
 
 /// An archive's inclusive range of timestamps, in Unix epoch milliseconds.
 ///
