@@ -5,7 +5,7 @@
 
 #[expect(
     dead_code,
-    reason = "the operation impls that run on the handles through `Handle` have not landed yet"
+    reason = "the operation impls that use `ClpDbHandle` have not landed yet"
 )]
 mod client;
 mod error;

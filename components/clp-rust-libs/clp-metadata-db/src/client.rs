@@ -1,5 +1,7 @@
 //! The metadata database client and the connection and transaction handles it hands out.
 
+use std::sync::Arc;
+
 use clp_rust_utils::clp_config::package::config::Database as DatabaseConfig;
 use clp_rust_utils::clp_config::package::config::MetadataTables;
 use sqlx::MySql;
@@ -15,9 +17,9 @@ use crate::schema::create_long_span_archives_table_statement;
 
 /// A client of the CLP metadata database. It holds the component's connection pool, and hands out
 /// connection and transaction handles that implement the operation traits.
+#[derive(Clone)]
 pub struct ClpDbClient {
-    pool: MySqlPool,
-    tables: MetadataTables,
+    inner: Arc<ClientInner>,
 }
 
 impl ClpDbClient {
@@ -31,8 +33,10 @@ impl ClpDbClient {
     #[must_use]
     pub fn new(pool: MySqlPool, config: &DatabaseConfig) -> Self {
         Self {
-            pool,
-            tables: config.metadata_tables(),
+            inner: Arc::new(ClientInner {
+                pool,
+                tables: config.metadata_tables(),
+            }),
         }
     }
 
@@ -45,12 +49,12 @@ impl ClpDbClient {
     /// * Forwards [`sqlx::query::Query::execute`]'s return values on failure.
     pub async fn create_tables(&self) -> Result<(), Error> {
         for statement in [
-            create_datasets_table_statement(&self.tables),
-            create_archives_table_statement(&self.tables),
-            create_long_span_archives_table_statement(&self.tables),
-            create_column_metadata_table_statement(&self.tables),
+            create_datasets_table_statement(&self.inner.tables),
+            create_archives_table_statement(&self.inner.tables),
+            create_long_span_archives_table_statement(&self.inner.tables),
+            create_column_metadata_table_statement(&self.inner.tables),
         ] {
-            sqlx::query(&statement).execute(&self.pool).await?;
+            sqlx::query(&statement).execute(&self.inner.pool).await?;
         }
         Ok(())
     }
@@ -66,8 +70,8 @@ impl ClpDbClient {
     /// * Forwards [`sqlx::Pool::acquire`]'s return values on failure.
     pub async fn acquire(&self) -> Result<ClpDbConnection<'_>, Error> {
         Ok(ClpDbConnection {
-            tables: &self.tables,
-            connection: self.pool.acquire().await?,
+            tables: &self.inner.tables,
+            connection: self.inner.pool.acquire().await?,
         })
     }
 
@@ -82,8 +86,8 @@ impl ClpDbClient {
     /// * Forwards [`sqlx::Pool::begin`]'s return values on failure.
     pub async fn begin(&self) -> Result<ClpDbTransaction<'_>, Error> {
         Ok(ClpDbTransaction {
-            tables: &self.tables,
-            transaction: self.pool.begin().await?,
+            tables: &self.inner.tables,
+            transaction: self.inner.pool.begin().await?,
         })
     }
 }
@@ -98,9 +102,9 @@ pub struct ClpDbConnection<'client> {
     connection: PoolConnection<MySql>,
 }
 
-impl Handle for ClpDbConnection<'_> {
-    fn parts(&mut self) -> HandleParts<'_> {
-        HandleParts {
+impl ClpDbHandle for ClpDbConnection<'_> {
+    fn parts(&mut self) -> ClpDbHandleParts<'_> {
+        ClpDbHandleParts {
             tables: self.tables,
             connection: &mut self.connection,
         }
@@ -158,9 +162,9 @@ impl ClpDbTransaction<'_> {
     }
 }
 
-impl Handle for ClpDbTransaction<'_> {
-    fn parts(&mut self) -> HandleParts<'_> {
-        HandleParts {
+impl ClpDbHandle for ClpDbTransaction<'_> {
+    fn parts(&mut self) -> ClpDbHandleParts<'_> {
+        ClpDbHandleParts {
             tables: self.tables,
             connection: &mut self.transaction,
         }
@@ -172,15 +176,21 @@ impl Handle for ClpDbTransaction<'_> {
 /// # Type Parameters
 ///
 /// * `'handle` - The lifetime of the borrowed handle.
-pub struct HandleParts<'handle> {
+pub struct ClpDbHandleParts<'handle> {
     pub tables: &'handle MetadataTables,
     pub connection: &'handle mut MySqlConnection,
 }
 
 /// A connection or transaction handle that the operations run on.
-pub trait Handle: Send {
+pub trait ClpDbHandle: Send {
     /// # Returns
     ///
     /// The handle's table names and connection.
-    fn parts(&mut self) -> HandleParts<'_>;
+    fn parts(&mut self) -> ClpDbHandleParts<'_>;
+}
+
+/// The state that the clones of a [`ClpDbClient`] share.
+struct ClientInner {
+    pool: MySqlPool,
+    tables: MetadataTables,
 }

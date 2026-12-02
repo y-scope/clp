@@ -28,7 +28,8 @@ pub enum Error {
     #[error("more than one archive has the UUID {uuid}")]
     AmbiguousArchiveUuid { uuid: ArchiveUuid },
 
-    /// Forwarded `sqlx` errors, including row decode errors (e.g. a UUID that isn't 16 bytes).
-    #[error("`sqlx::Error`: {0}")]
+    /// Any other `sqlx` error, e.g. a lost connection, a failed statement, or a column value that
+    /// fails to decode.
+    #[error("sqlx error: {0}")]
     Sqlx(#[from] sqlx::Error),
 }
