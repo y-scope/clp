@@ -8,6 +8,7 @@ name = "clp_db"
 path = "src/lib.rs"
 
 [dependencies]
+async-trait = { workspace = true }
 clp-rust-utils = { workspace = true }
 sqlx = { workspace = true }
 thiserror = { workspace = true }
