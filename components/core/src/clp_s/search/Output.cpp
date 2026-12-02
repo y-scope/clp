@@ -135,6 +135,8 @@ bool Output::filter() {
                 }
             }
         }
+        m_result_metrics.num_columns_decompressed += reader.get_num_columns_decompressed();
+        m_result_metrics.num_bytes_decompressed += reader.get_num_bytes_decompressed();
         if (schema_has_match) {
             ++m_result_metrics.num_schemas_with_matches;
         }

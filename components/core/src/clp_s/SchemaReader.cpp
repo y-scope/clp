@@ -10,6 +10,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -51,12 +52,26 @@ constexpr std::string_view cTextKey{"text"};
 }  // namespace
 
 void SchemaReader::append_column(BaseColumnReader* column_reader) {
+    m_column_handles.push_back(
+            ColumnHandle{
+                    .idx = m_columns.size(),
+                    .node_id = column_reader->get_id(),
+                    .type = column_reader->get_type()
+            }
+    );
     m_column_map[column_reader->get_id()] = column_reader;
     m_columns.push_back(column_reader);
 }
 
 auto SchemaReader::append_unordered_column(std::unique_ptr<BaseColumnReader> column_reader)
         -> void {
+    m_column_handles.push_back(
+            ColumnHandle{
+                    .idx = m_columns.size(),
+                    .node_id = column_reader->get_id(),
+                    .type = column_reader->get_type()
+            }
+    );
     m_columns.push_back(column_reader.release());
 }
 
@@ -64,6 +79,9 @@ void SchemaReader::mark_column_as_timestamp(BaseColumnReader* column_reader) {
     constexpr epochtime_t cNanosecondsInMillisecond{1000 * 1000LL};
     constexpr epochtime_t cMillisecondsInSecond{1000LL};
     m_timestamp_column = column_reader;
+    m_timestamp_column_idx = static_cast<size_t>(
+            std::find(m_columns.begin(), m_columns.end(), column_reader) - m_columns.begin()
+    );
     if (m_timestamp_column->get_type() == NodeType::Timestamp) {
         m_get_timestamp = [this]() {
             return static_cast<TimestampColumnReader*>(m_timestamp_column)
@@ -97,8 +115,16 @@ void SchemaReader::mark_column_as_timestamp(BaseColumnReader* column_reader) {
     }
 }
 
-int64_t SchemaReader::get_next_log_event_idx() const {
+auto SchemaReader::mark_column_as_log_event_idx(BaseColumnReader* column_reader) -> void {
+    m_log_event_idx_column = column_reader;
+    m_log_event_idx_column_idx = static_cast<size_t>(
+            std::find(m_columns.begin(), m_columns.end(), column_reader) - m_columns.begin()
+    );
+}
+
+auto SchemaReader::get_next_log_event_idx() -> int64_t {
     if (nullptr != m_log_event_idx_column) {
+        ensure_column_loaded(m_log_event_idx_column_idx);
         return std::get<int64_t>(m_log_event_idx_column->extract_value(m_cur_message));
     }
     return 0;
@@ -106,6 +132,7 @@ int64_t SchemaReader::get_next_log_event_idx() const {
 
 void
 SchemaReader::load(std::shared_ptr<char[]> stream_buffer, size_t offset, size_t uncompressed_size) {
+    m_is_lazy = false;
     m_stream_buffer = stream_buffer;
     BufferViewReader buffer_reader{m_stream_buffer.get() + offset, uncompressed_size};
     for (auto& reader : m_columns) {
@@ -113,6 +140,106 @@ SchemaReader::load(std::shared_ptr<char[]> stream_buffer, size_t offset, size_t 
     }
     if (buffer_reader.get_remaining_size() > 0) {
         throw OperationFailed(ErrorCodeCorrupt, __FILENAME__, __LINE__);
+    }
+}
+
+auto SchemaReader::load_lazy(
+        std::shared_ptr<char[]> stream_buffer,
+        std::shared_ptr<char[]> compressed_buffer,
+        std::span<PackedStreamReader::ColumnFrameMetadata const> frames,
+        ZstdDecompressor& decompressor
+) -> void {
+    if (frames.size() != m_columns.size()) {
+        throw OperationFailed(ErrorCodeCorrupt, __FILENAME__, __LINE__);
+    }
+    m_is_lazy = true;
+    m_stream_buffer = std::move(stream_buffer);
+    m_compressed_stream_buffer = std::move(compressed_buffer);
+    m_column_frames = frames;
+    m_column_decompressor = &decompressor;
+
+    m_column_compressed_offsets.assign(m_column_frames.size() + 1, 0);
+    m_column_inflated_offsets.assign(m_column_frames.size() + 1, 0);
+    for (size_t idx{0}; idx < m_column_frames.size(); ++idx) {
+        auto const& frame{m_column_frames[idx]};
+        m_column_compressed_offsets.at(idx + 1)
+                = m_column_compressed_offsets.at(idx) + frame.stored_size;
+        m_column_inflated_offsets.at(idx + 1)
+                = m_column_inflated_offsets.at(idx) + frame.inflated_size;
+    }
+    m_columns_loaded.assign(m_columns.size(), false);
+    m_num_columns_decompressed = 0;
+    m_num_bytes_decompressed = 0;
+}
+
+auto SchemaReader::ensure_column_loaded(size_t idx) -> void {
+    if (false == m_is_lazy || m_columns_loaded.at(idx)) {
+        return;
+    }
+
+    auto const& frame{m_column_frames[idx]};
+    auto* const column_buffer{
+            nullptr == m_stream_buffer ? nullptr
+                                       : m_stream_buffer.get() + m_column_inflated_offsets.at(idx)
+    };
+    if (0 == frame.inflated_size) {
+        BufferViewReader buffer_reader{column_buffer, 0};
+        m_columns.at(idx)->load(buffer_reader, m_num_messages);
+    } else {
+        m_column_decompressor->open(
+                m_compressed_stream_buffer.get() + m_column_compressed_offsets.at(idx),
+                frame.stored_size
+        );
+        auto const error{
+                m_column_decompressor->try_read_exact_length(column_buffer, frame.inflated_size)
+        };
+        m_column_decompressor->close();
+        if (ErrorCodeSuccess != error) {
+            throw OperationFailed(error, __FILENAME__, __LINE__);
+        }
+
+        BufferViewReader buffer_reader{column_buffer, frame.inflated_size};
+        m_columns.at(idx)->load(buffer_reader, m_num_messages);
+        if (buffer_reader.get_remaining_size() > 0) {
+            throw OperationFailed(ErrorCodeCorrupt, __FILENAME__, __LINE__);
+        }
+        ++m_num_columns_decompressed;
+        m_num_bytes_decompressed += frame.inflated_size;
+    }
+    m_columns_loaded.at(idx) = true;
+}
+
+auto SchemaReader::ensure_metadata_columns_loaded() -> void {
+    if (nullptr != m_timestamp_column) {
+        ensure_column_loaded(m_timestamp_column_idx);
+    }
+    if (nullptr != m_log_event_idx_column) {
+        ensure_column_loaded(m_log_event_idx_column_idx);
+    }
+    m_metadata_columns_loaded = true;
+}
+
+auto SchemaReader::ensure_serializer_columns_loaded() -> void {
+    std::vector<bool> columns_to_load(m_columns.size(), false);
+    std::unordered_map<BaseColumnReader const*, size_t> column_to_idx;
+    column_to_idx.reserve(m_columns.size());
+    for (size_t idx{0}; idx < m_columns.size(); ++idx) {
+        column_to_idx.emplace(m_columns.at(idx), idx);
+    }
+    auto const mark_column_to_load = [&](BaseColumnReader const* column) -> void {
+        if (auto const it{column_to_idx.find(column)}; column_to_idx.end() != it) {
+            columns_to_load.at(it->second) = true;
+        }
+    };
+    for (auto const* column : m_reordered_columns) {
+        mark_column_to_load(column);
+    }
+    // Reconstructed-text ops read the columns bound to their compiled shapes' placeholders.
+    m_json_serializer.for_each_compiled_shape_column_reader(mark_column_to_load);
+    for (size_t idx{0}; idx < columns_to_load.size(); ++idx) {
+        if (columns_to_load.at(idx)) {
+            ensure_column_loaded(idx);
+        }
     }
 }
 
@@ -308,11 +435,11 @@ bool SchemaReader::get_next_message(std::string& message, FilterClass& filter) {
     return true;
 }
 
-bool SchemaReader::get_next_message_with_metadata(
+auto SchemaReader::get_next_message_with_metadata(
         std::string& message,
         epochtime_t& timestamp,
         int64_t& log_event_idx
-) {
+) -> bool {
     if (m_cur_message >= m_num_messages) {
         return false;
     }
@@ -328,6 +455,9 @@ bool SchemaReader::get_next_message_with_metadata(
         }
     }
 
+    if (false == m_metadata_columns_loaded) {
+        ensure_metadata_columns_loaded();
+    }
     timestamp = m_get_timestamp();
     log_event_idx = get_next_log_event_idx();
 
@@ -335,12 +465,12 @@ bool SchemaReader::get_next_message_with_metadata(
     return true;
 }
 
-bool SchemaReader::get_next_message_with_metadata(
+auto SchemaReader::get_next_message_with_metadata(
         std::string& message,
         epochtime_t& timestamp,
         int64_t& log_event_idx,
         FilterClass& filter
-) {
+) -> bool {
     // TODO: If we already get max_num_results messages, we can skip messages
     // with the timestamp less than the smallest timestamp in the priority queue
     while (m_cur_message < m_num_messages && false == filter.filter(m_cur_message)) {
@@ -362,6 +492,9 @@ bool SchemaReader::get_next_message_with_metadata(
         }
     }
 
+    if (false == m_metadata_columns_loaded) {
+        ensure_metadata_columns_loaded();
+    }
     timestamp = m_get_timestamp();
     log_event_idx = get_next_log_event_idx();
 
@@ -370,11 +503,7 @@ bool SchemaReader::get_next_message_with_metadata(
 }
 
 void SchemaReader::initialize_filter(FilterClass& filter) {
-    filter.init(this, m_columns);
-}
-
-void SchemaReader::initialize_filter_with_column_map(FilterClass& filter) {
-    filter.init(this, m_column_map);
+    filter.init(this, m_column_handles);
 }
 
 void SchemaReader::generate_local_tree(int32_t global_id) {
@@ -841,6 +970,13 @@ void SchemaReader::initialize_serializer() {
                     "generate_json_template failed with: " + result.error().message()
             );
         }
+    }
+
+    // The serializer reads the projected columns and reconstructs text from the readers bound to
+    // its compiled shapes, so only those columns need to be loaded before the first marshalled
+    // record.
+    if (m_is_lazy) {
+        ensure_serializer_columns_loaded();
     }
 
     m_serializer_initialized = true;

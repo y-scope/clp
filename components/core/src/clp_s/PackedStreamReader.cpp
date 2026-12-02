@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <system_error>
 #include <utility>
@@ -215,9 +216,7 @@ void PackedStreamReader::close() {
     m_state = PackedStreamReaderState::Uninitialized;
 }
 
-void
-PackedStreamReader::read_stream(size_t stream_id, std::shared_ptr<char[]>& buf, size_t& buf_size) {
-    constexpr size_t cDecompressorFileReadBufferCapacity = 64 * 1024;  // 64 KiB
+void PackedStreamReader::advance_to_stream(size_t stream_id) {
     if (stream_id >= m_stream_metadata.size()) {
         throw OperationFailed(ErrorCodeCorrupt, __FILENAME__, __LINE__);
     }
@@ -235,6 +234,12 @@ PackedStreamReader::read_stream(size_t stream_id, std::shared_ptr<char[]>& buf, 
             throw OperationFailed(ErrorCodeNotReady, __FILENAME__, __LINE__);
     }
     m_prev_stream_id = stream_id;
+}
+
+void
+PackedStreamReader::read_stream(size_t stream_id, std::shared_ptr<char[]>& buf, size_t& buf_size) {
+    constexpr size_t cDecompressorFileReadBufferCapacity = 64 * 1024;  // 64 KiB
+    advance_to_stream(stream_id);
 
     auto& [file_offset, uncompressed_size] = m_stream_metadata[stream_id];
     size_t adjusted_file_offset = m_begin_offset + file_offset;
@@ -259,9 +264,8 @@ PackedStreamReader::read_stream(size_t stream_id, std::shared_ptr<char[]>& buf, 
 
     m_packed_stream_decompressor.open(bounded_reader, cDecompressorFileReadBufferCapacity);
     if (buf_size < uncompressed_size) {
-        // make_shared is supposed to work here for c++20, but it seems like the compiler version
-        // we use doesn't support it, so we convert a unique_ptr to a shared_ptr instead.
-        buf = std::make_unique<char[]>(uncompressed_size);
+        // make_unique_for_overwrite avoids zero-filling a buffer that is about to be overwritten.
+        buf = std::make_unique_for_overwrite<char[]>(uncompressed_size);
         buf_size = uncompressed_size;
     }
     if (auto error
@@ -271,5 +275,45 @@ PackedStreamReader::read_stream(size_t stream_id, std::shared_ptr<char[]>& buf, 
         throw OperationFailed(error, __FILENAME__, __LINE__);
     }
     m_packed_stream_decompressor.close_for_reuse();
+}
+
+auto PackedStreamReader::read_separate_column_stream(
+        size_t stream_id,
+        std::shared_ptr<char[]>& buf,
+        size_t& buf_size
+) -> void {
+    advance_to_stream(stream_id);
+
+    auto const frames_it{m_separate_column_stream_frames.find(stream_id)};
+    if (m_separate_column_stream_frames.end() == frames_it) {
+        throw OperationFailed(ErrorCodeBadParam, __FILENAME__, __LINE__);
+    }
+
+    size_t total_stored_size{0};
+    for (auto const& frame : frames_it->second) {
+        total_stored_size += frame.stored_size;
+    }
+
+    auto const file_offset{m_stream_metadata[stream_id].file_offset};
+    if (auto error = m_packed_stream_reader->try_seek_from_begin(m_begin_offset + file_offset);
+        clp::ErrorCode::ErrorCode_Success != error)
+    {
+        throw OperationFailed(static_cast<ErrorCode>(error), __FILENAME__, __LINE__);
+    }
+
+    if (buf_size < total_stored_size) {
+        buf = std::make_unique_for_overwrite<char[]>(total_stored_size);
+        buf_size = total_stored_size;
+    }
+    if (0 == total_stored_size) {
+        return;
+    }
+    if (auto const error{
+                m_packed_stream_reader->try_read_exact_length(buf.get(), total_stored_size)
+        };
+        clp::ErrorCode::ErrorCode_Success != error)
+    {
+        throw OperationFailed(static_cast<ErrorCode>(error), __FILENAME__, __LINE__);
+    }
 }
 }  // namespace clp_s

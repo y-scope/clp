@@ -72,9 +72,11 @@ constexpr std::string_view cAttrNumArchiveRecordsMatchingQuery{
         "clp.query.num_archive_records_matching_query"
 };
 constexpr std::string_view cAttrNumArchiveSchemas{"clp.query.num_archive_schemas"};
+constexpr std::string_view cAttrNumBytesDecompressed{"clp.query.num_bytes_decompressed"};
 constexpr std::string_view cAttrNumBytesOutput{"clp.query.num_bytes_output"};
 constexpr std::string_view cAttrNumClppInterpretations{"clp.query.num_clpp_interpretations"};
 constexpr std::string_view cAttrNumColumnScanFilters{"clp.query.num_column_scan_filters"};
+constexpr std::string_view cAttrNumColumnsDecompressed{"clp.query.num_columns_decompressed"};
 constexpr std::string_view cAttrNumMatchedSchemas{"clp.query.num_matched_schemas"};
 constexpr std::string_view cAttrNumMessagesEvaluated{"clp.query.num_messages_evaluated"};
 constexpr std::string_view cAttrNumQueryRunnerFilters{"clp.query.num_query_runner_filters"};
@@ -339,6 +341,10 @@ public:
                 to_int64_attribute(metrics.num_archive_schemas)
         );
         m_span->SetAttribute(
+                to_nostd_string_view(cAttrNumBytesDecompressed),
+                to_int64_attribute(metrics.num_bytes_decompressed)
+        );
+        m_span->SetAttribute(
                 to_nostd_string_view(cAttrNumBytesOutput),
                 to_int64_attribute(metrics.num_bytes_output)
         );
@@ -349,6 +355,10 @@ public:
         m_span->SetAttribute(
                 to_nostd_string_view(cAttrNumColumnScanFilters),
                 to_int64_attribute(metrics.num_column_scan_filters)
+        );
+        m_span->SetAttribute(
+                to_nostd_string_view(cAttrNumColumnsDecompressed),
+                to_int64_attribute(metrics.num_columns_decompressed)
         );
         m_span->SetAttribute(
                 to_nostd_string_view(cAttrNumMatchedSchemas),

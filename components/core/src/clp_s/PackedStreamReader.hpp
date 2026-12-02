@@ -96,8 +96,42 @@ public:
      */
     void read_stream(size_t stream_id, std::shared_ptr<char[]>& buf, size_t& buf_size);
 
+    /**
+     * Reads the compressed bytes of a separate-column stream without decompressing them. This
+     * function follows the same ordering constraints as `read_stream` and may only be called for
+     * a stream that stores one compression frame per column.
+     *
+     * Note: as with `read_stream`, the caller-provided buffer is reused and only grown when it is
+     * too small to hold the stream's compressed bytes.
+     *
+     * @param stream_id
+     * @param buf a shared ptr to the buffer where the compressed stream will be read. The buffer
+     * gets resized if it is too small to contain the requested stream.
+     * @param buf_size the size of the underlying buffer owned by buf -- passed and updated by
+     * reference
+     * @throws OperationFailed with ErrorCodeBadParam if `stream_id` is not a separate-column
+     * stream.
+     * @throws OperationFailed if the stream is out of range, out of order, or the packed streams
+     * are not open.
+     */
+    auto
+    read_separate_column_stream(size_t stream_id, std::shared_ptr<char[]>& buf, size_t& buf_size)
+            -> void;
+
     [[nodiscard]] size_t get_uncompressed_stream_size(size_t stream_id) const {
         return m_stream_metadata.at(stream_id).uncompressed_size;
+    }
+
+    /**
+     * Gets the per-column frame metadata of a separate-column stream.
+     *
+     * @param stream_id
+     * @return The stream's frames, in schema column order.
+     * @throws std::out_of_range if `stream_id` is not a separate-column stream.
+     */
+    [[nodiscard]] auto get_separate_column_stream_frames(size_t stream_id) const
+            -> std::vector<ColumnFrameMetadata> const& {
+        return m_separate_column_stream_frames.at(stream_id);
     }
 
     /**
@@ -135,6 +169,16 @@ private:
     PackedStreamReaderState m_state{PackedStreamReaderState::Uninitialized};
     size_t m_begin_offset{};
     size_t m_prev_stream_id{0ULL};
+
+    /**
+     * Validates that `stream_id` may be read next and advances the reader's state accordingly.
+     * @param stream_id
+     * @throws OperationFailed with ErrorCodeCorrupt if `stream_id` is out of range.
+     * @throws OperationFailed with ErrorCodeBadParam if `stream_id` is not strictly greater than
+     * the previously read stream.
+     * @throws OperationFailed with ErrorCodeNotReady if the packed streams are not open.
+     */
+    auto advance_to_stream(size_t stream_id) -> void;
 };
 }  // namespace clp_s
 

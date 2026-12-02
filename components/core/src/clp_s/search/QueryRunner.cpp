@@ -235,57 +235,72 @@ void QueryRunner::clear_readers() {
     m_positional_readers = {};
 }
 
-void QueryRunner::initialize_reader(int32_t column_id, BaseColumnReader* column_reader) {
-    if ((0
-         != (m_wildcard_type_mask
-             & SchemaNode::node_to_literal_type(m_schema_tree->get_node(column_id).get_type())))
-        || m_match->schema_searches_against_column(m_schema, column_id))
+auto QueryRunner::initialize_reader(ColumnHandle const& handle, BaseColumnReader* column_reader)
+        -> bool {
+    if ((0 != (m_wildcard_type_mask & SchemaNode::node_to_literal_type(handle.type)))
+        || m_match->schema_searches_against_column(m_schema, handle.node_id))
     {
         if (auto* const clp_reader = dynamic_cast<ClpStringColumnReader*>(column_reader);
             nullptr != clp_reader && NodeType::ClpString == clp_reader->get_type())
         {
-            m_clp_string_readers[column_id].push_back(clp_reader);
+            m_clp_string_readers[handle.node_id].push_back(clp_reader);
         } else if (auto* const var_reader
                    = dynamic_cast<VariableStringColumnReader*>(column_reader);
                    nullptr != var_reader)
         {
-            m_var_string_readers[column_id].push_back(var_reader);
+            m_var_string_readers[handle.node_id].push_back(var_reader);
         } else if (auto* const timestamp_reader
                    = dynamic_cast<TimestampColumnReader*>(column_reader);
                    nullptr != timestamp_reader)
         {
-            m_timestamp_readers.emplace(column_id, timestamp_reader);
+            m_timestamp_readers.emplace(handle.node_id, timestamp_reader);
         } else if (auto* const deprecated_date_reader
                    = dynamic_cast<DeprecatedDateStringColumnReader*>(column_reader);
                    nullptr != deprecated_date_reader)
         {
             m_deprecated_datestring_reader = deprecated_date_reader;
         } else {
-            m_basic_readers[column_id].push_back(column_reader);
+            m_basic_readers[handle.node_id].push_back(column_reader);
         }
+        return true;
     }
+    return false;
 }
 
-void QueryRunner::init(SchemaReader* reader, std::vector<BaseColumnReader*> const& column_readers) {
+void QueryRunner::init(SchemaReader* reader, std::span<ColumnHandle const> column_handles) {
     m_reader = reader;
 
     clear_readers();
 
-    for (auto column_reader : column_readers) {
-        auto column_id = column_reader->get_id();
-        initialize_reader(column_id, column_reader);
+    // Classification inspects the reader objects (via `dynamic_cast`), but must not load them: the
+    // columns needed to evaluate the query are loaded below and everything else stays lazy.
+    std::vector<size_t> column_indices_to_load;
+    for (auto const& handle : column_handles) {
+        auto* const column_reader{&m_reader->get_unloaded_column(handle.idx)};
+        if (initialize_reader(handle, column_reader)) {
+            column_indices_to_load.push_back(handle.idx);
+        }
     }
 
-    populate_positional_readers(m_expr, column_readers);
+    populate_positional_readers(m_expr, column_indices_to_load);
+
+    // Batch-load every column the filter can touch before any evaluation or ColumnScan build, so
+    // the per-message hot loop never has to check whether a reader is loaded.
+    for (auto const idx : column_indices_to_load) {
+        m_reader->ensure_column_loaded(idx);
+    }
 }
 
 auto QueryRunner::populate_positional_readers(
         std::shared_ptr<Expression> const& expr,
-        std::vector<BaseColumnReader*> const& column_readers
+        std::vector<size_t>& column_indices_to_load
 ) -> void {
     if (expr->has_only_expression_operands()) {
         for (auto const& op : expr->get_op_list()) {
-            populate_positional_readers(std::static_pointer_cast<Expression>(op), column_readers);
+            populate_positional_readers(
+                    std::static_pointer_cast<Expression>(op),
+                    column_indices_to_load
+            );
         }
         return;
     }
@@ -293,10 +308,11 @@ auto QueryRunner::populate_positional_readers(
     if (nullptr == filter || false == filter->get_column()->get_leaf_position().has_value()) {
         return;
     }
-    auto* const reader{find_positional_reader(*filter->get_column(), column_readers)};
-    if (nullptr == reader) {
+    auto const reader_idx{find_positional_reader(*filter->get_column())};
+    if (false == reader_idx.has_value()) {
         return;
     }
+    auto* const reader{&m_reader->get_unloaded_column(reader_idx.value())};
     if (auto* const var_reader{dynamic_cast<VariableStringColumnReader*>(reader)};
         nullptr != var_reader)
     {
@@ -304,15 +320,14 @@ auto QueryRunner::populate_positional_readers(
     } else {
         m_positional_readers.basic[filter.get()].push_back(reader);
     }
+    column_indices_to_load.push_back(reader_idx.value());
 }
 
-auto QueryRunner::find_positional_reader(
-        ast::ColumnDescriptor const& column,
-        std::vector<BaseColumnReader*> const& column_readers
-) const -> BaseColumnReader* {
+auto QueryRunner::find_positional_reader(ast::ColumnDescriptor const& column) const
+        -> std::optional<size_t> {
     auto const leaf_position{column.get_leaf_position()};
     if (false == leaf_position.has_value() || false == column.is_bound()) {
-        return nullptr;
+        return std::nullopt;
     }
     auto const node_id{column.get_bound_node_id()};
     auto const structurized_text_id{m_schema_tree->find_matching_subtree_root_in_subtree(
@@ -321,24 +336,26 @@ auto QueryRunner::find_positional_reader(
             NodeType::StructurizedText
     )};
     if (constants::cRootNodeId == structurized_text_id) {
-        return nullptr;
+        return std::nullopt;
     }
     auto const occurrence_idx{column.get_structurized_text_occurrence_idx()};
     if (false == occurrence_idx.has_value()) {
-        return nullptr;
+        return std::nullopt;
     }
     auto const range{m_reader->get_structurized_text_column_range(
             structurized_text_id,
             occurrence_idx.value()
     )};
     if (false == range.has_value() || leaf_position.value() >= range->end - range->begin) {
-        return nullptr;
+        return std::nullopt;
     }
     auto const reader_idx{range->begin + leaf_position.value()};
-    if (reader_idx >= column_readers.size() || column_readers.at(reader_idx)->get_id() != node_id) {
-        return nullptr;
+    if (reader_idx >= m_reader->get_column_size()
+        || m_reader->get_unloaded_column(reader_idx).get_id() != node_id)
+    {
+        return std::nullopt;
     }
-    return column_readers.at(reader_idx);
+    return reader_idx;
 }
 
 auto QueryRunner::prepare_filter(SchemaReader& reader) -> FilterClass& {

@@ -5,6 +5,7 @@
 #include <fstream>
 #include <optional>
 #include <set>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -21,6 +22,13 @@
 #include <clp_s/FileWriter.hpp>
 #include <clp_s/InputConfig.hpp>
 #include <clp_s/JsonConstructor.hpp>
+#include <clp_s/OutputHandlerImpl.hpp>
+#include <clp_s/search/ast/ConvertToExists.hpp>
+#include <clp_s/search/ast/NarrowTypes.hpp>
+#include <clp_s/search/ast/OrOfAndForm.hpp>
+#include <clp_s/search/kql/kql.hpp>
+#include <clp_s/search/Output.hpp>
+#include <clp_s/search/SchemaMatch.hpp>
 #include <clp_s/SingleFileArchiveDefs.hpp>
 #include <clp_s/ZstdCompressor.hpp>
 #include <clp_s/ZstdDecompressor.hpp>
@@ -254,13 +262,27 @@ auto require_valid_separate_streams(TableMetadata const& metadata) -> void {
     return records;
 }
 
-[[nodiscard]] auto extract_archives(std::string const& archives_dir, std::string const& output_dir)
+[[nodiscard]] auto read_canonical_records_from_directory(std::filesystem::path const& directory)
+        -> std::multiset<std::string> {
+    std::multiset<std::string> records;
+    for (auto const& entry : std::filesystem::directory_iterator{directory}) {
+        if (false == entry.is_regular_file()) {
+            continue;
+        }
+        auto const file_records{read_canonical_records(entry.path())};
+        records.insert(file_records.begin(), file_records.end());
+    }
+    return records;
+}
+
+[[nodiscard]] auto
+extract_archives(std::string const& archives_dir, std::string const& output_dir, bool ordered)
         -> std::filesystem::path {
     std::filesystem::create_directories(output_dir);
 
     clp_s::JsonConstructorOption option{};
     option.output_dir = output_dir;
-    option.ordered = false;
+    option.ordered = ordered;
     option.target_ordered_chunk_size = 0;
     for (auto const& archive_path : get_archive_paths(archives_dir)) {
         // Archive splitting can leave a trailing directory archive with no tables (and thus no
@@ -278,17 +300,18 @@ auto require_valid_separate_streams(TableMetadata const& metadata) -> void {
         clp_s::JsonConstructor constructor{option};
         constructor.store();
     }
-    return std::filesystem::path{output_dir} / "original";
+    return output_dir;
 }
 
 auto require_round_trip(
         std::string const& input_file,
         std::string const& archives_dir,
-        std::string const& output_dir
+        std::string const& output_dir,
+        bool ordered = false
 ) -> void {
-    auto const extracted_path{extract_archives(archives_dir, output_dir)};
+    auto const extracted_dir{extract_archives(archives_dir, output_dir, ordered)};
     auto const expected{read_canonical_records(input_file)};
-    auto const actual{read_canonical_records(extracted_path)};
+    auto const actual{read_canonical_records_from_directory(extracted_dir)};
     REQUIRE((expected.size() == actual.size()));
     REQUIRE((expected == actual));
 }
@@ -349,6 +372,46 @@ auto read_dictionaries_and_metadata(std::filesystem::path const& archive_path) -
             clp_s::ArchiveReader::Options{}
     };
     archive_reader.read_dictionaries_and_metadata();
+}
+
+/**
+ * Runs a KQL query against a freshly opened archive and returns the search-result metrics.
+ * @param archive_path
+ * @param query
+ * @param results Returns the matching records.
+ * @return The search-result metrics.
+ */
+[[nodiscard]] auto run_query(
+        std::filesystem::path const& archive_path,
+        std::string const& query,
+        std::vector<clp_s::VectorOutputHandler::QueryResult>& results
+) -> clp_s::search::SearchResultMetrics {
+    std::istringstream query_stream{query};
+    auto expr{clp_s::search::kql::parse_kql_expression(query_stream)};
+    REQUIRE((nullptr != expr));
+
+    clp_s::search::ast::OrOfAndForm standardize_pass;
+    expr = standardize_pass.run(expr);
+    REQUIRE((nullptr != expr));
+    clp_s::search::ast::NarrowTypes narrow_pass;
+    expr = narrow_pass.run(expr);
+    REQUIRE((nullptr != expr));
+    clp_s::search::ast::ConvertToExists convert_pass;
+    expr = convert_pass.run(expr);
+    REQUIRE((nullptr != expr));
+
+    auto archive_reader{std::make_shared<clp_s::ArchiveReader>(
+            clp_s::Path{.source = clp_s::InputSource::Filesystem, .path = archive_path.string()},
+            clp_s::ArchiveReader::Options{}
+    )};
+    auto match{std::make_shared<clp_s::search::SchemaMatch>(archive_reader, true)};
+    expr = match->run(expr);
+    REQUIRE((nullptr != expr));
+
+    auto output_handler{std::make_unique<clp_s::VectorOutputHandler>(results)};
+    clp_s::search::Output output{match, expr, archive_reader, std::move(output_handler), false};
+    REQUIRE(output.filter());
+    return output.get_result_metrics();
 }
 
 /**
@@ -455,7 +518,14 @@ TEST_CASE("clp-s-column-frames-round-trip", "[clp-s][column-frames]") {
     auto const single_file_archive{GENERATE(true, false)};
     auto const structurize_arrays{GENERATE(true, false)};
     auto const min_table_size{GENERATE(size_t{1}, cDefaultTestMinTableSize)};
-    CAPTURE(threshold, record_log_order, single_file_archive, structurize_arrays, min_table_size);
+    // Ordered extraction reads every table through `ArchiveReader::read_all_tables`.
+    auto const ordered{GENERATE(true, false)};
+    CAPTURE(threshold,
+            record_log_order,
+            single_file_archive,
+            structurize_arrays,
+            min_table_size,
+            ordered);
 
     TestOutputCleaner const test_cleanup{
             {std::string{cArchiveDirectory}, std::string{cOutputDirectory}}
@@ -476,7 +546,12 @@ TEST_CASE("clp-s-column-frames-round-trip", "[clp-s][column-frames]") {
                     record_log_order
             )
     );
-    require_round_trip(input_file, std::string{cArchiveDirectory}, std::string{cOutputDirectory});
+    require_round_trip(
+            input_file,
+            std::string{cArchiveDirectory},
+            std::string{cOutputDirectory},
+            ordered
+    );
 }
 
 TEST_CASE("clp-s-column-frames-archive-splitting", "[clp-s][column-frames]") {
@@ -682,4 +757,49 @@ TEST_CASE("clp-s-column-frames-reader-rejects-invalid-metadata", "[clp-s][column
             read_dictionaries_and_metadata(archive_path),
             clp_s::ArchiveReader::OperationFailed
     );
+}
+
+TEST_CASE("clp-s-column-frames-search-decompresses-only-needed-columns", "[clp-s][column-frames]") {
+    TestOutputCleaner const test_cleanup{{std::string{cArchiveDirectory}}};
+    // Without log order the fixture has two separate-column tables: `message`/`value` (200
+    // records) and `a`/`b`/`idx` (2 records).
+    auto const metadata{compress_fixture(1, false)};
+    auto const archive_paths{get_archive_paths(std::string{cArchiveDirectory})};
+    REQUIRE((1 == archive_paths.size()));
+
+    std::set<uint64_t> separate_stream_ids;
+    for (auto const& separate_stream : metadata.separate_streams) {
+        separate_stream_ids.insert(separate_stream.stream_id);
+    }
+    uint64_t max_num_messages{0};
+    uint64_t scanned_stream_id{0};
+    for (auto const& table : metadata.schema_tables) {
+        if (separate_stream_ids.contains(table.stream_id) && table.num_messages > max_num_messages)
+        {
+            max_num_messages = table.num_messages;
+            scanned_stream_id = table.stream_id;
+        }
+    }
+    size_t total_columns{0};
+    for (auto const& separate_stream : metadata.separate_streams) {
+        if (separate_stream.stream_id == scanned_stream_id) {
+            total_columns = separate_stream.frames.size();
+        }
+    }
+    REQUIRE((2 == total_columns));
+
+    // A numeric filter only needs the filtered column, and a non-matching query never initializes
+    // the serializer.
+    std::vector<clp_s::VectorOutputHandler::QueryResult> results;
+    auto const no_match_metrics{run_query(archive_paths.front(), R"aa(value: -1)aa", results)};
+    REQUIRE(results.empty());
+    REQUIRE((1 == no_match_metrics.num_columns_decompressed));
+    REQUIRE((no_match_metrics.num_columns_decompressed < total_columns));
+    REQUIRE((0 < no_match_metrics.num_bytes_decompressed));
+
+    // A matching query marshals a record, which requires every projected column.
+    results.clear();
+    auto const match_metrics{run_query(archive_paths.front(), R"aa(value: 1000)aa", results)};
+    REQUIRE((1 == results.size()));
+    REQUIRE((total_columns == match_metrics.num_columns_decompressed));
 }

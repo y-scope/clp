@@ -16,13 +16,16 @@
 #include <ystdlib/error_handling/Result.hpp>
 
 #include <clp_s/ColumnReader.hpp>
+#include <clp_s/Defs.hpp>
 #include <clp_s/DictionaryReader.hpp>
 #include <clp_s/ErrorCode.hpp>
 #include <clp_s/JsonSerializer.hpp>
+#include <clp_s/PackedStreamReader.hpp>
 #include <clp_s/Schema.hpp>
 #include <clp_s/SchemaTree.hpp>
 #include <clp_s/search/Projection.hpp>
 #include <clp_s/TraceableException.hpp>
+#include <clp_s/ZstdDecompressor.hpp>
 #include <clpp/Defs.hpp>
 #include <clpp/ErrorCode.hpp>
 #include <clpp/ParentRuleShapes.hpp>
@@ -31,24 +34,26 @@
 namespace clp_s {
 class SchemaReader;
 
+/**
+ * Identifies a column reader appended to a `SchemaReader`.
+ * @var idx Index of the column reader in the reader's schema column order.
+ * @var node_id Schema-tree node ID of the column.
+ * @var type Node type of the column.
+ */
+struct ColumnHandle {
+    size_t idx{};
+    int32_t node_id{-1};
+    NodeType type{NodeType::Unknown};
+};
+
 class FilterClass {
 public:
     /**
      * Initializes the filter
      * @param reader
-     * @param column_readers
+     * @param column_handles Handles of the reader's columns, in schema column order.
      */
-    virtual void init(SchemaReader* reader, std::vector<BaseColumnReader*> const& column_readers)
-            = 0;
-
-    /**
-     * Initializes the filter with a column map.
-     * Note: the column map only contains the ordered columns in a schema.
-     * @param reader
-     * @param column_map
-     */
-    virtual void
-    init(SchemaReader* reader, std::unordered_map<int32_t, BaseColumnReader*> const& column_map) {}
+    virtual void init(SchemaReader* reader, std::span<ColumnHandle const> column_handles) = 0;
 
     /**
      * Filters the message
@@ -128,6 +133,14 @@ public:
     // Destructor
     ~SchemaReader() { delete_columns(); }
 
+    // Delete copy constructor and assignment operator
+    SchemaReader(SchemaReader const&) = delete;
+    auto operator=(SchemaReader const&) -> SchemaReader& = delete;
+
+    // Delete move constructor and assignment operator
+    SchemaReader(SchemaReader&&) = delete;
+    auto operator=(SchemaReader&&) -> SchemaReader& = delete;
+
     void delete_columns() {
         for (auto& i : m_columns) {
             delete i;
@@ -164,10 +177,24 @@ public:
         delete_columns();
         m_column_map.clear();
         m_columns.clear();
+        m_column_handles.clear();
         m_reordered_columns.clear();
+        m_stream_buffer.reset();
+        m_compressed_stream_buffer.reset();
+        m_column_frames = {};
+        m_column_compressed_offsets.clear();
+        m_column_inflated_offsets.clear();
+        m_columns_loaded.clear();
+        m_column_decompressor = nullptr;
+        m_is_lazy = false;
+        m_num_columns_decompressed = 0;
+        m_num_bytes_decompressed = 0;
         m_timestamp_column = nullptr;
+        m_timestamp_column_idx = 0;
         m_get_timestamp = []() -> epochtime_t { return 0; };
         m_log_event_idx_column = nullptr;
+        m_log_event_idx_column_idx = 0;
+        m_metadata_columns_loaded = false;
         m_local_id_to_global_id.clear();
         m_global_id_to_local_id.clear();
         m_global_id_to_unordered_object.clear();
@@ -277,16 +304,77 @@ public:
     void load(std::shared_ptr<char[]> stream_buffer, size_t offset, size_t uncompressed_size);
 
     /**
+     * Prepares the reader to lazily load its columns from a separate-column stream.
+     * @param stream_buffer A buffer sized to the table's uncompressed size that receives the
+     * decompressed per-column frames.
+     * @param compressed_buffer The stream's compressed bytes.
+     * @param frames The stream's per-column frame metadata, in schema column order. Must outlive
+     * this reader's use of the table.
+     * @param decompressor The decompressor used to inflate individual column frames. Must outlive
+     * this reader's use of the table.
+     * @throws OperationFailed with ErrorCodeCorrupt if the number of frames differs from the number
+     * of columns.
+     */
+    auto load_lazy(
+            std::shared_ptr<char[]> stream_buffer,
+            std::shared_ptr<char[]> compressed_buffer,
+            std::span<PackedStreamReader::ColumnFrameMetadata const> frames,
+            ZstdDecompressor& decompressor
+    ) -> void;
+
+    /**
+     * @return Handles of this reader's columns, in schema column order.
+     */
+    [[nodiscard]] auto get_column_handles() const -> std::span<ColumnHandle const> {
+        return m_column_handles;
+    }
+
+    /**
+     * Gets a column reader without loading its data. The returned reference is valid on lazy
+     * tables, but its data must not be read until `ensure_column_loaded` or `get_column` has been
+     * called for it.
+     * @param idx The column reader's index in schema column order.
+     * @return The column reader.
+     */
+    [[nodiscard]] auto get_unloaded_column(size_t idx) -> BaseColumnReader& {
+        return *m_columns.at(idx);
+    }
+
+    /**
+     * Gets a column reader, loading its data first if necessary.
+     * @param idx The column reader's index in schema column order.
+     * @return The column reader.
+     */
+    [[nodiscard]] auto get_column(size_t idx) -> BaseColumnReader& {
+        ensure_column_loaded(idx);
+        return *m_columns.at(idx);
+    }
+
+    /**
+     * Ensures a column's data is loaded, decompressing its frame on the lazy path.
+     * @param idx The column reader's index in schema column order.
+     * @throws OperationFailed if decompressing or decoding the column fails.
+     */
+    auto ensure_column_loaded(size_t idx) -> void;
+
+    /**
+     * @return The number of separate-column frames decompressed so far.
+     */
+    [[nodiscard]] auto get_num_columns_decompressed() const -> size_t {
+        return m_num_columns_decompressed;
+    }
+
+    /**
+     * @return The number of inflated bytes produced by lazily decompressed frames so far.
+     */
+    [[nodiscard]] auto get_num_bytes_decompressed() const -> size_t {
+        return m_num_bytes_decompressed;
+    }
+
+    /**
      * @return the number of messages in the schema
      */
     uint64_t get_num_messages() const { return m_num_messages; }
-
-    /**
-     * Generates a JSON string from the encoded columns
-     * @param message_index The index of the message to generate the JSON string for.
-     * @return The generated JSON string
-     */
-    [[nodiscard]] auto generate_json_string(uint64_t message_index) -> std::string;
 
     /**
      * Gets the next message
@@ -310,11 +398,11 @@ public:
      * @param log_event_idx
      * @return true if there is a next message
      */
-    bool get_next_message_with_metadata(
+    auto get_next_message_with_metadata(
             std::string& message,
             epochtime_t& timestamp,
             int64_t& log_event_idx
-    );
+    ) -> bool;
 
     /**
      * Gets the next message matching a filter as well as its timestamp and log event index.
@@ -324,25 +412,18 @@ public:
      * @param filter
      * @return true if there is a next message
      */
-    bool get_next_message_with_metadata(
+    auto get_next_message_with_metadata(
             std::string& message,
             epochtime_t& timestamp,
             int64_t& log_event_idx,
             FilterClass& filter
-    );
+    ) -> bool;
 
     /**
      * Initializes the filter
      * @param filter
      */
     void initialize_filter(FilterClass& filter);
-
-    /**
-     * Initializes the filter with a column map.
-     * Note: the column map only contains the ordered columns in a schema.
-     * @param filter
-     */
-    void initialize_filter_with_column_map(FilterClass& filter);
 
     /**
      * Initializes all internal data structures required to serialize records.
@@ -361,22 +442,15 @@ public:
     /**
      * Marks a column as the log_event_idx column.
      */
-    void mark_column_as_log_event_idx(BaseColumnReader* column_reader) {
-        m_log_event_idx_column = column_reader;
-    }
+    auto mark_column_as_log_event_idx(BaseColumnReader* column_reader) -> void;
 
     int32_t get_schema_id() const { return m_schema_id; }
-
-    /**
-     * @return the timestamp found in the row pointed to by m_cur_message
-     */
-    epochtime_t get_next_timestamp() const { return m_get_timestamp(); }
 
     /**
      * @return the log_event_idx in the row pointed to by m_cur_message or 0 if there is no
      * log_event_idx in this table.
      */
-    int64_t get_next_log_event_idx() const;
+    auto get_next_log_event_idx() -> int64_t;
 
     /**
      * @return true if all records in this table have been iterated over, false otherwise
@@ -437,6 +511,27 @@ private:
     };
 
     // Methods
+    /**
+     * Generates a JSON string from the encoded columns. Requires `initialize_serializer` to have
+     * been called, and every column the serializer reads to have been loaded.
+     * @param message_index The index of the message to generate the JSON string for.
+     * @return The generated JSON string
+     */
+    [[nodiscard]] auto generate_json_string(uint64_t message_index) -> std::string;
+
+    /**
+     * Ensures the timestamp and log-event-idx columns are loaded. Subsequent calls are no-ops.
+     * @throws Forwards `ensure_column_loaded`'s exceptions.
+     */
+    auto ensure_metadata_columns_loaded() -> void;
+
+    /**
+     * Ensures every column the serializer can read is loaded: the columns in
+     * `m_reordered_columns` and the column readers bound to the serializer's compiled shapes.
+     * @throws Forwards `ensure_column_loaded`'s exceptions.
+     */
+    auto ensure_serializer_columns_loaded() -> void;
+
     /**
      * Merges the current local schema tree with the section of the global schema tree corresponding
      * to the path from the root of the global schema tree to the node matching the global MPT node
@@ -754,12 +849,32 @@ private:
 
     std::unordered_map<int32_t, BaseColumnReader*> m_column_map;
     std::vector<BaseColumnReader*> m_columns;
+    std::vector<ColumnHandle> m_column_handles;
     std::vector<BaseColumnReader*> m_reordered_columns;
     std::shared_ptr<char[]> m_stream_buffer;
 
+    // State for lazily loading the columns of a separate-column stream.
+    std::shared_ptr<char[]> m_compressed_stream_buffer;
+    // References the frame metadata owned by the packed stream reader.
+    std::span<PackedStreamReader::ColumnFrameMetadata const> m_column_frames;
+    // Prefix sums of the frames' compressed and inflated sizes, each with `frames.size() + 1`
+    // entries.
+    std::vector<size_t> m_column_compressed_offsets;
+    std::vector<size_t> m_column_inflated_offsets;
+    std::vector<bool> m_columns_loaded;
+    // Owned by the archive reader and valid for as long as this reader uses the table. Each column
+    // frame is opened and closed within `ensure_column_loaded`, so it's closed between uses.
+    ZstdDecompressor* m_column_decompressor{nullptr};
+    bool m_is_lazy{false};
+    size_t m_num_columns_decompressed{0};
+    size_t m_num_bytes_decompressed{0};
+
     BaseColumnReader* m_timestamp_column;
+    size_t m_timestamp_column_idx{0};
     std::function<epochtime_t()> m_get_timestamp;
     BaseColumnReader* m_log_event_idx_column{nullptr};
+    size_t m_log_event_idx_column_idx{0};
+    bool m_metadata_columns_loaded{false};
 
     std::shared_ptr<SchemaTree> m_global_schema_tree;
     SchemaTree m_local_schema_tree;

@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <exception>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <set>
@@ -369,6 +370,33 @@ SchemaReader& ArchiveReader::read_schema_table(
     );
 
     auto const& schema_metadata = m_id_to_schema_metadata[schema_id];
+    if (m_stream_reader.is_separate_column_stream(schema_metadata.stream_id())) {
+        auto const stream_id{schema_metadata.stream_id()};
+        m_stream_reader.read_separate_column_stream(
+                stream_id,
+                m_compressed_stream_buffer,
+                m_compressed_stream_buffer_size
+        );
+
+        auto const& packed_frames{m_stream_reader.get_separate_column_stream_frames(stream_id)};
+
+        if (m_stream_buffer_size < schema_metadata.uncompressed_size()) {
+            m_stream_buffer
+                    = std::make_unique_for_overwrite<char[]>(schema_metadata.uncompressed_size());
+            m_stream_buffer_size = schema_metadata.uncompressed_size();
+        }
+        // The decompressed buffer no longer caches a shared stream, so invalidate the shared-stream
+        // cache.
+        m_cur_stream_id = std::numeric_limits<size_t>::max();
+        m_schema_reader.load_lazy(
+                m_stream_buffer,
+                m_compressed_stream_buffer,
+                packed_frames,
+                m_column_frame_decompressor
+        );
+        return m_schema_reader;
+    }
+
     auto stream_buffer = read_stream(schema_metadata.stream_id(), true);
     m_schema_reader.load(
             stream_buffer,
