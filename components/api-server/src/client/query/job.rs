@@ -155,9 +155,10 @@ impl Client {
         &self,
         query_job_id: u64,
     ) -> Result<QueryJobStatus, ClientError> {
+        let sql_pool = self.sql_pool.clone();
         job_polling::wait_for_status(
             &self.get_api_server_config().query_job_polling,
-            || query_job::get_status(&self.sql_pool, query_job_id),
+            async move || query_job::get_status(&sql_pool, query_job_id).await,
             || ClientError::QueryJobNotFound(query_job_id),
             query_termination_poll_result,
         )
@@ -175,9 +176,10 @@ impl Client {
         &self,
         query_job_id: u64,
     ) -> Result<(), ClientError> {
+        let sql_pool = self.sql_pool.clone();
         job_polling::wait_for_status(
             &self.get_api_server_config().query_job_polling,
-            || query_job::get_status(&self.sql_pool, query_job_id),
+            async move || query_job::get_status(&sql_pool, query_job_id).await,
             || ClientError::QueryJobNotFound(query_job_id),
             query_success_poll_result,
         )

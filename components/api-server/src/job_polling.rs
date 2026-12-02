@@ -1,6 +1,5 @@
 //! Polling for job status in the query jobs table.
 
-use std::future::Future;
 use std::num::NonZeroU64;
 use std::ops::ControlFlow;
 use std::time::Duration;
@@ -12,10 +11,6 @@ use crate::error::ClientError;
 
 /// Reads a job's status immediately, then polls with backoff until `evaluate_status` returns
 /// [`ControlFlow::Break`].
-///
-/// # Type Parameters
-///
-/// * `ReadFutureType` - The future type returned by `read_status`.
 ///
 /// # Returns
 ///
@@ -33,11 +28,9 @@ use crate::error::ClientError;
 ///
 /// Dropping the future stops polling and drops any in-progress read future. It does not undo work
 /// already performed by the callbacks.
-pub async fn wait_for_status<
-    ReadFutureType: Future<Output = Result<Option<QueryJobStatus>, clp_rust_utils::Error>> + Send,
->(
+pub async fn wait_for_status(
     config: &QueryJobPollingConfig,
-    mut read_status: impl FnMut() -> ReadFutureType,
+    mut read_status: impl AsyncFnMut() -> Result<Option<QueryJobStatus>, clp_rust_utils::Error>,
     job_not_found: impl FnOnce() -> ClientError,
     mut evaluate_status: impl FnMut(QueryJobStatus) -> ControlFlow<Result<(), ClientError>>,
 ) -> Result<QueryJobStatus, ClientError> {
@@ -97,7 +90,6 @@ impl Backoff {
 
 #[cfg(test)]
 mod tests {
-    use std::future::ready;
     use std::ops::ControlFlow;
     use std::time::Duration;
 
@@ -182,13 +174,13 @@ mod tests {
             POLL_TIMEOUT,
             wait_for_status(
                 &POLL_CONFIG,
-                || {
+                async || {
                     read_times.push(start.elapsed());
-                    ready(Ok(Some(
+                    Ok(Some(
                         unread_statuses
                             .next()
                             .expect("no read should follow a terminal status"),
-                    )))
+                    ))
                 },
                 || panic!("the scripted job should exist"),
                 |status| {
@@ -224,12 +216,10 @@ mod tests {
             POLL_TIMEOUT,
             wait_for_status(
                 &POLL_CONFIG,
-                || {
-                    ready(
-                        read_result
-                            .take()
-                            .expect("a missing job should not be read again"),
-                    )
+                async || {
+                    read_result
+                        .take()
+                        .expect("a missing job should not be read again")
                 },
                 || ClientError::ExtractionJobNotFound(JOB_ID),
                 |_| panic!("the policy should not run without a status"),
@@ -251,12 +241,10 @@ mod tests {
             POLL_TIMEOUT,
             wait_for_status(
                 &POLL_CONFIG,
-                || {
-                    ready(
-                        read_result
-                            .take()
-                            .expect("a failed read should not be retried"),
-                    )
+                async || {
+                    read_result
+                        .take()
+                        .expect("a failed read should not be retried")
                 },
                 || panic!("a read error should not be mistaken for a missing job"),
                 |_| panic!("the policy should not run after a read error"),

@@ -163,9 +163,10 @@ impl WebuiClient {
         .await?
         .last_insert_id();
 
+        let sql_pool = self.sql_pool.clone();
         job_polling::wait_for_status(
             &self.get_api_server_config().query_job_polling,
-            || query_job::get_status(&self.sql_pool, job_id),
+            async move || query_job::get_status(&sql_pool, job_id).await,
             || ClientError::ExtractionJobNotFound(job_id),
             |status| extraction_poll_result(job_id, status),
         )
