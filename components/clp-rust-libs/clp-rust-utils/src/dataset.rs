@@ -1,7 +1,9 @@
-//! Dataset IDs, and dataset names with the validation rules that the CLP package applies to them.
+//! Dataset IDs, names and settings, and the validation rules that the CLP package applies to
+//! dataset names.
 
 use std::fmt::Display;
 use std::fmt::Formatter;
+use std::num::NonZeroU32;
 use std::str::FromStr;
 use std::sync::LazyLock;
 
@@ -206,6 +208,17 @@ impl From<NonEmptyDatasetNames> for Vec<DatasetName> {
 #[derive(Debug, Eq, PartialEq, thiserror::Error)]
 #[error("at least one dataset name is required")]
 pub struct EmptyDatasetNamesError;
+
+/// A dataset's configurable settings, stored in its `clp_datasets` row.
+#[derive(Debug)]
+pub struct DatasetConfig {
+    /// The directory or S3 key prefix that the dataset's archives are written to.
+    pub archive_storage_path: String,
+
+    /// How long archives are kept, by end timestamp. Always `None` in this release: the
+    /// package-wide retention period applies.
+    pub retention_period_minutes: Option<NonZeroU32>,
+}
 
 /// The name of the dataset used when none is specified.
 const CLP_DEFAULT_DATASET_NAME: &str = "default";

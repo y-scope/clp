@@ -16,9 +16,6 @@ use sqlx::error::BoxDynError;
 use sqlx::mysql::MySqlTypeInfo;
 use sqlx::mysql::MySqlValueRef;
 
-/// The 16 bytes of a UUID.
-pub type UuidBytes = uuid::Bytes;
-
 /// A marker that tells one kind of [`Id`] from the others and fixes its raw value's type.
 pub trait IdMarker {
     /// The type of the raw ID value.
@@ -102,33 +99,11 @@ impl<'decode, Marker: IdMarker<Raw: sqlx::Decode<'decode, MySql>>> sqlx::Decode<
     }
 }
 
-/// An archive's UUID. External storage keys and its [`sqlx`] encoding use its canonical text form.
+/// An archive's UUID. External storage keys and database values use its canonical text form.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[serde(transparent)]
 pub struct ArchiveUuid {
     value: uuid::Uuid,
-}
-
-impl ArchiveUuid {
-    /// Factory function.
-    ///
-    /// # Returns
-    ///
-    /// The archive UUID made of `bytes`.
-    #[must_use]
-    pub const fn from_bytes(bytes: UuidBytes) -> Self {
-        Self {
-            value: uuid::Uuid::from_bytes(bytes),
-        }
-    }
-
-    /// # Returns
-    ///
-    /// The 16 bytes of the archive UUID.
-    #[must_use]
-    pub const fn as_bytes(&self) -> &UuidBytes {
-        self.value.as_bytes()
-    }
 }
 
 impl FromStr for ArchiveUuid {
@@ -448,24 +423,6 @@ mod tests {
         assert!(!<ArchiveUuid as sqlx::Type<sqlx::MySql>>::compatible(
             &<[u8] as sqlx::Type<sqlx::MySql>>::type_info()
         ));
-    }
-
-    #[test]
-    fn archive_uuid_converts_to_and_from_its_bytes_in_text_order() -> anyhow::Result<()> {
-        const ARCHIVE_UUID: &str = "018e90e5-8b2a-4a61-a2fc-cac799936caf";
-        const ARCHIVE_UUID_BYTES: UuidBytes = [
-            0x01, 0x8e, 0x90, 0xe5, 0x8b, 0x2a, 0x4a, 0x61, 0xa2, 0xfc, 0xca, 0xc7, 0x99, 0x93,
-            0x6c, 0xaf,
-        ];
-        assert_eq!(
-            ArchiveUuid::from_bytes(ARCHIVE_UUID_BYTES).to_string(),
-            ARCHIVE_UUID
-        );
-        assert_eq!(
-            ARCHIVE_UUID.parse::<ArchiveUuid>()?.as_bytes(),
-            &ARCHIVE_UUID_BYTES
-        );
-        Ok(())
     }
 
     #[test]

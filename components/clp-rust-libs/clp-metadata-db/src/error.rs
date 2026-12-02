@@ -1,8 +1,8 @@
 //! The error type of every metadata database operation.
 
-use clp_rust_utils::types::ArchiveUuid;
+use clp_rust_utils::archive::ArchiveUuid;
+use clp_rust_utils::dataset::DatasetConfig;
 
-use crate::types::DatasetConfig;
 use crate::types::InvalidArchiveTimestampRangeError;
 
 /// An error returned by a metadata database operation.

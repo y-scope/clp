@@ -1,11 +1,8 @@
-//! The values that the metadata database operations take and return.
-
-use std::num::NonZeroU32;
+//! The archives that the metadata database stores, and their timestamp ranges.
 
 use clp_rust_utils::archive::ArchiveId;
+use clp_rust_utils::archive::ArchiveUuid;
 use clp_rust_utils::dataset::DatasetId;
-use clp_rust_utils::dataset::DatasetName;
-use clp_rust_utils::types::ArchiveUuid;
 
 /// An archive's inclusive range of timestamps, in Unix epoch milliseconds.
 ///
@@ -94,91 +91,31 @@ pub struct InvalidArchiveTimestampRangeError {
     end_timestamp_millisecs: i64,
 }
 
-/// The type of a dataset's column.
-///
-/// Mirror of `clp_s::NodeType` in `components/core/src/clp_s/SchemaTree.hpp`. Must be kept in sync.
-#[derive(Debug, sqlx::Type)]
-#[repr(u8)]
-pub enum ColumnType {
-    Integer = 0,
-    Float = 1,
-    ClpString = 2,
-    VarString = 3,
-    Boolean = 4,
-    Object = 5,
-    UnstructuredArray = 6,
-    NullValue = 7,
-    DeprecatedDateString = 8,
-    StructurizedArray = 9,
-    Metadata = 10,
-    DeltaInteger = 11,
-    FormattedFloat = 12,
-    DictionaryFloat = 13,
-    Timestamp = 14,
-    StructurizedText = 15,
-    ParentRule = 16,
-    UnstructurizedText = 17,
-    Unknown = 18,
-}
-
-/// A dataset's configurable settings, stored in its `clp_datasets` row.
+/// The metadata of an archive to insert. The database assigns its ID and creation time.
 #[derive(Debug)]
-pub struct DatasetConfig {
-    /// The directory or S3 key prefix that the dataset's archives are written to.
-    pub archive_storage_path: String,
-
-    /// How long archives are kept, by end timestamp. Always `None` in this release: the
-    /// package-wide retention period applies.
-    pub retention_period_minutes: Option<NonZeroU32>,
-}
-
-/// A dataset to create.
-#[derive(Debug)]
-pub struct DatasetDescriptor {
-    pub name: DatasetName,
-    pub config: DatasetConfig,
-}
-
-/// A live dataset, as stored.
-#[derive(Debug)]
-pub struct Dataset {
-    pub id: DatasetId,
-    pub name: DatasetName,
-    pub config: DatasetConfig,
-}
-
-/// The fields an archive is inserted with. The DB assigns its ID and creation time.
-#[derive(Debug)]
-pub struct ArchiveDescriptor {
+pub struct NewArchive {
     pub uuid: ArchiveUuid,
     pub timestamp_range: ArchiveTimestampRange,
     pub num_uncompressed_bytes: u64,
     pub num_compressed_bytes: u64,
 }
 
-/// A stored archive, as manual deletion selects it.
+/// The metadata of an archive as the archive manager selects it.
 #[derive(Debug)]
-pub struct ArchiveMetadata {
+pub struct ArchiveForView {
     pub id: ArchiveId,
     pub dataset_id: DatasetId,
     pub uuid: ArchiveUuid,
     pub timestamp_range: ArchiveTimestampRange,
 }
 
-/// A stored archive, as a query selects it.
+/// The metadata of an archive selected for a query.
 #[derive(Debug)]
-pub struct QueryArchive {
+pub struct ArchiveForQuery {
     pub id: ArchiveId,
     pub uuid: ArchiveUuid,
     pub num_uncompressed_bytes: u64,
     pub end_timestamp_millisecs: i64,
-}
-
-/// The uncompressed and compressed sizes summed over a set of archives.
-#[derive(Debug)]
-pub struct SpaceSavings {
-    pub num_uncompressed_bytes: u64,
-    pub num_compressed_bytes: u64,
 }
 
 #[cfg(test)]

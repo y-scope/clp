@@ -15,28 +15,18 @@ mod error;
 )]
 mod operations;
 mod schema;
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the row projections of the operation impls that use these decoders have not \
-                  landed yet"
-    )
-)]
-mod stored;
 mod types;
 
 pub use client::ClpDbClient;
 pub use client::ClpDbConnection;
 pub use client::ClpDbTransaction;
 pub use error::Error;
-pub use types::ArchiveDescriptor;
-pub use types::ArchiveMetadata;
+pub use types::ArchiveForQuery;
+pub use types::ArchiveForView;
 pub use types::ArchiveTimestampRange;
 pub use types::ColumnType;
 pub use types::Dataset;
-pub use types::DatasetConfig;
-pub use types::DatasetDescriptor;
 pub use types::InvalidArchiveTimestampRangeError;
-pub use types::QueryArchive;
+pub use types::NewArchive;
+pub use types::NewDataset;
 pub use types::SpaceSavings;
