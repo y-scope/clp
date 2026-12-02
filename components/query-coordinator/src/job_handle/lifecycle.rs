@@ -1,20 +1,27 @@
-//! Row-locked start and terminal transitions for jobs in the query jobs table.
+//! Spider execution and row-locked status transitions for jobs in the query jobs table.
+
+use std::future::Future;
+use std::time::Duration;
 
 use clp_rust_utils::job_config::QUERY_JOBS_TABLE_NAME;
 use clp_rust_utils::job_config::QueryJobId;
 use clp_rust_utils::job_config::QueryJobStatus;
 use const_format::formatcp;
 use spider_core::types::id::JobId as SpiderJobId;
+use spider_core::types::id::ResourceGroupId;
 use sqlx::MySql;
 use sqlx::MySqlPool;
 use sqlx::Transaction;
 
+use super::JobPlan;
 use crate::Error;
 use crate::spider_job_submitter::JobOutcome;
+use crate::spider_job_submitter::SpiderJobSubmitter;
 
-/// SQL lifecycle transitions for one job.
+/// Drives one job to completion and persists its state.
 pub(super) struct JobLifecycle {
     db_pool: MySqlPool,
+    poll_interval: Duration,
     job_id: QueryJobId,
 }
 
@@ -24,70 +31,217 @@ impl JobLifecycle {
     /// # Returns
     ///
     /// A newly created [`JobLifecycle`].
-    pub(super) const fn new(db_pool: MySqlPool, job_id: QueryJobId) -> Self {
-        Self { db_pool, job_id }
+    pub(super) const fn new(
+        db_pool: MySqlPool,
+        poll_interval: Duration,
+        job_id: QueryJobId,
+    ) -> Self {
+        Self {
+            db_pool,
+            poll_interval,
+            job_id,
+        }
     }
 
-    /// # Returns
+    /// Plans and drives a dispatched job to completion.
     ///
-    /// The ID of the query job.
-    pub(super) const fn job_id(&self) -> QueryJobId {
-        self.job_id
-    }
-
-    /// Records the Spider job ID, task count, and start time, and moves the job from
-    /// [`QueryJobStatus::Pending`] to [`QueryJobStatus::Running`] under a row lock.
+    /// When the plan has no work, finalizes the job without registering it with Spider. On failure,
+    /// logs the error and attempts to persist a terminal status.
     ///
-    /// This method also ensures that the job has a valid `dispatch_time`, which the coordinator
-    /// uses to mark jobs as dispatched. A coordinator restart may occur before the marker is
-    /// persisted, leaving the Spider job running without a valid `dispatch_time`. Therefore, this
-    /// method sets the field as part of the row update if it has not already been set by the
-    /// coordinator.
+    /// # Type Parameters
+    ///
+    /// * `SubmitterType` - The type of the Spider job submitter.
+    /// * `PlanFutureType` - The type of the future that produces a [`JobPlan`].
     ///
     /// # Errors
     ///
     /// Returns an error if:
     ///
-    /// * [`Error::QueryJobCancelled`] if the job is in [`QueryJobStatus::CancelRequested`].
-    /// * [`Error::InvalidQueryJobStatusTransition`] if the job's status is neither
-    ///   [`QueryJobStatus::Pending`] nor [`QueryJobStatus::CancelRequested`].
-    /// * Forwards [`sqlx::Pool::begin`]'s return values on failure.
-    /// * Forwards [`Self::lock_and_get_status`]'s return values on failure.
-    /// * Forwards [`sqlx::query::Query::execute`]'s return values on failure.
-    /// * Forwards [`sqlx::Transaction::commit`]'s return values on failure.
-    pub(super) async fn start(
+    /// * The planning future resolves to an error.
+    /// * Forwards [`Self::terminate`]'s return values on failure when there is no work to submit.
+    /// * Forwards [`Self::submit`]'s return values on failure.
+    /// * Forwards [`Self::to_completion`]'s return values on failure.
+    pub(super) async fn run<
+        SubmitterType: SpiderJobSubmitter,
+        PlanFutureType: Future<Output = Result<Option<JobPlan>, Error>> + Send,
+    >(
         &self,
-        spider_job_id: SpiderJobId,
-        num_tasks: i32,
+        submitter: &SubmitterType,
+        resource_group_id: ResourceGroupId,
+        plan: PlanFutureType,
     ) -> Result<(), Error> {
-        const UPDATE_QUERY: &str = formatcp!(
-            "UPDATE `{QUERY_JOBS_TABLE_NAME}` SET `spider_id` = ?, `status` = ?, `num_tasks` = ?, \
-             `start_time` = CURRENT_TIMESTAMP(3), `dispatch_time` = COALESCE(`dispatch_time`, \
-             CURRENT_TIMESTAMP()) WHERE `id` = ?"
+        tracing::info!(job_id = % self.job_id, "Starting job.");
+
+        let result = async {
+            let Some(job_plan) = plan.await? else {
+                return self.terminate(JobOutcome::Succeeded).await;
+            };
+            let spider_job_id = self.submit(submitter, resource_group_id, job_plan).await?;
+            self.to_completion(submitter, spider_job_id).await
+        }
+        .await;
+        if let Err(error) = &result {
+            self.finalize_on_error(error).await;
+        }
+        result
+    }
+
+    /// Resumes a job that was already submitted to Spider.
+    ///
+    /// The Spider job ID must be the one recorded for this job. On failure, logs the error and
+    /// attempts to persist a terminal status.
+    ///
+    /// # Type Parameters
+    ///
+    /// * `SubmitterType` - The type of the Spider job submitter.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if:
+    ///
+    /// * Forwards [`Self::to_completion`]'s return values on failure.
+    pub(super) async fn recover<SubmitterType: SpiderJobSubmitter>(
+        &self,
+        submitter: &SubmitterType,
+        spider_job_id: SpiderJobId,
+    ) -> Result<(), Error> {
+        tracing::info!(
+            job_id = % self.job_id,
+            spider_job_id = % spider_job_id,
+            "Recovering job.",
         );
 
-        let mut tx = self.db_pool.begin().await?;
-        match self.lock_and_get_status(&mut tx).await? {
-            QueryJobStatus::Pending => {}
-            QueryJobStatus::CancelRequested => return Err(Error::QueryJobCancelled),
-            from => {
-                return Err(Error::InvalidQueryJobStatusTransition {
-                    from,
-                    to: QueryJobStatus::Running,
-                });
+        let result = self.to_completion(submitter, spider_job_id).await;
+        if let Err(error) = &result {
+            self.finalize_on_error(error).await;
+        }
+        result
+    }
+
+    /// Registers a task graph with Spider and persists the job's running state.
+    ///
+    /// Persists the graph's regular task count, excluding separate termination tasks.
+    ///
+    /// If persisting the running state fails, makes a best-effort request to cancel the Spider job.
+    ///
+    /// # Type Parameters
+    ///
+    /// * `SubmitterType` - The type of the Spider job submitter.
+    ///
+    /// # Returns
+    ///
+    /// The submitted Spider job ID on success.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if:
+    ///
+    /// * [`Error::TooManyTasks`] if the number of regular tasks in the graph exceeds [`i32::MAX`].
+    /// * Forwards [`SpiderJobSubmitter::submit_job`]'s return values on failure.
+    /// * Forwards [`Self::start`]'s return values on failure.
+    async fn submit<SubmitterType: SpiderJobSubmitter>(
+        &self,
+        submitter: &SubmitterType,
+        resource_group_id: ResourceGroupId,
+        job_plan: JobPlan,
+    ) -> Result<SpiderJobId, Error> {
+        let num_tasks = job_plan.graph.get_num_tasks();
+        let num_tasks = i32::try_from(num_tasks).map_err(|_| Error::TooManyTasks(num_tasks))?;
+        let spider_job_id = submitter
+            .submit_job(resource_group_id, &job_plan.graph, &job_plan.input)
+            .await?;
+        drop(job_plan);
+        tracing::info!(
+            job_id = % self.job_id,
+            spider_job_id = % spider_job_id,
+            num_tasks,
+            "Submitted job to Spider.",
+        );
+
+        if let Err(start_error) = self.start(spider_job_id, num_tasks).await {
+            if let Err(error) = submitter.cancel_job(spider_job_id).await {
+                tracing::warn!(
+                    job_id = % self.job_id,
+                    spider_job_id = % spider_job_id,
+                    error = % error,
+                    "Failed to cancel the Spider job after failing to start the job.",
+                );
+            }
+            return Err(start_error);
+        }
+        Ok(spider_job_id)
+    }
+
+    /// Starts the Spider job if needed, waits for completion, and persists the outcome.
+    ///
+    /// # Type Parameters
+    ///
+    /// * `SubmitterType` - The type of the Spider job submitter.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if:
+    ///
+    /// * Forwards [`SpiderJobSubmitter::run_job_to_completion`]'s return values on failure.
+    /// * Forwards [`Self::terminate`]'s return values on failure.
+    async fn to_completion<SubmitterType: SpiderJobSubmitter>(
+        &self,
+        submitter: &SubmitterType,
+        spider_job_id: SpiderJobId,
+    ) -> Result<(), Error> {
+        let outcome = submitter
+            .run_job_to_completion(spider_job_id, self.poll_interval)
+            .await?;
+
+        tracing::info!(
+            job_id = % self.job_id,
+            spider_job_id = % spider_job_id,
+            outcome = ? outcome,
+            "Job reached a terminal Spider state.",
+        );
+
+        self.terminate(outcome).await
+    }
+
+    /// Logs a job execution error and attempts to persist the implied terminal status.
+    ///
+    /// Skips the status update if the error indicates a missing job row or an already-terminal job.
+    /// A failed update is logged and otherwise ignored.
+    async fn finalize_on_error(&self, error: &Error) {
+        tracing::error!(
+            job_id = % self.job_id,
+            error = % error,
+            "Job failed.",
+        );
+
+        let outcome = match error {
+            Error::JobMetadataCorrupted(_) => return,
+            Error::InvalidJobStatusTransition { from, .. } if from.is_terminal() => return,
+            Error::JobCancelled => JobOutcome::Cancelled,
+            error => JobOutcome::Failed {
+                error_message: format!("Job failed: {error}"),
+            },
+        };
+
+        let Err(terminate_error) = self.terminate(outcome).await else {
+            return;
+        };
+        match terminate_error {
+            Error::InvalidJobStatusTransition { from, .. } if from.is_terminal() => {
+                tracing::warn!(
+                    job_id = % self.job_id,
+                    from = ? from,
+                    "Job already reached a terminal status; skipping the status update.",
+                );
+            }
+            terminate_error => {
+                tracing::error!(
+                    job_id = % self.job_id,
+                    error = % terminate_error,
+                    "Failed to update job status on a job failure.",
+                );
             }
         }
-
-        sqlx::query(UPDATE_QUERY)
-            .bind(spider_job_id.get())
-            .bind(QueryJobStatus::Running)
-            .bind(num_tasks)
-            .bind(self.job_id)
-            .execute(&mut *tx)
-            .await?;
-        tx.commit().await?;
-
-        Ok(())
     }
 
     /// Persists the job's terminal status and message in the CLP database.
@@ -104,7 +258,7 @@ impl JobLifecycle {
     /// * Forwards [`resolve_terminal_transition`]'s return values on failure.
     /// * Forwards [`sqlx::query::Query::execute`]'s return values on failure.
     /// * Forwards [`sqlx::Transaction::commit`]'s return values on failure.
-    pub(super) async fn terminate(&self, outcome: JobOutcome) -> Result<(), Error> {
+    async fn terminate(&self, outcome: JobOutcome) -> Result<(), Error> {
         const UPDATE_QUERY: &str = formatcp!(
             "UPDATE `{QUERY_JOBS_TABLE_NAME}` SET `status` = ?, `status_msg` = ? WHERE `id` = ?"
         );
@@ -116,13 +270,13 @@ impl JobLifecycle {
         match &transition {
             TerminalTransition::CancelledAfterCompletion => {
                 tracing::info!(
-                    query_job_id = % self.job_id,
+                    job_id = % self.job_id,
                     "{CANCELLED_AFTER_COMPLETION_MESSAGE}",
                 );
             }
             TerminalTransition::UnexpectedCancellation => {
                 tracing::error!(
-                    query_job_id = % self.job_id,
+                    job_id = % self.job_id,
                     "{CANCELLED_UNEXPECTED_MESSAGE}",
                 );
             }
@@ -142,6 +296,54 @@ impl JobLifecycle {
         Ok(())
     }
 
+    /// Records the Spider job ID, regular task count, and start time, and moves the job from
+    /// [`QueryJobStatus::Pending`] to [`QueryJobStatus::Running`] under a row lock.
+    ///
+    /// Sets `dispatch_time` if the coordinator hasn't recorded it yet, so the dispatch marker is
+    /// persisted before Spider starts the job.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if:
+    ///
+    /// * [`Error::JobCancelled`] if the job is in [`QueryJobStatus::CancelRequested`].
+    /// * [`Error::InvalidJobStatusTransition`] if the job's status is neither
+    ///   [`QueryJobStatus::Pending`] nor [`QueryJobStatus::CancelRequested`].
+    /// * Forwards [`sqlx::Pool::begin`]'s return values on failure.
+    /// * Forwards [`Self::lock_and_get_status`]'s return values on failure.
+    /// * Forwards [`sqlx::query::Query::execute`]'s return values on failure.
+    /// * Forwards [`sqlx::Transaction::commit`]'s return values on failure.
+    async fn start(&self, spider_job_id: SpiderJobId, num_tasks: i32) -> Result<(), Error> {
+        const UPDATE_QUERY: &str = formatcp!(
+            "UPDATE `{QUERY_JOBS_TABLE_NAME}` SET `spider_id` = ?, `status` = ?, `num_tasks` = ?, \
+             `start_time` = CURRENT_TIMESTAMP(3), `dispatch_time` = COALESCE(`dispatch_time`, \
+             CURRENT_TIMESTAMP()) WHERE `id` = ?"
+        );
+
+        let mut tx = self.db_pool.begin().await?;
+        match self.lock_and_get_status(&mut tx).await? {
+            QueryJobStatus::Pending => {}
+            QueryJobStatus::CancelRequested => return Err(Error::JobCancelled),
+            from => {
+                return Err(Error::InvalidJobStatusTransition {
+                    from,
+                    to: QueryJobStatus::Running,
+                });
+            }
+        }
+
+        sqlx::query(UPDATE_QUERY)
+            .bind(spider_job_id.get())
+            .bind(QueryJobStatus::Running)
+            .bind(num_tasks)
+            .bind(self.job_id)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+
+        Ok(())
+    }
+
     /// Reads the job's current status, locking its row until `tx` ends.
     ///
     /// # Returns
@@ -152,7 +354,7 @@ impl JobLifecycle {
     ///
     /// Returns an error if:
     ///
-    /// * [`Error::QueryJobMetadataCorrupted`] if the job's row no longer exists.
+    /// * [`Error::JobMetadataCorrupted`] if the job's row no longer exists.
     /// * Forwards [`sqlx::query::QueryScalar::fetch_optional`]'s return values on failure.
     async fn lock_and_get_status(
         &self,
@@ -165,7 +367,7 @@ impl JobLifecycle {
             .bind(self.job_id)
             .fetch_optional(&mut **tx)
             .await?
-            .ok_or(Error::QueryJobMetadataCorrupted(self.job_id))
+            .ok_or(Error::JobMetadataCorrupted(self.job_id))
     }
 }
 
@@ -236,7 +438,7 @@ impl From<&JobOutcome> for QueryJobStatus {
 ///
 /// Returns an error if:
 ///
-/// * [`Error::InvalidQueryJobStatusTransition`] if the current status doesn't permit the outcome.
+/// * [`Error::InvalidJobStatusTransition`] if the current status doesn't permit the outcome.
 fn resolve_terminal_transition(
     outcome: JobOutcome,
     current_status: QueryJobStatus,
@@ -257,7 +459,7 @@ fn resolve_terminal_transition(
         (JobOutcome::Failed { error_message }, from) if !from.is_terminal() => {
             Ok(TerminalTransition::Failed { error_message })
         }
-        (outcome, from) => Err(Error::InvalidQueryJobStatusTransition {
+        (outcome, from) => Err(Error::InvalidJobStatusTransition {
             from,
             to: QueryJobStatus::from(&outcome),
         }),
@@ -266,10 +468,223 @@ fn resolve_terminal_transition(
 
 #[cfg(test)]
 mod tests {
-    use clp_rust_utils::job_config::QueryJobStatus;
+    use std::future::ready;
+    use std::sync::Arc;
+    use std::sync::atomic::AtomicUsize;
+    use std::sync::atomic::Ordering;
+    use std::time::Duration;
 
+    use async_trait::async_trait;
+    use clp_rust_utils::job_config::QueryJobId;
+    use clp_rust_utils::job_config::QueryJobStatus;
+    use spider_client::error::ClientError;
+    use spider_core::task::TaskGraph;
+    use spider_core::types::id::JobId as SpiderJobId;
+    use spider_core::types::id::ResourceGroupId;
+    use spider_core::types::io::TaskGraphInput;
+    use tracing::Event;
+    use tracing::Level;
+    use tracing::Metadata;
+    use tracing::Subscriber;
+    use tracing::span::Attributes;
+    use tracing::span::Id;
+    use tracing::span::Record;
+
+    use super::JobLifecycle;
     use super::TerminalTransition;
+    use crate::Error;
     use crate::spider_job_submitter::JobOutcome;
+    use crate::spider_job_submitter::SpiderJobSubmitter;
+
+    const JOB_ID: QueryJobId = 42;
+    const RESOURCE_GROUP_ID: ResourceGroupId = ResourceGroupId::from(7);
+    const TRANSPORT_ERROR_MESSAGE: &str = "connection lost during job registration";
+
+    /// Counts lifecycle error events without collecting spans.
+    struct LifecycleErrorCounter {
+        error_count: Arc<AtomicUsize>,
+    }
+
+    impl Subscriber for LifecycleErrorCounter {
+        fn enabled(&self, metadata: &Metadata<'_>) -> bool {
+            metadata.is_event()
+                && *metadata.level() == Level::ERROR
+                && module_path!().strip_suffix("::tests") == Some(metadata.target())
+        }
+
+        fn new_span(&self, _span: &Attributes<'_>) -> Id {
+            unreachable!("the error counter does not enable spans")
+        }
+
+        fn record(&self, _span: &Id, _values: &Record<'_>) {}
+
+        fn record_follows_from(&self, _span: &Id, _follows: &Id) {}
+
+        fn event(&self, event: &Event<'_>) {
+            if self.enabled(event.metadata()) {
+                self.error_count.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+
+        fn enter(&self, _span: &Id) {}
+
+        fn exit(&self, _span: &Id) {}
+    }
+
+    #[derive(Clone)]
+    struct FailingRegistrationSubmitter;
+
+    #[async_trait]
+    impl SpiderJobSubmitter for FailingRegistrationSubmitter {
+        async fn submit_job(
+            &self,
+            resource_group_id: ResourceGroupId,
+            graph: &TaskGraph,
+            _input: &TaskGraphInput,
+        ) -> Result<SpiderJobId, Error> {
+            assert_eq!(resource_group_id, RESOURCE_GROUP_ID);
+            assert_eq!(graph.get_num_tasks(), 1);
+            Err(ClientError::Transport(TRANSPORT_ERROR_MESSAGE.to_owned()).into())
+        }
+
+        async fn run_job_to_completion(
+            &self,
+            _spider_job_id: SpiderJobId,
+            _poll_interval: Duration,
+        ) -> Result<JobOutcome, Error> {
+            panic!("registration failure must not start a Spider job");
+        }
+
+        async fn cancel_job(&self, _spider_job_id: SpiderJobId) -> Result<(), Error> {
+            panic!("registration failure leaves no Spider job to cancel");
+        }
+    }
+
+    /// Verifies that a failed Spider registration doesn't reach the SQL start transition.
+    #[tokio::test]
+    async fn run_returns_registration_failure_before_start() {
+        use spider_core::task::TaskDescriptor;
+        use spider_core::task::TdlContext;
+        use spider_core::types::io::TaskGraphInputBuilder;
+
+        use crate::job_handle::JobPlan;
+
+        let lifecycle = create_lifecycle();
+        lifecycle.db_pool.close().await;
+        let mut graph = TaskGraph::new(None, None).expect("create a task graph");
+        graph
+            .insert_task(TaskDescriptor {
+                tdl_context: TdlContext {
+                    package: "test".to_owned(),
+                    task_func: "test_task".to_owned(),
+                },
+                execution_policy: None,
+                inputs: vec![],
+                outputs: vec![],
+                input_sources: None,
+            })
+            .expect("insert one task");
+        let job_plan = JobPlan {
+            graph,
+            input: TaskGraphInputBuilder::new().build(),
+        };
+
+        let error = lifecycle
+            .run(
+                &FailingRegistrationSubmitter,
+                RESOURCE_GROUP_ID,
+                ready(Ok(Some(job_plan))),
+            )
+            .await
+            .expect_err("Spider registration should fail");
+        let Error::SpiderClient(ClientError::Transport(message)) = error else {
+            panic!("expected Spider transport error, got {error:?}");
+        };
+        assert_eq!(message, TRANSPORT_ERROR_MESSAGE);
+    }
+
+    /// Verifies that a plan without work skips registration and goes straight to termination.
+    #[tokio::test]
+    async fn run_with_no_plan_skips_spider_registration() {
+        let lifecycle = create_lifecycle();
+        lifecycle.db_pool.close().await;
+
+        let error = lifecycle
+            .run(
+                &FailingRegistrationSubmitter,
+                RESOURCE_GROUP_ID,
+                ready(Ok(None)),
+            )
+            .await
+            .expect_err("terminating without registering a Spider job should use the closed pool");
+        assert!(
+            matches!(error, Error::Sqlx(sqlx::Error::PoolClosed)),
+            "{error:?}"
+        );
+    }
+
+    /// Verifies that a planning error is returned after attempting terminal persistence.
+    #[tokio::test]
+    async fn run_finalizes_planning_failure() {
+        use tracing::instrument::WithSubscriber;
+
+        let lifecycle = create_lifecycle();
+        lifecycle.db_pool.close().await;
+        let error_count = Arc::new(AtomicUsize::new(0));
+        let error = lifecycle
+            .run(
+                &FailingRegistrationSubmitter,
+                RESOURCE_GROUP_ID,
+                ready(Err(Error::InvalidJobConfig(
+                    "test planning error".to_owned(),
+                ))),
+            )
+            .with_subscriber(LifecycleErrorCounter {
+                error_count: error_count.clone(),
+            })
+            .await
+            .expect_err("planning should fail");
+        let Error::InvalidJobConfig(message) = error else {
+            panic!("expected the planning error, got {error:?}");
+        };
+        assert_eq!(message, "test planning error");
+        // The original planning error and the attempted update against the closed pool both log.
+        assert_eq!(error_count.load(Ordering::Relaxed), 2);
+    }
+
+    /// Verifies that error finalization skips writes for missing or terminal jobs.
+    #[tokio::test]
+    async fn finalize_on_error_skips_database_for_missing_or_terminal_job() {
+        use tracing::instrument::WithSubscriber;
+
+        let lifecycle = create_lifecycle();
+        lifecycle.db_pool.close().await;
+        for (error, expected_error_count) in [
+            (Error::JobMetadataCorrupted(JOB_ID), 1),
+            (
+                Error::InvalidJobStatusTransition {
+                    from: QueryJobStatus::Succeeded,
+                    to: QueryJobStatus::Failed,
+                },
+                1,
+            ),
+            (Error::JobCancelled, 2),
+        ] {
+            // A SQL update against the closed pool logs a second error.
+            let error_count = Arc::new(AtomicUsize::new(0));
+            lifecycle
+                .finalize_on_error(&error)
+                .with_subscriber(LifecycleErrorCounter {
+                    error_count: error_count.clone(),
+                })
+                .await;
+            assert_eq!(
+                error_count.load(Ordering::Relaxed),
+                expected_error_count,
+                "{error:?}"
+            );
+        }
+    }
 
     #[test]
     fn resolve_success_from_every_status() {
@@ -377,6 +792,22 @@ mod tests {
         }
     }
 
+    /// Creates the fixture job's lifecycle without connecting to a database.
+    ///
+    /// # Returns
+    ///
+    /// A [`JobLifecycle`] backed by a lazy database pool.
+    fn create_lifecycle() -> JobLifecycle {
+        use sqlx::MySqlPool;
+
+        JobLifecycle::new(
+            MySqlPool::connect_lazy("mysql://localhost/clp-db")
+                .expect("the fixture database URL is valid"),
+            Duration::from_secs(1),
+            JOB_ID,
+        )
+    }
+
     /// Asserts the terminal transition or the rejected transition's source and target.
     ///
     /// # Panics
@@ -388,7 +819,6 @@ mod tests {
         expected: Result<&TerminalTransition, QueryJobStatus>,
     ) {
         use super::resolve_terminal_transition;
-        use crate::Error;
 
         match (
             resolve_terminal_transition(outcome, current_status),
@@ -397,7 +827,7 @@ mod tests {
             (Ok(transition), Ok(expected)) => {
                 assert_eq!(&transition, expected, "from {current_status:?}");
             }
-            (Err(Error::InvalidQueryJobStatusTransition { from, to }), Err(expected_to)) => {
+            (Err(Error::InvalidJobStatusTransition { from, to }), Err(expected_to)) => {
                 assert_eq!((from, to), (current_status, expected_to));
             }
             (actual, expected) => {
