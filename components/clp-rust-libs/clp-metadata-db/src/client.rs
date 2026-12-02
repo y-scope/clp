@@ -8,7 +8,10 @@ use sqlx::MySqlPool;
 use sqlx::pool::PoolConnection;
 
 use crate::error::Error;
-use crate::schema::create_table_statements;
+use crate::schema::create_archives_table_statement;
+use crate::schema::create_column_metadata_table_statement;
+use crate::schema::create_datasets_table_statement;
+use crate::schema::create_long_span_archives_table_statement;
 
 /// A client of the CLP metadata database. It holds the component's connection pool, and hands out
 /// connection and transaction handles that implement the operation traits.
@@ -41,7 +44,12 @@ impl ClpDbClient {
     ///
     /// * Forwards [`sqlx::query::Query::execute`]'s return values on failure.
     pub async fn create_tables(&self) -> Result<(), Error> {
-        for statement in create_table_statements(&self.tables) {
+        for statement in [
+            create_datasets_table_statement(&self.tables),
+            create_archives_table_statement(&self.tables),
+            create_long_span_archives_table_statement(&self.tables),
+            create_column_metadata_table_statement(&self.tables),
+        ] {
             sqlx::query(&statement).execute(&self.pool).await?;
         }
         Ok(())
