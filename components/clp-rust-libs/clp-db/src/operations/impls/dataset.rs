@@ -4,7 +4,6 @@ use std::collections::HashMap;
 use std::num::NonZeroU32;
 
 use async_trait::async_trait;
-use clp_rust_utils::dataset::DatasetConfig;
 use clp_rust_utils::dataset::DatasetId;
 use clp_rust_utils::dataset::DatasetName;
 
@@ -90,6 +89,8 @@ struct Row {
 
 impl From<Row> for Dataset {
     fn from(row: Row) -> Self {
+        use clp_rust_utils::dataset::DatasetConfig;
+
         Self {
             id: row.id,
             name: row.name,
