@@ -117,7 +117,10 @@ impl CompressionJobSubmitter for SpiderClient {
 ///
 /// # Returns
 ///
-/// The task graph and its external inputs on success.
+/// A tuple on success, containing:
+///
+/// * The task graph.
+/// * The task graph's external inputs, positionally ordered.
 ///
 /// # Errors
 ///
