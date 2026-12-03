@@ -40,7 +40,7 @@ pub enum Error {
     #[error("sqlx error: {0}")]
     Sqlx(#[from] sqlx::Error),
 
-    #[error("failed to build the query task graph: {0}")]
+    #[error("failed to build the job's task graph: {0}")]
     TaskGraph(#[from] spider_core::task::Error),
 
     #[error("failed to serialize a task input: {0}")]
