@@ -7,14 +7,11 @@ use async_trait::async_trait;
 use clp_rust_utils::dataset::DatasetConfig;
 use clp_rust_utils::dataset::DatasetId;
 use clp_rust_utils::dataset::DatasetName;
-use sqlx::MySql;
-use sqlx::QueryBuilder;
 
 use crate::client::ClpDbHandle;
 use crate::client::ClpDbHandleParts;
 use crate::error::Error;
 use crate::operations::DatasetLookup;
-use crate::operations::MAX_BATCH_SIZE;
 use crate::types::Dataset;
 
 /// The columns that [`Row`] projects, in a `SELECT` list.
@@ -53,6 +50,11 @@ impl<HandleType: ClpDbHandle> DatasetLookup for HandleType {
         &mut self,
         names: &[DatasetName],
     ) -> Result<HashMap<DatasetName, DatasetId>, Error> {
+        use sqlx::MySql;
+        use sqlx::QueryBuilder;
+
+        use crate::operations::MAX_BATCH_SIZE;
+
         let ClpDbHandleParts { tables, connection } = self.parts();
         let mut ids = HashMap::new();
         for batch in names.chunks(MAX_BATCH_SIZE) {
@@ -116,7 +118,7 @@ impl TryFrom<Option<u32>> for RetentionPeriodColumn {
 }
 
 /// An error returned when a stored retention period is zero.
-#[derive(Debug, Eq, PartialEq, thiserror::Error)]
+#[derive(Debug, thiserror::Error)]
 #[error("the stored retention period is zero")]
 struct ZeroRetentionPeriodError;
 
@@ -139,9 +141,10 @@ mod tests {
 
     #[test]
     fn retention_period_column_rejects_zero() {
-        assert_eq!(
-            RetentionPeriodColumn::try_from(Some(0)).map(|column| column.minutes),
-            Err(ZeroRetentionPeriodError)
+        let result = RetentionPeriodColumn::try_from(Some(0)).map(|column| column.minutes);
+        assert!(
+            matches!(result, Err(ZeroRetentionPeriodError)),
+            "unexpected result: {result:?}"
         );
     }
 }
