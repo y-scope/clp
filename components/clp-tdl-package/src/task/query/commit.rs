@@ -29,16 +29,21 @@ use crate::task::utils::db_credentials_from_env;
 ///
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Forwarded from calls
 ///
-/// * [`anyhow::Error`] if no query job is associated with `spider_job_id` or the results-cache URI
-///   has no database.
-/// * Forwards [`db_credentials_from_env`]'s return values on failure.
-/// * Forwards [`create_clp_db_mysql_pool`]'s return values on failure.
-/// * Forwards [`sqlx::query::QueryScalar::fetch_optional`]'s return values on failure.
-/// * Forwards [`parse_results_cache_uri`]'s return values on failure.
-/// * Forwards [`Client::with_options`]'s return values on failure.
-/// * Forwards [`publish_timeline_buckets`]'s return values on failure.
+/// * [`db_credentials_from_env`]'s errors.
+/// * [`create_clp_db_mysql_pool`]'s errors.
+/// * [`sqlx::query::QueryScalar::fetch_optional`]'s errors.
+/// * [`parse_results_cache_uri`]'s errors.
+/// * [`Client::with_options`]'s errors.
+/// * [`publish_timeline_buckets`]'s errors.
+///
+/// ## Forwarded from values
+///
+/// * The looked-up query job ID, an [`Option`] whose `None` becomes an error if no query job is
+///   associated with `spider_job_id`.
+/// * The results-cache URI's default database, an [`Option`] that [`parse_results_cache_uri`] has
+///   already checked is `Some`, so it adds no error.
 pub(super) async fn commit_timeline_results(
     spider_job_id: JobId,
     config: &SpiderTaskExecutorConfig,
@@ -46,6 +51,8 @@ pub(super) async fn commit_timeline_results(
     let pool = create_clp_db_mysql_pool(&config.database, &db_credentials_from_env()?, 1)
         .await
         .context("failed to create the CLP DB connection pool")?;
+    // yscope-linter: allow(errors-doc-opaque): `.with_context(..)` is on the looked-up `Option`,
+    // whose `None` is documented under `## Forwarded from values`
     let query_job_id: QueryJobId =
         sqlx::query_scalar("SELECT id FROM query_jobs WHERE spider_id = ?")
             .bind(spider_job_id.get())
@@ -66,6 +73,8 @@ pub(super) async fn commit_timeline_results(
     // A majority read can omit acknowledged w=1 archive buckets even on the primary.
     options.read_concern = Some(ReadConcern::local());
     options.app_name = Some("clp-timeline-commit".to_owned());
+    // yscope-linter: allow(errors-doc-opaque): `.context(..)` is on the `Option` of the default
+    // database, which `parse_results_cache_uri` already checked is `Some`, so it can't fail
     let database = options
         .default_database
         .clone()
@@ -91,12 +100,14 @@ pub(super) async fn commit_timeline_results(
 ///
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Forwarded from calls
 ///
-/// * Forwards [`merge_archive_buckets`]'s return values on failure.
-/// * Forwards [`TryStreamExt::try_next`]'s return values on failure.
-/// * Forwards [`Client::bulk_write`]'s return values on failure.
-/// * Forwards [`Collection::replace_one`]'s return values on failure.
+/// * [`merge_archive_buckets`]'s errors.
+/// * [`TryStreamExt::try_next`]'s errors, which are the errors of the items of
+///   [`merge_archive_buckets`]'s stream, if a merged bucket is invalid or reading the next document
+///   from the cursor fails.
+/// * [`Client::bulk_write`]'s errors.
+/// * [`Collection::replace_one`]'s errors.
 async fn publish_timeline_buckets(collection: &Collection<Document>) -> anyhow::Result<()> {
     const BATCH_SIZE: usize = 1_000;
     let client = collection.client();

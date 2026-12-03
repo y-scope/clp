@@ -14,9 +14,9 @@ use clp_rust_utils::clp_config::package::config::SpiderTaskExecutorConfig;
 ///
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Forwarded from calls
 ///
-/// * Forward [`tokio::runtime::Builder::build`]'s return values on failure.
+/// * [`tokio::runtime::Builder::build`]'s errors.
 pub fn init_runtime() -> anyhow::Result<()> {
     if TOKIO_RUNTIME.get().is_some() {
         return Ok(());
@@ -35,9 +35,9 @@ pub fn init_runtime() -> anyhow::Result<()> {
 ///
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Forwarded from calls
 ///
-/// * Forwards [`load_spider_task_executor_config_from_env`]'s return values on failure.
+/// * [`load_spider_task_executor_config_from_env`]'s errors.
 pub fn init_config() -> anyhow::Result<()> {
     if SPIDER_TASK_EXECUTOR_CONFIG.get().is_some() {
         return Ok(());
@@ -53,9 +53,9 @@ pub fn init_config() -> anyhow::Result<()> {
 ///
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Forwarded from calls
 ///
-/// * Forwards [`std::env::var`]'s return values on failure.
+/// * [`std::env::var`]'s errors.
 pub fn init_clp_home() -> anyhow::Result<()> {
     if CLP_HOME.get().is_some() {
         return Ok(());
@@ -70,9 +70,9 @@ pub fn init_clp_home() -> anyhow::Result<()> {
 ///
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Forwarded from calls
 ///
-/// * Forwards [`tracing_subscriber::fmt::SubscriberBuilder::try_init`]'s return values on failure.
+/// * [`tracing_subscriber::fmt::SubscriberBuilder::try_init`]'s errors.
 pub fn init_stderr_tracing_subscriber() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     tracing_subscriber::fmt()
         .event_format(
@@ -158,11 +158,10 @@ static SPIDER_TASK_EXECUTOR_CONFIG: OnceLock<SpiderTaskExecutorConfig> = OnceLoc
 ///
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Forwarded from calls
 ///
-/// * Forwards [`std::env::var`]'s return values on failure if failed to read the env var.
-/// * Forwards [`clp_rust_utils::serde::yaml::from_path`]'s return values on failure if failed to
-///   load the executor config.
+/// * [`std::env::var`]'s errors, if failed to read the env var.
+/// * [`clp_rust_utils::serde::yaml::from_path`]'s errors, if failed to load the executor config.
 fn load_spider_task_executor_config_from_env() -> anyhow::Result<SpiderTaskExecutorConfig> {
     let path = std::env::var(CLP_CONFIG_PATH_ENV_VAR).with_context(|| {
         format!("failed to read the `{CLP_CONFIG_PATH_ENV_VAR}` environment variable")

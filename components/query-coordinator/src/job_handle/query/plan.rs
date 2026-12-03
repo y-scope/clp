@@ -19,10 +19,10 @@ use crate::job_handle::JobPlan;
 ///
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Forwarded from calls
 ///
-/// * Forwards [`ArchiveSelector::select`]'s return values on failure.
-/// * Forwards [`build_query_task_graph`]'s return values on failure.
+/// * [`ArchiveSelector::select`]'s errors.
+/// * [`build_query_task_graph`]'s errors.
 pub async fn plan(
     context: Arc<JobHandleContext>,
     job_id: QueryJobId,

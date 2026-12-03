@@ -69,9 +69,9 @@ impl FromRef<AppState> for WebuiClient {
 ///
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Forwarded from calls
 ///
-/// * Forwards [`utoipa::openapi::OpenApi::to_json`]'s return values on failure.
+/// * [`utoipa::openapi::OpenApi::to_json`]'s errors.
 pub fn from_app_state(state: AppState) -> Result<axum::Router, serde_json::Error> {
     let (public_routes, api) = OpenApiRouter::with_openapi(ApiDoc::openapi())
         .route("/", get(health))

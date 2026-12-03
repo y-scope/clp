@@ -59,14 +59,14 @@ impl<EncodingType: ResultEncoding> ResultListener<EncodingType> {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * Forwards [`TcpSocket::new_v4`]'s return values on failure.
-    /// * Forwards [`TcpSocket::new_v6`]'s return values on failure.
-    /// * Forwards [`TcpSocket::set_reuseaddr`]'s return values on failure.
-    /// * Forwards [`TcpSocket::bind`]'s return values on failure.
-    /// * Forwards [`TcpSocket::listen`]'s return values on failure.
-    /// * Forwards [`TcpListener::local_addr`]'s return values on failure.
+    /// * [`TcpSocket::new_v4`]'s errors.
+    /// * [`TcpSocket::new_v6`]'s errors.
+    /// * [`TcpSocket::set_reuseaddr`]'s errors.
+    /// * [`TcpSocket::bind`]'s errors.
+    /// * [`TcpSocket::listen`]'s errors.
+    /// * [`TcpListener::local_addr`]'s errors.
     ///
     /// # Panics
     ///
@@ -95,6 +95,8 @@ impl<EncodingType: ResultEncoding> ResultListener<EncodingType> {
         })
     }
 
+    // yscope-linter: allow-item(errors-doc): `SessionRegistry` is crate-private, so this lists the
+    // errors callers receive
     /// Opens a session for one query job, registered before this method returns.
     ///
     /// # Returns
@@ -103,9 +105,9 @@ impl<EncodingType: ResultEncoding> ResultListener<EncodingType> {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Returned directly
     ///
-    /// * Forwards `SessionRegistry::open`'s return values on failure.
+    /// * [`SessionError::TokenCollision`] if the session's fresh token is already registered.
     pub fn open_session(
         &self,
         config: SessionConfig,

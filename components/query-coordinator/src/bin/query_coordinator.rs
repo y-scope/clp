@@ -76,9 +76,9 @@ async fn main() -> anyhow::Result<()> {
 ///
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Forwarded from calls
 ///
-/// * Forwards [`std::env::var`]'s return values on failure.
+/// * [`std::env::var`]'s errors.
 fn read_database_credentials() -> anyhow::Result<package::credentials::Database> {
     Ok(package::credentials::Database {
         password: secrecy::SecretString::new(
@@ -105,7 +105,7 @@ fn read_database_credentials() -> anyhow::Result<package::credentials::Database>
 ///
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Returned directly
 ///
 /// * [`anyhow::Error`] if:
 ///   * The coordinator returns on error.

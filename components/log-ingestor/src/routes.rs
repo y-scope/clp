@@ -50,9 +50,9 @@ pub struct ApiDoc;
 ///
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Forwarded from calls
 ///
-/// * Forwards [`OpenApi::to_json`]'s return values on failure.
+/// * [`utoipa::openapi::OpenApi::to_json`]'s errors.
 pub fn create_router() -> Result<Router<IngestionJobManagerState>, serde_json::Error> {
     let (router, api) = OpenApiRouter::with_openapi(ApiDoc::openapi())
         .route("/", get(health))

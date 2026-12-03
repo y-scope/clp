@@ -22,7 +22,7 @@ pub trait MetadataStatistics {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Returned directly
     ///
     /// * [`Error::Sqlx`] if a statement fails or a row can't be decoded.
     async fn get_timestamp_bounds(
@@ -37,7 +37,7 @@ pub trait MetadataStatistics {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Returned directly
     ///
     /// * [`Error::Sqlx`] if a statement fails or a row can't be decoded.
     async fn get_space_savings(&mut self) -> Result<SpaceSavings, Error>;
@@ -54,7 +54,7 @@ pub trait MetadataStatistics {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Returned directly
     ///
     /// * [`Error::Sqlx`] if a statement fails or a row can't be decoded.
     async fn get_column_names_by_types(

@@ -55,12 +55,12 @@ impl JobLifecycle {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * The planning future resolves to an error.
-    /// * Forwards [`Self::terminate`]'s return values on failure when there is no work to submit.
-    /// * Forwards [`Self::submit`]'s return values on failure.
-    /// * Forwards [`Self::to_completion`]'s return values on failure.
+    /// * `plan`'s errors.
+    /// * [`Self::terminate`]'s errors, when there is no work to submit.
+    /// * [`Self::submit`]'s errors.
+    /// * [`Self::to_completion`]'s errors.
     pub(super) async fn run<
         SubmitterType: SpiderJobSubmitter,
         PlanFutureType: Future<Output = Result<Option<JobPlan>, Error>> + Send,
@@ -97,9 +97,9 @@ impl JobLifecycle {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * Forwards [`Self::to_completion`]'s return values on failure.
+    /// * [`Self::to_completion`]'s errors.
     pub(super) async fn recover<SubmitterType: SpiderJobSubmitter>(
         &self,
         submitter: &SubmitterType,
@@ -134,11 +134,12 @@ impl JobLifecycle {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * [`Error::TooManyTasks`] if the number of regular tasks in the graph exceeds [`i32::MAX`].
-    /// * Forwards [`SpiderJobSubmitter::submit_job`]'s return values on failure.
-    /// * Forwards [`Self::start`]'s return values on failure.
+    /// * [`SpiderJobSubmitter::submit_job`]'s errors.
+    /// * [`Self::start`]'s errors.
+    /// * [`i32::try_from`]'s errors, as [`Error::TooManyTasks`], if the number of regular tasks in
+    ///   the graph exceeds [`i32::MAX`].
     async fn submit<SubmitterType: SpiderJobSubmitter>(
         &self,
         submitter: &SubmitterType,
@@ -180,10 +181,10 @@ impl JobLifecycle {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * Forwards [`SpiderJobSubmitter::run_job_to_completion`]'s return values on failure.
-    /// * Forwards [`Self::terminate`]'s return values on failure.
+    /// * [`SpiderJobSubmitter::run_job_to_completion`]'s errors.
+    /// * [`Self::terminate`]'s errors.
     async fn to_completion<SubmitterType: SpiderJobSubmitter>(
         &self,
         submitter: &SubmitterType,
@@ -251,13 +252,13 @@ impl JobLifecycle {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * Forwards [`sqlx::Pool::begin`]'s return values on failure.
-    /// * Forwards [`Self::lock_and_get_status`]'s return values on failure.
-    /// * Forwards [`resolve_terminal_transition`]'s return values on failure.
-    /// * Forwards [`sqlx::query::Query::execute`]'s return values on failure.
-    /// * Forwards [`sqlx::Transaction::commit`]'s return values on failure.
+    /// * [`sqlx::Pool::begin`]'s errors.
+    /// * [`Self::lock_and_get_status`]'s errors.
+    /// * [`resolve_terminal_transition`]'s errors.
+    /// * [`sqlx::query::Query::execute`]'s errors.
+    /// * [`sqlx::Transaction::commit`]'s errors.
     async fn terminate(&self, outcome: JobOutcome) -> Result<(), Error> {
         const UPDATE_QUERY: &str = formatcp!(
             "UPDATE `{QUERY_JOBS_TABLE_NAME}` SET `status` = ?, `status_msg` = ? WHERE `id` = ?"
@@ -304,15 +305,18 @@ impl JobLifecycle {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Returned directly
     ///
     /// * [`Error::JobCancelled`] if the job is in [`QueryJobStatus::CancelRequested`].
     /// * [`Error::InvalidJobStatusTransition`] if the job's status is neither
     ///   [`QueryJobStatus::Pending`] nor [`QueryJobStatus::CancelRequested`].
-    /// * Forwards [`sqlx::Pool::begin`]'s return values on failure.
-    /// * Forwards [`Self::lock_and_get_status`]'s return values on failure.
-    /// * Forwards [`sqlx::query::Query::execute`]'s return values on failure.
-    /// * Forwards [`sqlx::Transaction::commit`]'s return values on failure.
+    ///
+    /// ## Forwarded from calls
+    ///
+    /// * [`sqlx::Pool::begin`]'s errors.
+    /// * [`Self::lock_and_get_status`]'s errors.
+    /// * [`sqlx::query::Query::execute`]'s errors.
+    /// * [`sqlx::Transaction::commit`]'s errors.
     async fn start(&self, spider_job_id: SpiderJobId, num_tasks: i32) -> Result<(), Error> {
         const UPDATE_QUERY: &str = formatcp!(
             "UPDATE `{QUERY_JOBS_TABLE_NAME}` SET `spider_id` = ?, `status` = ?, `num_tasks` = ?, \
@@ -352,10 +356,13 @@ impl JobLifecycle {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Returned directly
     ///
     /// * [`Error::JobMetadataCorrupted`] if the job's row no longer exists.
-    /// * Forwards [`sqlx::query::QueryScalar::fetch_optional`]'s return values on failure.
+    ///
+    /// ## Forwarded from calls
+    ///
+    /// * [`sqlx::query::QueryScalar::fetch_optional`]'s errors.
     async fn lock_and_get_status(
         &self,
         tx: &mut Transaction<'_, MySql>,
@@ -436,7 +443,7 @@ impl From<&JobOutcome> for QueryJobStatus {
 ///
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Returned directly
 ///
 /// * [`Error::InvalidJobStatusTransition`] if the current status doesn't permit the outcome.
 fn resolve_terminal_transition(

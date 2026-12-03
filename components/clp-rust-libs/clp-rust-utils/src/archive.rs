@@ -54,9 +54,10 @@ impl ArchiveUuid {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * [`InvalidArchiveUuidLengthError`] if `bytes` doesn't have exactly 16 bytes.
+    /// * [`UuidBytes::try_from`](TryFrom::try_from)'s errors, as [`InvalidArchiveUuidLengthError`],
+    ///   if `bytes` doesn't have exactly 16 bytes.
     fn try_from_slice(bytes: &[u8]) -> Result<Self, InvalidArchiveUuidLengthError> {
         let uuid_bytes = UuidBytes::try_from(bytes).map_err(|_| InvalidArchiveUuidLengthError {
             num_bytes: bytes.len(),

@@ -80,10 +80,13 @@ impl<'dataset_lifetime> From<&'dataset_lifetime NonEmptyDatasetNames>
 ///
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Returned directly
 ///
 /// * [`Error::InvalidJobConfig`] if any requested dataset doesn't exist.
-/// * Forwards [`sqlx::query::QueryScalar::fetch_one`]'s return values on failure.
+///
+/// ## Forwarded from calls
+///
+/// * [`sqlx::query::QueryScalar::fetch_one`]'s errors.
 pub(super) async fn ensure_datasets_exist(
     db_pool: &MySqlPool,
     db_config: &Database,

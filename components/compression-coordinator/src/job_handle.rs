@@ -77,7 +77,7 @@ impl<SubmitterType: CompressionJobSubmitter> CompressionJobHandle<SubmitterType>
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Returned directly
     ///
     /// * [`Error::UnsupportedInputConfig`] if `clp_io_config` requests direct S3 discovery.
     pub fn new(
@@ -132,9 +132,9 @@ impl<SubmitterType: CompressionJobSubmitter> CompressionJobHandle<SubmitterType>
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * Forwards [`Self::submit_and_wait`]'s return values on failure.
+    /// * [`Self::submit_and_wait`]'s errors.
     pub async fn run(self) -> Result<(), Error> {
         tracing::info!(compression_job_id = % self.compression_job_id, "Starting compression job.");
 
@@ -157,9 +157,9 @@ impl<SubmitterType: CompressionJobSubmitter> CompressionJobHandle<SubmitterType>
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * Forwards [`Self::to_completion`]'s return values on failure.
+    /// * [`Self::to_completion`]'s errors.
     pub async fn recover(self, spider_job_id: SpiderJobId) -> Result<(), Error> {
         tracing::info!(
             compression_job_id = % self.compression_job_id,
@@ -179,12 +179,12 @@ impl<SubmitterType: CompressionJobSubmitter> CompressionJobHandle<SubmitterType>
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * Forwards [`Self::prepare_s3_task_inputs`]'s return values on failure.
-    /// * Forwards [`Self::prepare_fs_task_inputs`]'s return values on failure.
-    /// * Forwards [`Self::submit`]'s return values on failure.
-    /// * Forwards [`Self::to_completion`]'s return values on failure.
+    /// * [`Self::prepare_s3_task_inputs`]'s errors.
+    /// * [`Self::prepare_fs_task_inputs`]'s errors.
+    /// * [`Self::submit`]'s errors.
+    /// * [`Self::to_completion`]'s errors.
     async fn submit_and_wait(&self) -> Result<(), Error> {
         let spider_job_id = match &self.input_config {
             InputConfig::S3ObjectMetadataInputConfig { config } => {
@@ -214,11 +214,11 @@ impl<SubmitterType: CompressionJobSubmitter> CompressionJobHandle<SubmitterType>
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * Forwards [`Self::upsert_metadata_tables`]'s return values on failure.
-    /// * Forwards [`CompressionJobSubmitter::submit_compression_job`]'s return values on failure.
-    /// * Forwards [`Self::persist_spider_job_id`]'s return values on failure.
+    /// * [`Self::upsert_metadata_tables`]'s errors.
+    /// * [`CompressionJobSubmitter::submit_compression_job`]'s errors.
+    /// * [`Self::persist_spider_job_id`]'s errors.
     async fn submit<ManifestType: CompressionManifest>(
         &self,
         input_sources: Vec<(ManifestType, ExecutionPolicy)>,
@@ -299,15 +299,20 @@ impl<SubmitterType: CompressionJobSubmitter> CompressionJobHandle<SubmitterType>
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Returned directly
     ///
     /// * [`Error::NoS3ObjectMetadata`] if the job doesn't request any object metadata IDs.
     /// * [`Error::DuplicateS3ObjectMetadata`] if the requested IDs contain a duplicate.
-    /// * [`Error::MissingS3ObjectMetadata`] if a requested ID does not exist in the metadata table.
-    /// * [`Error::EmptyS3ObjectMetadataField`] if a requested bucket or key is empty.
+    /// * [`Error::MissingS3ObjectMetadata`] if a requested ID does not exist in the metadata table
+    ///   for the configured ingestion job.
     /// * [`Error::NoTaskInputs`] if no compression task inputs are produced.
-    /// * Forwards [`CompressionInputBuilder::add`]'s return values on failure.
-    /// * Forwards [`sqlx::query::QueryAs::fetch_all`]'s return values on failure.
+    ///
+    /// ## Forwarded from calls
+    ///
+    /// * [`sqlx::query::QueryAs::fetch_all`]'s errors.
+    /// * [`CompressionInputBuilder::add`]'s errors.
+    /// * [`NonEmptyString::new`]'s errors, as [`Error::EmptyS3ObjectMetadataField`], if the stored
+    ///   bucket or key of a requested object is empty.
     async fn prepare_s3_task_inputs(
         &self,
         config: &S3ObjectMetadataInputConfig,
@@ -416,14 +421,18 @@ impl<SubmitterType: CompressionJobSubmitter> CompressionJobHandle<SubmitterType>
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Returned directly
     ///
     /// * [`Error::NoFsInputPaths`] if no input paths are requested.
-    /// * [`Error::FsDiscoveryJoin`] if the blocking discovery task cannot be joined.
+    /// * [`tokio::task::JoinError`] if the blocking discovery task panics or is cancelled,
+    ///   converted into [`Error::FsDiscoveryJoin`].
     /// * [`Error::NoTaskInputs`] if the selection contains no regular files.
-    /// * Forwards [`default_mount_point`]'s return values on failure.
-    /// * Forwards [`discover_fs_entries`]'s return values on failure.
-    /// * Forwards [`CompressionInputBuilder::add`]'s return values on failure.
+    ///
+    /// ## Forwarded from calls
+    ///
+    /// * [`default_mount_point`]'s errors.
+    /// * [`discover_fs_entries`]'s errors.
+    /// * [`CompressionInputBuilder::add`]'s errors.
     async fn prepare_fs_task_inputs(
         &self,
         config: &FsInputConfig,
@@ -537,9 +546,10 @@ impl<SubmitterType: CompressionJobSubmitter> CompressionJobHandle<SubmitterType>
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * [`Error::MetadataTableCreation`] if either table cannot be created.
+    /// * [`sqlx::query::Query::execute`]'s errors, as [`Error::MetadataTableCreation`], if either
+    ///   table cannot be created.
     async fn upsert_metadata_tables(&self) -> Result<(), Error> {
         let archives_table = self.context.db_config.archives_table_name(&self.dataset);
         let column_metadata_table = self
@@ -599,10 +609,11 @@ impl<SubmitterType: CompressionJobSubmitter> CompressionJobHandle<SubmitterType>
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * [`Error::TooManyCompressionTasks`] if `num_tasks` exceeds `i32`'s range.
-    /// * Forwards [`sqlx::query::Query::execute`]'s return values on failure.
+    /// * [`sqlx::query::Query::execute`]'s errors.
+    /// * [`i32::try_from`]'s errors, as [`Error::TooManyCompressionTasks`], if `num_tasks` exceeds
+    ///   `i32`'s range.
     async fn persist_spider_job_id(
         &self,
         spider_job_id: SpiderJobId,
@@ -632,12 +643,11 @@ impl<SubmitterType: CompressionJobSubmitter> CompressionJobHandle<SubmitterType>
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * Forwards [`CompressionJobSubmitter::run_compression_job_to_completion`]'s return values on
-    ///   failure.
-    /// * Forwards [`Self::update_job_status`]'s return values on failure.
-    /// * Forwards [`Self::get_job_status`]'s return values on failure.
+    /// * [`CompressionJobSubmitter::run_compression_job_to_completion`]'s errors.
+    /// * [`Self::get_job_status`]'s errors.
+    /// * [`Self::update_job_status`]'s errors.
     async fn to_completion(&self, spider_job_id: SpiderJobId) -> Result<(), Error> {
         let outcome = self
             .job_submitter
@@ -697,9 +707,9 @@ impl<SubmitterType: CompressionJobSubmitter> CompressionJobHandle<SubmitterType>
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * Forwards [`sqlx::query::QueryScalar::fetch_one`]'s return values on failure.
+    /// * [`sqlx::query::QueryScalar::fetch_one`]'s errors.
     async fn get_job_status(&self) -> Result<CompressionJobStatus, Error> {
         let job_status: CompressionJobStatus = sqlx::query_scalar(formatcp!(
             "SELECT `status` FROM `{COMPRESSION_JOBS_TABLE_NAME}` WHERE `id` = ?"
@@ -715,9 +725,9 @@ impl<SubmitterType: CompressionJobSubmitter> CompressionJobHandle<SubmitterType>
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * Forwards [`sqlx::query::Query::execute`]'s return values on failure.
+    /// * [`sqlx::query::Query::execute`]'s errors.
     async fn update_job_status(
         &self,
         job_status: CompressionJobStatus,

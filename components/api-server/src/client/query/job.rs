@@ -85,9 +85,9 @@ impl Client {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * Forwards [`query_job::submit`]'s return values on failure.
+    /// * [`query_job::submit`]'s errors.
     pub async fn submit_query(
         &self,
         query_job_config: &QueryJobConfig,
@@ -106,12 +106,15 @@ impl Client {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Returned directly
     ///
     /// * [`ClientError::QueryJobNotFound`] if the job doesn't exist.
     /// * [`ClientError::QueryJobAlreadyTerminated`] if the job has already succeeded, failed, or
     ///   been killed.
-    /// * Forwards [`query_job::request_cancellation`]'s return values on failure.
+    ///
+    /// ## Forwarded from calls
+    ///
+    /// * [`query_job::request_cancellation`]'s errors.
     pub async fn cancel_query_job(&self, query_job_id: u64) -> Result<(), ClientError> {
         match query_job::request_cancellation(&self.sql_pool, query_job_id).await? {
             None => Err(ClientError::QueryJobNotFound(query_job_id)),
@@ -130,10 +133,13 @@ impl Client {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Returned directly
     ///
     /// * [`ClientError::QueryJobNotFound`] if the job doesn't exist.
-    /// * Forwards [`query_job::get_status`]'s return values on failure.
+    ///
+    /// ## Forwarded from calls
+    ///
+    /// * [`query_job::get_status`]'s errors.
     pub async fn get_status(&self, query_job_id: u64) -> Result<QueryJobStatus, ClientError> {
         query_job::get_status(&self.sql_pool, query_job_id)
             .await?
@@ -148,9 +154,11 @@ impl Client {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * Forwards [`job_polling::wait_for_status`]'s return values on failure.
+    /// * [`job_polling::wait_for_status`]'s errors, including [`ClientError::QueryJobNotFound`] if
+    ///   the job doesn't exist.
+    /// * [`query_job::get_status`]'s errors.
     pub(super) async fn wait_for_query_job_termination(
         &self,
         query_job_id: u64,
@@ -169,9 +177,13 @@ impl Client {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * Forwards [`job_polling::wait_for_status`]'s return values on failure.
+    /// * [`job_polling::wait_for_status`]'s errors, including:
+    ///   * [`ClientError::QueryJobNotFound`] if the job doesn't exist.
+    ///   * [`ClientError::QueryNotSucceeded`] if the query terminates unsuccessfully or
+    ///     cancellation has been requested.
+    /// * [`query_job::get_status`]'s errors.
     pub(super) async fn wait_for_query_success(
         &self,
         query_job_id: u64,
@@ -195,12 +207,15 @@ impl Client {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Returned directly
     ///
     /// * [`ClientError::QueryJobNotFound`] if the job doesn't exist.
-    /// * Forwards [`sqlx::query::Query::fetch_optional`]'s return values on failure.
-    /// * Forwards [`sqlx::Row::try_get`]'s return values on failure.
-    /// * Forwards [`rmp_serde::from_slice`]'s return values on failure.
+    ///
+    /// ## Forwarded from calls
+    ///
+    /// * [`sqlx::query::Query::fetch_optional`]'s errors.
+    /// * [`sqlx::Row::try_get`]'s errors.
+    /// * [`rmp_serde::from_slice`]'s errors.
     pub(super) async fn get_job_config(
         &self,
         query_job_id: u64,
@@ -254,7 +269,7 @@ const fn query_termination_poll_result(
 ///
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Returned directly
 ///
 /// * [`ClientError::QueryNotSucceeded`] if the query terminates unsuccessfully or cancellation has
 ///   been requested. The error is returned as [`Err`] inside [`ControlFlow::Break`].

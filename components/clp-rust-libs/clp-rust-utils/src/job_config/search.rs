@@ -70,7 +70,7 @@ impl TimeRange {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Returned directly
     ///
     /// * [`ReversedTimeRangeError`] if both bounds are set and `begin_timestamp_millisecs` exceeds
     ///   `end_timestamp_millisecs`.
@@ -294,9 +294,9 @@ struct UncheckedTimeRange {
 ///
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Forwarded from calls
 ///
-/// * Forwards [`Option::<TimeRange>::deserialize`]'s return values on failure.
+/// * [`Option::<TimeRange>::deserialize`]'s errors.
 fn deserialize_nullable_time_range<'de, DeserializerType: Deserializer<'de>>(
     deserializer: DeserializerType,
 ) -> Result<TimeRange, DeserializerType::Error> {

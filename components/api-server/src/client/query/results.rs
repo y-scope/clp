@@ -29,14 +29,17 @@ impl Client {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Returned directly
     ///
     /// * [`ClientError::QueryResultsNotStored`] if the job is configured to stream its results to a
     ///   network listener, which means they're not stored.
-    /// * Forwards [`Client::wait_for_query_success`]'s return values on failure.
-    /// * Forwards [`Client::get_job_config`]'s return values on failure.
-    /// * Forwards [`Client::fetch_results_from_mongo`]'s return values on failure.
-    /// * Forwards [`Client::fetch_results_from_s3`]'s return values on failure.
+    ///
+    /// ## Forwarded from calls
+    ///
+    /// * [`Client::wait_for_query_success`]'s errors.
+    /// * [`Client::get_job_config`]'s errors.
+    /// * [`Client::fetch_results_from_mongo`]'s errors.
+    /// * [`Client::fetch_results_from_s3`]'s errors.
     pub async fn fetch_results(
         &self,
         query_job_id: u64,
@@ -87,11 +90,11 @@ impl Client {
     ///
     /// ## Errors
     ///
-    /// Returns an error if:
+    /// ### Forwarded from calls
     ///
-    /// * Forwards [`std::fs::File::open`]'s return values on failure.
-    /// * Forwards [`tokio::fs::read_dir`]'s return values on failure.
-    /// * Forwards [`tokio::fs::ReadDir::next_entry`]'s return values on failure.
+    /// * [`std::fs::File::open`]'s errors.
+    /// * [`tokio::fs::read_dir`]'s errors.
+    /// * [`tokio::fs::ReadDir::next_entry`]'s errors.
     ///
     /// # Panics
     ///
@@ -132,19 +135,19 @@ impl Client {
     ///
     /// ## Errors
     ///
-    /// Returns an error if:
+    /// ### Forwarded from calls
     ///
-    /// * Forwards the pagination stream's error returned from S3 list-object-v2 operation's
-    ///   paginator (i.e., from
-    ///   [`aws_smithy_async::future::pagination_stream::PaginationStream::next`]).
-    /// * Forwards S3 get-object operation's return values on failure (i.e., from
-    ///   [`aws_sdk_s3::operation::get_object::builders::GetObjectFluentBuilder::send`]).
-    /// * Forwards [`aws_smithy_types::byte_stream::ByteStream::collect`]'s return values on
-    ///   failure.
+    /// * [`aws_sdk_s3::operation::get_object::builders::GetObjectFluentBuilder::send`]'s errors.
+    /// * [`aws_smithy_types::byte_stream::ByteStream::collect`]'s errors.
+    ///
+    /// ### Forwarded from values
+    ///
+    /// * The pagination stream's errors returned from S3 list-object-v2 operation's paginator
+    ///   (i.e., from [`aws_smithy_async::future::pagination_stream::PaginationStream::next`]).
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Returned directly
     ///
     /// * [`ClientError::Aws`] if a region code is not provided when using the default AWS S3
     ///   endpoint.
@@ -192,6 +195,8 @@ impl Client {
         Ok(stream! {
             while let Some(object_page) = object_pages.next().await {
                 tracing::debug!("Received S3 object page: {:?}", object_page);
+                // yscope-linter: allow(errors-doc-opaque): the page's S3 error is documented in the
+                // items' `## Errors`
                 for object in object_page?.contents() {
                     let Some(key) = object.key() else {
                         tracing::info!("S3 object {:?} doesn't have a key", object);
@@ -239,18 +244,25 @@ impl Client {
     ///
     /// ## Errors
     ///
-    /// Returns an error if:
+    /// ### Returned directly
     ///
-    /// * [`ClientError::MalformedData`] if a retrieved document does not contain a "message" field,
-    ///   or if the "message" field is not a BSON string.
-    /// * Forwards [`mongodb::error::Error`] produced by the `MongoDB` cursor item access.
-    /// * Forwards [`serde_json::to_string`]'s return values on failure.
+    /// * [`ClientError::MalformedData`] if `raw_docs` is `false` and:
+    ///   * a retrieved document does not contain a "message" field; or
+    ///   * the "message" field is not a BSON string.
+    ///
+    /// ### Forwarded from calls
+    ///
+    /// * [`serde_json::to_string`]'s errors, if `raw_docs` is `true`.
+    ///
+    /// ### Forwarded from values
+    ///
+    /// * The [`mongodb::error::Error`] produced by the `MongoDB` cursor item access.
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * Forwards [`mongodb::Collection::find`]'s return values on failure.
+    /// * [`mongodb::Collection::find`]'s errors.
     async fn fetch_results_from_mongo(
         &self,
         query_job_id: u64,
@@ -284,6 +296,8 @@ impl Client {
             .await?;
 
         let mapped = cursor.map(move |res| {
+            // yscope-linter: allow(errors-doc-opaque): the cursor item's `MongoDB` error is
+            // documented in the items' `## Errors`
             let doc = res?;
             if raw_docs {
                 return Ok(serde_json::to_string(&doc)?);

@@ -24,11 +24,14 @@ pub(super) const MAX_READ_SIZE: usize = 64 * 1024;
 ///
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Returned directly
 ///
 /// * [`ConnectionError::TruncatedFrame`] if the connection closes in the middle of the handshake.
-/// * Forwards [`Handshake::decode`]'s return values on failure.
-/// * Forwards [`read_more`]'s return values on failure.
+///
+/// ## Forwarded from calls
+///
+/// * [`Handshake::decode`]'s errors.
+/// * [`read_more`]'s errors.
 pub(super) async fn read_handshake(
     input_stream: &mut TcpStream,
     buffer: &mut BytesMut,
@@ -58,9 +61,9 @@ pub(super) async fn read_handshake(
 ///
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Forwarded from calls
 ///
-/// * Forwards [`AsyncReadExt::read_buf`]'s return values on failure.
+/// * [`AsyncReadExt::read_buf`]'s errors.
 pub(super) async fn read_more<StreamType: AsyncRead + Unpin>(
     input_stream: &mut StreamType,
     buffer: &mut BytesMut,
@@ -79,11 +82,14 @@ pub(super) async fn read_more<StreamType: AsyncRead + Unpin>(
 ///
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Returned directly
 ///
-/// * [`ConnectionError::Protocol`] wrapping [`ProtocolError::DataAfterTrailer`] if any byte follows
-///   the trailer.
-/// * Forwards [`read_more`]'s return values on failure.
+/// * [`ProtocolError::DataAfterTrailer`], as [`ConnectionError::Protocol`], if any byte follows the
+///   trailer.
+///
+/// ## Forwarded from calls
+///
+/// * [`read_more`]'s errors.
 pub(super) async fn check_eof<StreamType: AsyncRead + Unpin>(
     input_stream: &mut StreamType,
     buffer: &mut BytesMut,

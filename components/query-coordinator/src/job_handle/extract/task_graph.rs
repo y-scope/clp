@@ -20,10 +20,10 @@ use crate::job_handle::JobPlan;
 ///
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Forwarded from calls
 ///
-/// * Forwards [`TaskGraph::insert_task`]'s return values on failure.
-/// * Forwards [`TaskGraphInputBuilder::append_task_input`]'s return values on failure.
+/// * [`TaskGraph::insert_task`]'s errors.
+/// * [`TaskGraphInputBuilder::append_task_input`]'s errors.
 pub(super) fn build_extract_task_graph(
     policy: ExecutionPolicy,
     input: &ExtractTaskInput,

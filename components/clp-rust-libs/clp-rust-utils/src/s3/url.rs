@@ -19,7 +19,7 @@ use crate::Error;
 ///
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Returned directly
 ///
 /// * [`Error::UnsupportedS3Endpoint`] if `endpoint_url` is set but is not a supported endpoint URL.
 ///

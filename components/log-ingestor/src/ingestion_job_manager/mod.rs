@@ -69,10 +69,13 @@ impl IngestionJobManagerState {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Returned directly
     ///
     /// * [`anyhow::Error`] if the logs input type in the CLP configuration is unsupported.
-    /// * Forwards [`ClpDbIngestionConnector::connect`]'s return values on failure.
+    ///
+    /// ## Forwarded from calls
+    ///
+    /// * [`ClpDbIngestionConnector::connect`]'s errors.
     ///
     /// # Panics
     ///
@@ -126,10 +129,10 @@ impl IngestionJobManagerState {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * Forwards [`Self::create_s3_ingestion_job_instance`]'s return values on failure.
-    /// * Forwards [`ClpDbIngestionConnector::create_ingestion_job`]'s return values on failure.
+    /// * [`Self::create_s3_ingestion_job_instance`]'s errors.
+    /// * [`ClpDbIngestionConnector::create_ingestion_job`]'s errors.
     pub async fn register_and_create_s3_ingestion_job(
         &self,
         config: S3IngestionJobConfig,
@@ -167,12 +170,15 @@ impl IngestionJobManagerState {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Returned directly
     ///
     /// * [`Error::JobNotFound`] if the given job ID does not exist.
-    /// * Forwards [`ClpIngestionJobContext::shutdown`]'s return values on failure.
-    /// * Forwards [`ClpDbIngestionConnector::get_job_status`]' return values on failure.
-    /// * Forwards [`ClpDbIngestionConnector::try_fail`]'s return values on failure.
+    ///
+    /// ## Forwarded from calls
+    ///
+    /// * [`ClpDbIngestionConnector::get_job_status`]'s errors.
+    /// * [`ClpDbIngestionConnector::try_fail`]'s errors.
+    /// * [`ClpIngestionJobContext::shutdown`]'s errors, as [`Error::InternalError`].
     pub async fn shutdown_and_remove_job_instance(
         &self,
         job_id: IngestionJobId,
@@ -235,13 +241,16 @@ impl IngestionJobManagerState {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Returned directly
     ///
     /// * [`Error::InternalError`] if a job ID collision is detected (which is unlikely in
     ///   practice).
     /// * [`Error::PrefixConflict`] if the given key prefix conflicts with an existing job's prefix.
-    /// * Forwards [`ValidatedSqsListenerConfig::validate_and_create`]'s return values on failure.
-    /// * Forwards [`ClpIngestionState::start`]'s return values on failure.
+    ///
+    /// ## Forwarded from calls
+    ///
+    /// * [`ValidatedSqsListenerConfig::validate_and_create`]'s errors.
+    /// * [`ClpIngestionState::start`]'s errors.
     async fn create_s3_ingestion_job_instance(
         &self,
         ingestion_job_context: ClpIngestionJobContext,

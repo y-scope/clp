@@ -139,7 +139,7 @@ pub mod s3 {
         ///
         /// # Errors
         ///
-        /// Returns an error if:
+        /// ## Returned directly
         ///
         /// * [`ConfigError::InvalidNumConcurrentListenerTasks`] if
         ///   `config.num_concurrent_listener_tasks` is invalid.

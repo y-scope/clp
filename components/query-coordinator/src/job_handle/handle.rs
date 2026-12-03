@@ -65,9 +65,9 @@ impl<SubmitterType: SpiderJobSubmitter> JobHandle<SubmitterType> {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * Forwards [`JobLifecycle::run`]'s return values on failure.
+    /// * [`JobLifecycle::run`]'s errors.
     pub async fn run<PlanFutureType: Future<Output = Result<Option<JobPlan>, Error>> + Send>(
         self,
         plan: PlanFutureType,
@@ -83,9 +83,9 @@ impl<SubmitterType: SpiderJobSubmitter> JobHandle<SubmitterType> {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * Forwards [`JobLifecycle::recover`]'s return values on failure.
+    /// * [`JobLifecycle::recover`]'s errors.
     pub async fn recover(self, spider_job_id: SpiderJobId) -> Result<(), Error> {
         self.lifecycle.recover(&self.submitter, spider_job_id).await
     }
