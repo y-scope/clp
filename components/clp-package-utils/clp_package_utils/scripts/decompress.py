@@ -17,12 +17,12 @@ from clp_py_utils.clp_config import (
 )
 from clp_py_utils.core import resolve_host_path, resolve_host_path_in_container
 
+from clp_package_utils.cli_utils import parse_positive_int
 from clp_package_utils.general import (
     DockerMount,
     DockerMountType,
     dump_container_config,
     EXTRACT_FILE_CMD,
-    EXTRACT_IR_CMD,
     EXTRACT_JSON_CMD,
     generate_container_config,
     generate_container_name,
@@ -172,11 +172,13 @@ def handle_extract_file_cmd(
     return ret_code
 
 
-def handle_extract_stream_cmd(
-    parsed_args, clp_home: pathlib.Path, default_config_file_path: pathlib.Path
+def handle_extract_json_cmd(
+    parsed_args: argparse.Namespace,
+    clp_home: pathlib.Path,
+    default_config_file_path: pathlib.Path,
 ) -> int:
     """
-    Handles the stream extraction command.
+    Handles the JSON extraction command.
     :param parsed_args:
     :param clp_home:
     :param default_config_file_path:
@@ -189,24 +191,20 @@ def handle_extract_stream_cmd(
     if clp_config is None:
         return -1
 
-    storage_type = clp_config.archive_output.storage.type
     storage_engine = clp_config.package.storage_engine
-    if StorageType.S3 == storage_type and StorageEngine.CLP == storage_engine:
-        logger.error(
-            f"Stream extraction is not supported for archive storage type `{storage_type}` with"
-            f" storage engine `{storage_engine}`."
-        )
-        return -1
-
-    job_command = parsed_args.command
-    if EXTRACT_IR_CMD == job_command and StorageEngine.CLP != storage_engine:
-        logger.error(f"IR extraction is not supported for storage engine `{storage_engine}`.")
-        return -1
-    if EXTRACT_JSON_CMD == job_command and StorageEngine.CLP_S != storage_engine:
+    if StorageEngine.CLP_S != storage_engine:
         logger.error(f"JSON extraction is not supported for storage engine `{storage_engine}`.")
         return -1
 
-    container_name = generate_container_name(str(JobType.IR_EXTRACTION))
+    dataset = CLP_DEFAULT_DATASET_NAME if parsed_args.dataset is None else parsed_args.dataset
+    try:
+        clp_db_connection_params = clp_config.database.get_clp_connection_params_and_type(True)
+        validate_dataset_name(clp_db_connection_params["table_prefix"], dataset)
+    except Exception as e:
+        logger.error(e)
+        return -1
+
+    container_name = generate_container_name(str(JobType.JSON_EXTRACTION))
     container_clp_config, mounts = generate_container_config(clp_config, clp_home)
     generated_config_path_on_container, generated_config_path_on_host = dump_container_config(
         container_clp_config, clp_config, get_container_config_filename(container_name)
@@ -226,50 +224,20 @@ def handle_extract_stream_cmd(
         "python3",
         "-m", "clp_package_utils.scripts.native.decompress",
         "--config", str(generated_config_path_on_container),
-        job_command
     ]
     # fmt: on
     if parsed_args.verbose:
         extract_cmd.append("--verbose")
-
-    if EXTRACT_IR_CMD == job_command:
-        extract_cmd.append(str(parsed_args.msg_ix))
-        if parsed_args.orig_file_id:
-            extract_cmd.append("--orig-file-id")
-            extract_cmd.append(str(parsed_args.orig_file_id))
-        else:
-            extract_cmd.append("--orig-file-path")
-            extract_cmd.append(str(parsed_args.orig_file_path))
-        if parsed_args.target_uncompressed_size:
-            extract_cmd.append("--target-uncompressed-size")
-            extract_cmd.append(str(parsed_args.target_uncompressed_size))
-    elif EXTRACT_JSON_CMD == job_command:
-        dataset = parsed_args.dataset
-        dataset = CLP_DEFAULT_DATASET_NAME if dataset is None else dataset
-        try:
-            clp_db_connection_params = clp_config.database.get_clp_connection_params_and_type(True)
-            validate_dataset_name(clp_db_connection_params["table_prefix"], dataset)
-        except Exception as e:
-            logger.error(e)
-            return -1
-
-        extract_cmd.append(str(parsed_args.archive_id))
-        if dataset is not None:
-            extract_cmd.append("--dataset")
-            extract_cmd.append(dataset)
-        if parsed_args.target_chunk_size:
-            extract_cmd.append("--target-chunk-size")
-            extract_cmd.append(str(parsed_args.target_chunk_size))
-    else:
-        logger.error(f"Unexpected command: {job_command}")
-        return -1
+    extract_cmd.extend((EXTRACT_JSON_CMD, parsed_args.archive_id, "--dataset", dataset))
+    if parsed_args.target_chunk_size is not None:
+        extract_cmd.extend(("--target-chunk-size", str(parsed_args.target_chunk_size)))
 
     cmd = container_start_cmd + extract_cmd
 
     proc = subprocess.run(cmd, check=False)
     ret_code = proc.returncode
     if 0 != ret_code:
-        logger.error("stream extraction failed.")
+        logger.error("JSON extraction failed.")
         logger.debug(f"Docker command failed: {shlex.join(cmd)}")
 
     # Remove generated files
@@ -281,7 +249,7 @@ def handle_extract_stream_cmd(
     return ret_code
 
 
-def main(argv):
+def main(argv: list[str]) -> int:
     clp_home = get_clp_home()
     default_config_file_path = clp_home / CLP_DEFAULT_CONFIG_FILE_RELATIVE_PATH
 
@@ -316,17 +284,6 @@ def main(argv):
         help="Extract files into DIR.",
     )
 
-    # IR extraction command parser
-    ir_extraction_parser = command_args_parser.add_parser(EXTRACT_IR_CMD)
-    ir_extraction_parser.add_argument("msg_ix", type=int, help="Message index.")
-    ir_extraction_parser.add_argument(
-        "--target-uncompressed-size", type=int, help="Target uncompressed IR size."
-    )
-
-    group = ir_extraction_parser.add_mutually_exclusive_group(required=True)
-    group.add_argument("--orig-file-id", type=str, help="Original file's ID.")
-    group.add_argument("--orig-file-path", type=str, help="Original file's path.")
-
     # JSON extraction command parser
     json_extraction_parser = command_args_parser.add_parser(EXTRACT_JSON_CMD)
     json_extraction_parser.add_argument("archive_id", type=str, help="Archive ID")
@@ -338,8 +295,8 @@ def main(argv):
     )
     json_extraction_parser.add_argument(
         "--target-chunk-size",
-        type=int,
-        help="Target chunk size (B).",
+        type=parse_positive_int,
+        help="Target chunk size in bytes. Write one chunk if omitted.",
     )
 
     parsed_args = args_parser.parse_args(argv[1:])
@@ -351,8 +308,8 @@ def main(argv):
     command = parsed_args.command
     if EXTRACT_FILE_CMD == command:
         return handle_extract_file_cmd(parsed_args, clp_home, default_config_file_path)
-    if command in (EXTRACT_IR_CMD, EXTRACT_JSON_CMD):
-        return handle_extract_stream_cmd(parsed_args, clp_home, default_config_file_path)
+    if EXTRACT_JSON_CMD == command:
+        return handle_extract_json_cmd(parsed_args, clp_home, default_config_file_path)
     logger.exception(f"Unexpected command: {command}")
     return -1
 
