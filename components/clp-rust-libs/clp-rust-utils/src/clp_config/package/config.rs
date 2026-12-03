@@ -353,20 +353,17 @@ impl Default for ApiServer {
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct QueryJobPollingConfig {
-    #[serde(rename = "initial_backoff")]
     pub initial_backoff_ms: u64,
-
-    #[serde(rename = "max_backoff")]
     pub max_backoff_ms: u64,
 }
 
 impl Default for QueryJobPollingConfig {
     fn default() -> Self {
         Self {
-            initial_backoff_ms: 100,
-            max_backoff_ms: 5000,
+            initial_backoff_ms: 16,
+            max_backoff_ms: 256,
         }
     }
 }

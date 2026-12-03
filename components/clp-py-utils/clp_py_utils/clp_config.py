@@ -740,8 +740,10 @@ class GarbageCollector(BaseModel):
 
 
 class QueryJobPollingConfig(BaseModel):
-    initial_backoff_ms: int = Field(default=100, alias="initial_backoff")
-    max_backoff_ms: int = Field(default=5000, alias="max_backoff")
+    model_config = ConfigDict(extra="forbid")
+
+    initial_backoff_ms: int = 16
+    max_backoff_ms: int = 256
 
 
 class QueryResultListener(BaseModel):
