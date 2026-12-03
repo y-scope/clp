@@ -6,6 +6,10 @@ use std::num::NonZeroU32;
 use async_trait::async_trait;
 use clp_rust_utils::dataset::DatasetId;
 use clp_rust_utils::dataset::DatasetName;
+use sqlx::MySql;
+use sqlx::error::BoxDynError;
+use sqlx::mysql::MySqlTypeInfo;
+use sqlx::mysql::MySqlValueRef;
 
 use crate::client::ClpDbHandle;
 use crate::client::ClpDbHandleParts;
@@ -49,7 +53,6 @@ impl<HandleType: ClpDbHandle> DatasetLookup for HandleType {
         &mut self,
         names: &[DatasetName],
     ) -> Result<HashMap<DatasetName, DatasetId>, Error> {
-        use sqlx::MySql;
         use sqlx::QueryBuilder;
 
         use crate::operations::MAX_BATCH_SIZE;
@@ -83,8 +86,7 @@ struct Row {
     name: DatasetName,
     #[sqlx(try_from = "Vec<u8>")]
     archive_storage_path: String,
-    #[sqlx(try_from = "Option<u32>")]
-    retention_period_minutes: RetentionPeriodColumn,
+    retention_period_minutes: Option<RetentionPeriodMinutes>,
 }
 
 impl From<Row> for Dataset {
@@ -96,25 +98,40 @@ impl From<Row> for Dataset {
             name: row.name,
             config: DatasetConfig {
                 archive_storage_path: row.archive_storage_path,
-                retention_period_minutes: row.retention_period_minutes.minutes,
+                retention_period_minutes: row.retention_period_minutes.map(|minutes| minutes.value),
             },
         }
     }
 }
 
-/// A stored `retention_period_minutes` value, which is positive if set.
-struct RetentionPeriodColumn {
-    minutes: Option<NonZeroU32>,
+/// A stored `retention_period_minutes` value that is set, which is positive.
+struct RetentionPeriodMinutes {
+    value: NonZeroU32,
 }
 
-impl TryFrom<Option<u32>> for RetentionPeriodColumn {
+impl TryFrom<u32> for RetentionPeriodMinutes {
     type Error = ZeroRetentionPeriodError;
 
-    fn try_from(value: Option<u32>) -> Result<Self, Self::Error> {
-        let minutes = value
-            .map(|minutes| NonZeroU32::new(minutes).ok_or(ZeroRetentionPeriodError))
-            .transpose()?;
-        Ok(Self { minutes })
+    fn try_from(minutes: u32) -> Result<Self, Self::Error> {
+        let value = NonZeroU32::new(minutes).ok_or(ZeroRetentionPeriodError)?;
+        Ok(Self { value })
+    }
+}
+
+impl sqlx::Type<MySql> for RetentionPeriodMinutes {
+    fn type_info() -> MySqlTypeInfo {
+        <u32 as sqlx::Type<MySql>>::type_info()
+    }
+
+    fn compatible(ty: &MySqlTypeInfo) -> bool {
+        <u32 as sqlx::Type<MySql>>::compatible(ty)
+    }
+}
+
+impl<'decode> sqlx::Decode<'decode, MySql> for RetentionPeriodMinutes {
+    fn decode(value: MySqlValueRef<'decode>) -> Result<Self, BoxDynError> {
+        let minutes = <u32 as sqlx::Decode<MySql>>::decode(value)?;
+        Self::try_from(minutes).map_err(Into::into)
     }
 }
 
@@ -125,24 +142,18 @@ struct ZeroRetentionPeriodError;
 
 #[cfg(test)]
 mod tests {
-    use std::num::NonZeroU32;
-
-    use super::RetentionPeriodColumn;
+    use super::RetentionPeriodMinutes;
     use super::ZeroRetentionPeriodError;
 
     #[test]
-    fn retention_period_column_keeps_a_missing_or_positive_value() -> anyhow::Result<()> {
-        assert_eq!(RetentionPeriodColumn::try_from(None)?.minutes, None);
-        assert_eq!(
-            RetentionPeriodColumn::try_from(Some(60))?.minutes,
-            Some(NonZeroU32::new(60).expect("60 is non-zero"))
-        );
+    fn retention_period_minutes_keeps_a_positive_value() -> anyhow::Result<()> {
+        assert_eq!(RetentionPeriodMinutes::try_from(60)?.value.get(), 60);
         Ok(())
     }
 
     #[test]
-    fn retention_period_column_rejects_zero() {
-        let result = RetentionPeriodColumn::try_from(Some(0)).map(|column| column.minutes);
+    fn retention_period_minutes_rejects_zero() {
+        let result = RetentionPeriodMinutes::try_from(0).map(|minutes| minutes.value);
         assert!(
             matches!(result, Err(ZeroRetentionPeriodError)),
             "unexpected result: {result:?}"
