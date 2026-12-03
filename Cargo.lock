@@ -959,6 +959,7 @@ name = "clp-db"
 version = "0.13.1-dev"
 dependencies = [
  "anyhow",
+ "async-trait",
  "clp-rust-utils",
  "sqlx",
  "thiserror",
