@@ -20,7 +20,7 @@ def test_clp_native_py_project_enum_classes() -> None:
     - job-orchestration
     """
     assert QueryJobType.SEARCH_OR_AGGREGATION == QueryJobType(0)
-    assert JobType.JSON_EXTRACTION == JobType("json-extraction")
+    assert JobType.COMPRESSION == JobType("compression")
     assert StorageEngine.CLP_S == StorageEngine("clp-s")
     assert CompressionJobStatus.PENDING == CompressionJobStatus(0)
 
