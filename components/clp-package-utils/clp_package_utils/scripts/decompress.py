@@ -17,7 +17,6 @@ from clp_py_utils.clp_config import (
 )
 from clp_py_utils.core import resolve_host_path, resolve_host_path_in_container
 
-from clp_package_utils.cli_utils import parse_positive_int
 from clp_package_utils.general import (
     DockerMount,
     DockerMountType,
@@ -295,7 +294,7 @@ def main(argv: list[str]) -> int:
     )
     json_extraction_parser.add_argument(
         "--target-chunk-size",
-        type=parse_positive_int,
+        type=int,
         help="Target chunk size in bytes. Write one chunk if omitted.",
     )
 

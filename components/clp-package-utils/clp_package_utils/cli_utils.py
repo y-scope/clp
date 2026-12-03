@@ -1,17 +1,6 @@
-"""Utilities for CLI argument parsing."""
-
-import argparse
+"""Utility classes for CLI argument parsing."""
 
 import click
-
-
-def parse_positive_int(value: str) -> int:
-    """Parses a positive integer argument."""
-    parsed_value = int(value)
-    if parsed_value <= 0:
-        message = "must be a positive integer"
-        raise argparse.ArgumentTypeError(message)
-    return parsed_value
 
 
 class RestartPolicyParamType(click.ParamType):

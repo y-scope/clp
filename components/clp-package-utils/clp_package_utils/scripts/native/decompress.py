@@ -21,7 +21,6 @@ from clp_py_utils.sql_adapter import SqlAdapter
 from job_orchestration.scheduler.constants import QueryJobStatus, QueryJobType
 from job_orchestration.scheduler.job_config import ExtractJsonJobConfig
 
-from clp_package_utils.cli_utils import parse_positive_int
 from clp_package_utils.general import (
     EXTRACT_FILE_CMD,
     EXTRACT_JSON_CMD,
@@ -250,7 +249,7 @@ def main(argv: list[str]) -> int:
     )
     json_extraction_parser.add_argument(
         "--target-chunk-size",
-        type=parse_positive_int,
+        type=int,
         help="Target chunk size in bytes. Write one chunk if omitted.",
     )
 
