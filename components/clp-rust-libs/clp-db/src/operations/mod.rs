@@ -1,5 +1,16 @@
 //! The operations on the shared metadata tables.
 
+mod archive;
+mod dataset;
+mod statistics;
+
+pub use archive::ArchiveLookup;
+pub use archive::ArchiveManagement;
+pub use dataset::DatasetLocking;
+pub use dataset::DatasetLookup;
+pub use dataset::DatasetManagement;
+pub use statistics::MetadataStatistics;
+
 /// The maximum number of values in an `IN` list or rows in a multi-row insert.
 const MAX_BATCH_SIZE: usize = 1000;
 

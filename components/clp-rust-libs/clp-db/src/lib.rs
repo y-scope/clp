@@ -1,7 +1,7 @@
 //! A client of the CLP database and the operations to access it.
 //!
-//! A [`ClpDbClient`] wraps a component's connection pool and hands out [`ClpDbConnection`]s for
-//! reads and [`ClpDbTransaction`]s for writes.
+//! A [`ClpDbClient`] wraps a component's connection pool and hands out [`ClpDbConnection`]s and
+//! [`ClpDbTransaction`]s, which the operation traits run on.
 
 #[expect(
     dead_code,
@@ -11,7 +11,8 @@ mod client;
 mod error;
 #[expect(
     dead_code,
-    reason = "the operation impls that use these constants have not landed yet"
+    reason = "the operation implementations that use `MAX_BATCH_SIZE` and `MAX_SPAN_MILLISECS` \
+              have not landed yet"
 )]
 mod operations;
 mod schema;
@@ -21,6 +22,12 @@ pub use client::ClpDbClient;
 pub use client::ClpDbConnection;
 pub use client::ClpDbTransaction;
 pub use error::Error;
+pub use operations::ArchiveLookup;
+pub use operations::ArchiveManagement;
+pub use operations::DatasetLocking;
+pub use operations::DatasetLookup;
+pub use operations::DatasetManagement;
+pub use operations::MetadataStatistics;
 pub use types::ArchiveForQuery;
 pub use types::ArchiveForView;
 pub use types::ArchiveTimestampRange;
