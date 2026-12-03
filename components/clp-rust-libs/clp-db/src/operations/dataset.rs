@@ -1,4 +1,4 @@
-//! The dataset operations: [`DatasetLookup`] and [`DatasetManagement`].
+//! The dataset operations: [`DatasetLookup`], [`DatasetManagement`], and [`DatasetLocking`].
 
 use std::collections::HashMap;
 
@@ -6,13 +6,14 @@ use async_trait::async_trait;
 use clp_rust_utils::dataset::DatasetId;
 use clp_rust_utils::dataset::DatasetName;
 
-use crate::client::ClpDbHandle;
-use crate::client::ClpDbTransaction;
 use crate::error::Error;
 use crate::types::Dataset;
 use crate::types::NewDataset;
 
-/// Reads of datasets. Every read skips datasets marked as deleted.
+/// Operations that view dataset metadata. They skip datasets marked as deleted.
+///
+/// They take no locks; to keep datasets live for the length of a transaction, use
+/// [`DatasetLocking`].
 #[async_trait]
 pub trait DatasetLookup {
     /// # Returns
@@ -61,22 +62,14 @@ pub trait DatasetLookup {
     ) -> Result<HashMap<DatasetName, DatasetId>, Error>;
 }
 
-/// Writes to datasets. Implemented only for [`ClpDbTransaction`]: the guarantees below last until
-/// that transaction ends.
-///
-/// A connection doesn't implement it, so a write outside a transaction doesn't compile:
-///
-/// ```rust,compile_fail
-/// fn require_dataset_management<HandleType: clp_db::DatasetManagement>() {}
-/// require_dataset_management::<clp_db::ClpDbConnection<'static>>();
-/// ```
+/// Operations that mutate dataset metadata. Implemented only for
+/// [`ClpDbConnection`](crate::ClpDbConnection), not for transactions: each operation runs on its
+/// own (autocommit) and can't join a caller's transaction.
 #[async_trait]
 pub trait DatasetManagement {
     /// Creates `dataset`, or returns the existing live dataset with the same name. Concurrent
     /// callers with the same name all get the same ID. An existing dataset's settings must match
     /// `dataset`'s.
-    ///
-    /// Until this transaction ends, no other transaction can mark the dataset as deleted.
     ///
     /// # Parameters
     ///
@@ -90,61 +83,79 @@ pub trait DatasetManagement {
     ///
     /// Returns an error if:
     ///
-    /// * [`Error::DatasetDeleted`] if the dataset with `dataset`'s name is marked as deleted.
+    /// * [`Error::DatasetDeleted`] if a dataset with `dataset`'s name is marked as deleted: its
+    ///   name can't be reused.
     /// * [`Error::DatasetConfigMismatch`] if the dataset exists with other settings than
     ///   `dataset`'s.
     /// * [`Error::Sqlx`] if a statement fails or a row can't be decoded.
     async fn create_or_get_dataset(&mut self, dataset: &NewDataset) -> Result<DatasetId, Error>;
 
-    /// Marks the dataset named `name` as deleted.
+    /// Marks the dataset named `name` as deleted. Marking a dataset that's already marked as
+    /// deleted succeeds.
     ///
-    /// Archive inserts into the dataset by other transactions wait until this transaction ends,
-    /// then fail, so commit promptly. Don't call it in a transaction that has already used the same
-    /// dataset in another operation: the lock upgrade can deadlock.
+    /// It waits for the transactions that hold a lock on the dataset to end. Once it returns, the
+    /// dataset is marked as deleted, so operations that require a live dataset fail with
+    /// [`Error::DatasetDeleted`].
     ///
     /// # Parameters
     ///
     /// * `name` - The name of the dataset to mark.
-    ///
-    /// # Returns
-    ///
-    /// The marked dataset's ID on success.
     ///
     /// # Errors
     ///
     /// Returns an error if:
     ///
     /// * [`Error::DatasetNotFound`] if no dataset is named `name`.
-    /// * [`Error::DatasetDeleted`] if the dataset is already marked as deleted.
     /// * [`Error::Sqlx`] if a statement fails or a row can't be decoded.
-    async fn mark_dataset_deleted(&mut self, name: &DatasetName) -> Result<DatasetId, Error>;
+    async fn mark_dataset_deleted(&mut self, name: &DatasetName) -> Result<(), Error>;
 }
 
+/// Operations that lock dataset metadata. Implemented only for
+/// [`ClpDbTransaction`](crate::ClpDbTransaction): a lock lasts until the transaction ends.
 #[async_trait]
-impl<HandleType: ClpDbHandle> DatasetLookup for HandleType {
-    async fn get_datasets(&mut self) -> Result<Vec<Dataset>, Error> {
-        todo!("not implemented")
-    }
-
-    async fn get_dataset_by_name(&mut self, _name: &DatasetName) -> Result<Option<Dataset>, Error> {
-        todo!("not implemented")
-    }
-
-    async fn get_dataset_ids_by_names(
+pub trait DatasetLocking {
+    /// Locks the live datasets among `names` in shared mode until the transaction ends.
+    ///
+    /// The locked datasets can't be marked as deleted until the transaction ends; other shared
+    /// locks of them don't wait. All of `names` are locked at once, so concurrent transactions
+    /// locking overlapping datasets can't deadlock with each other or with a concurrent deletion of
+    /// the datasets.
+    ///
+    /// # Parameters
+    ///
+    /// * `names` - The names of the datasets to lock.
+    ///
+    /// # Returns
+    ///
+    /// The IDs of the locked datasets, keyed by name, on success. Names that match no live dataset
+    /// are absent.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if:
+    ///
+    /// * [`Error::Sqlx`] if a statement fails or a row can't be decoded.
+    async fn lock_datasets_by_names(
         &mut self,
-        _names: &[DatasetName],
-    ) -> Result<HashMap<DatasetName, DatasetId>, Error> {
-        todo!("not implemented")
-    }
-}
+        names: &[DatasetName],
+    ) -> Result<HashMap<DatasetName, DatasetId>, Error>;
 
-#[async_trait]
-impl DatasetManagement for ClpDbTransaction<'_> {
-    async fn create_or_get_dataset(&mut self, _dataset: &NewDataset) -> Result<DatasetId, Error> {
-        todo!("not implemented")
-    }
-
-    async fn mark_dataset_deleted(&mut self, _name: &DatasetName) -> Result<DatasetId, Error> {
-        todo!("not implemented")
-    }
+    /// Locks the live dataset with `id` in shared mode until the transaction ends, so that the
+    /// transaction can write the dataset's archive metadata.
+    ///
+    /// The dataset can't be marked as deleted until the transaction ends; other shared locks of it
+    /// don't wait.
+    ///
+    /// # Parameters
+    ///
+    /// * `id` - The ID of the dataset to lock.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if:
+    ///
+    /// * [`Error::DatasetNotFound`] if no dataset has `id`.
+    /// * [`Error::DatasetDeleted`] if the dataset is marked as deleted.
+    /// * [`Error::Sqlx`] if a statement fails or a row can't be decoded.
+    async fn lock_dataset(&mut self, id: DatasetId) -> Result<(), Error>;
 }

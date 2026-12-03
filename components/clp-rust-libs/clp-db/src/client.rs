@@ -92,7 +92,7 @@ impl ClpDbClient {
     }
 }
 
-/// A pooled connection, for reads. Each read runs on its own.
+/// A pooled connection. Each operation on it runs on its own (autocommit).
 ///
 /// # Type Parameters
 ///

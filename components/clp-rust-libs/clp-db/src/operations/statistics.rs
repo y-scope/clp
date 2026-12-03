@@ -3,13 +3,12 @@
 use async_trait::async_trait;
 use clp_rust_utils::dataset::DatasetId;
 
-use crate::client::ClpDbHandle;
 use crate::error::Error;
 use crate::types::ArchiveTimestampRange;
 use crate::types::ColumnType;
 use crate::types::SpaceSavings;
 
-/// Statistics over the archives and columns of the live datasets.
+/// Operations that view statistics over the archive and column metadata of the live datasets.
 #[async_trait]
 pub trait MetadataStatistics {
     /// # Parameters
@@ -25,8 +24,6 @@ pub trait MetadataStatistics {
     ///
     /// Returns an error if:
     ///
-    /// * [`Error::InvalidArchiveTimestampRange`] if the smallest stored begin timestamp is after
-    ///   the largest stored end timestamp.
     /// * [`Error::Sqlx`] if a statement fails or a row can't be decoded.
     async fn get_timestamp_bounds(
         &mut self,
@@ -65,26 +62,4 @@ pub trait MetadataStatistics {
         dataset_id: DatasetId,
         types: &[ColumnType],
     ) -> Result<Vec<String>, Error>;
-}
-
-#[async_trait]
-impl<HandleType: ClpDbHandle> MetadataStatistics for HandleType {
-    async fn get_timestamp_bounds(
-        &mut self,
-        _dataset_ids: &[DatasetId],
-    ) -> Result<Option<ArchiveTimestampRange>, Error> {
-        todo!("not implemented")
-    }
-
-    async fn get_space_savings(&mut self) -> Result<SpaceSavings, Error> {
-        todo!("not implemented")
-    }
-
-    async fn get_column_names_by_types(
-        &mut self,
-        _dataset_id: DatasetId,
-        _types: &[ColumnType],
-    ) -> Result<Vec<String>, Error> {
-        todo!("not implemented")
-    }
 }

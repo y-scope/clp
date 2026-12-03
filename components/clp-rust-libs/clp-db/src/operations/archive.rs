@@ -9,14 +9,12 @@ use clp_rust_utils::dataset::DatasetId;
 use clp_rust_utils::job_config::CompressionJobId;
 use clp_rust_utils::job_config::TimeRange;
 
-use crate::client::ClpDbHandle;
-use crate::client::ClpDbTransaction;
 use crate::error::Error;
 use crate::types::ArchiveForQuery;
 use crate::types::ArchiveForView;
 use crate::types::NewArchive;
 
-/// Reads of archives. Every read skips the archives of datasets marked as deleted.
+/// Operations that view archive metadata. They skip the archives of datasets marked as deleted.
 #[async_trait]
 pub trait ArchiveLookup {
     /// # Parameters
@@ -60,8 +58,6 @@ pub trait ArchiveLookup {
     ///
     /// Returns an error if:
     ///
-    /// * [`Error::InvalidArchiveTimestampRange`] if a selected archive's stored begin timestamp is
-    ///   after its end timestamp.
     /// * [`Error::Sqlx`] if a statement fails or a row can't be decoded.
     async fn find_archives_by_time_range(
         &mut self,
@@ -84,8 +80,6 @@ pub trait ArchiveLookup {
     ///
     /// Returns an error if:
     ///
-    /// * [`Error::InvalidArchiveTimestampRange`] if a found archive's stored begin timestamp is
-    ///   after its end timestamp.
     /// * [`Error::Sqlx`] if a statement fails or a row can't be decoded.
     async fn find_archives_by_ids(
         &mut self,
@@ -118,22 +112,15 @@ pub trait ArchiveLookup {
     ) -> Result<HashMap<ArchiveUuid, ArchiveId>, Error>;
 }
 
-/// Writes to archives. Implemented only for [`ClpDbTransaction`]: the guarantees below last until
-/// that transaction ends.
-///
-/// A connection doesn't implement it, so a write outside a transaction doesn't compile:
-///
-/// ```rust,compile_fail
-/// fn require_archive_management<HandleType: clp_db::ArchiveManagement>() {}
-/// require_archive_management::<clp_db::ClpDbConnection<'static>>();
-/// ```
+/// Operations that mutate archive metadata. Implemented only for
+/// [`ClpDbTransaction`](crate::ClpDbTransaction): their changes take effect when the transaction
+/// commits.
 #[async_trait]
 pub trait ArchiveManagement {
     /// Inserts the archives with `creation_timestamp_millisecs` from the DB clock, then a
     /// `clp_long_span_archives` row for each archive spanning more than 24 hours.
     ///
-    /// Until this transaction ends, no other transaction can mark the dataset as deleted: a
-    /// concurrent [`DatasetManagement::mark_dataset_deleted`] waits for it.
+    /// It doesn't check whether the dataset exists or is live, and doesn't lock it.
     ///
     /// # Parameters
     ///
@@ -145,11 +132,7 @@ pub trait ArchiveManagement {
     ///
     /// Returns an error if:
     ///
-    /// * [`Error::DatasetNotFound`] if the dataset doesn't exist.
-    /// * [`Error::DatasetDeleted`] if the dataset was marked as deleted before this call.
     /// * [`Error::Sqlx`] if a statement fails or a row can't be decoded.
-    ///
-    /// [`DatasetManagement::mark_dataset_deleted`]: crate::DatasetManagement::mark_dataset_deleted
     async fn insert_archives(
         &mut self,
         dataset_id: DatasetId,
@@ -159,7 +142,8 @@ pub trait ArchiveManagement {
 
     /// Deletes the archives with the given IDs, across datasets: their `clp_long_span_archives`
     /// rows, then their `clp_archives` rows. The deletion takes effect when this transaction
-    /// commits.
+    /// commits. An archive whose stored begin timestamp is after its end timestamp is deleted as it
+    /// is, rather than failing the call.
     ///
     /// # Parameters
     ///
@@ -175,55 +159,4 @@ pub trait ArchiveManagement {
     ///
     /// * [`Error::Sqlx`] if a statement fails or a row can't be decoded.
     async fn delete_archives(&mut self, ids: &[ArchiveId]) -> Result<Vec<ArchiveId>, Error>;
-}
-
-#[async_trait]
-impl<HandleType: ClpDbHandle> ArchiveLookup for HandleType {
-    async fn find_archives_for_query(
-        &mut self,
-        _dataset_id: DatasetId,
-        _time_range: &TimeRange,
-        _retention_cutoff_millisecs: Option<i64>,
-    ) -> Result<Vec<ArchiveForQuery>, Error> {
-        todo!("not implemented")
-    }
-
-    async fn find_archives_by_time_range(
-        &mut self,
-        _dataset_id: DatasetId,
-        _time_range: &TimeRange,
-    ) -> Result<Vec<ArchiveForView>, Error> {
-        todo!("not implemented")
-    }
-
-    async fn find_archives_by_ids(
-        &mut self,
-        _ids: &[ArchiveId],
-    ) -> Result<HashMap<ArchiveId, ArchiveForView>, Error> {
-        todo!("not implemented")
-    }
-
-    async fn find_archive_ids_by_uuids(
-        &mut self,
-        _dataset_id: DatasetId,
-        _uuids: &[ArchiveUuid],
-    ) -> Result<HashMap<ArchiveUuid, ArchiveId>, Error> {
-        todo!("not implemented")
-    }
-}
-
-#[async_trait]
-impl ArchiveManagement for ClpDbTransaction<'_> {
-    async fn insert_archives(
-        &mut self,
-        _dataset_id: DatasetId,
-        _compression_job_id: CompressionJobId,
-        _archives: &[NewArchive],
-    ) -> Result<(), Error> {
-        todo!("not implemented")
-    }
-
-    async fn delete_archives(&mut self, _ids: &[ArchiveId]) -> Result<Vec<ArchiveId>, Error> {
-        todo!("not implemented")
-    }
 }

@@ -1,8 +1,12 @@
 //! A client of the CLP database and the operations to access it.
 //!
-//! A [`ClpDbClient`] wraps a component's connection pool and hands out [`ClpDbConnection`]s for
-//! reads and [`ClpDbTransaction`]s for writes.
+//! A [`ClpDbClient`] wraps a component's connection pool and hands out [`ClpDbConnection`]s and
+//! [`ClpDbTransaction`]s, which the operation traits run on.
 
+#[expect(
+    dead_code,
+    reason = "the operation impls that use `ClpDbHandle` have not landed yet"
+)]
 mod client;
 mod error;
 #[expect(
@@ -20,6 +24,7 @@ pub use client::ClpDbTransaction;
 pub use error::Error;
 pub use operations::ArchiveLookup;
 pub use operations::ArchiveManagement;
+pub use operations::DatasetLocking;
 pub use operations::DatasetLookup;
 pub use operations::DatasetManagement;
 pub use operations::MetadataStatistics;

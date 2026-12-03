@@ -6,6 +6,7 @@ mod statistics;
 
 pub use archive::ArchiveLookup;
 pub use archive::ArchiveManagement;
+pub use dataset::DatasetLocking;
 pub use dataset::DatasetLookup;
 pub use dataset::DatasetManagement;
 pub use statistics::MetadataStatistics;
