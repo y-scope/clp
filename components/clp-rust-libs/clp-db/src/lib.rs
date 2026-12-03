@@ -3,16 +3,11 @@
 //! A [`ClpDbClient`] wraps a component's connection pool and hands out [`ClpDbConnection`]s and
 //! [`ClpDbTransaction`]s, which the operation traits run on.
 
-#[expect(
-    dead_code,
-    reason = "the operation impls that use `ClpDbHandle` have not landed yet"
-)]
 mod client;
 mod error;
 #[expect(
     dead_code,
-    reason = "the operation implementations that use `MAX_BATCH_SIZE` and `MAX_SPAN_MILLISECS` \
-              have not landed yet"
+    reason = "the operation implementations that use `MAX_SPAN_MILLISECS` have not landed yet"
 )]
 mod operations;
 mod schema;
