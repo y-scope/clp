@@ -54,6 +54,8 @@ public:
     void close_for_reuse();
 
     // Methods
+    [[nodiscard]] auto get_pos() const -> size_t { return m_decompressed_stream_pos; }
+
     /***
      * Initialize streaming decompressor to decompress from a compressed file specified by the given
      * path
@@ -139,6 +141,7 @@ private:
 
     ZSTD_inBuffer m_compressed_stream_block{};
 
+    bool m_zstd_frame_might_have_more_data{false};
     size_t m_decompressed_stream_pos;
     size_t m_unused_decompressed_stream_block_size;
     std::unique_ptr<char[]> m_unused_decompressed_stream_block_buffer;
