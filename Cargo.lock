@@ -960,9 +960,19 @@ version = "0.13.1-dev"
 dependencies = [
  "anyhow",
  "async-trait",
+ "clp-db-macros",
  "clp-rust-utils",
  "sqlx",
  "thiserror",
+]
+
+[[package]]
+name = "clp-db-macros"
+version = "0.13.1-dev"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
 ]
 
 [[package]]
