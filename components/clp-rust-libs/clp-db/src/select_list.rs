@@ -1,5 +1,7 @@
 //! The `SELECT` lists of row projections.
 
+pub use clp_db_macros::SelectList;
+
 /// A row projection that `sqlx::FromRow` decodes from a fixed list of columns.
 ///
 /// Derive it with `#[derive(SelectList)]` on a struct that also derives `sqlx::FromRow`.

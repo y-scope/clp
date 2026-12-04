@@ -25,7 +25,6 @@ mod types;
 pub use client::ClpDbClient;
 pub use client::ClpDbConnection;
 pub use client::ClpDbTransaction;
-pub use clp_db_macros::SelectList;
 pub use error::Error;
 pub use operations::ArchiveLookup;
 pub use operations::ArchiveManagement;
