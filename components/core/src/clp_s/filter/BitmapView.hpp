@@ -212,7 +212,8 @@ public:
      * Performs an in-place bitwise AND with another bitmap.
      *
      * @param other The bitmap to AND with. Must have the same number of bits as this bitmap. It
-     * may view the same storage as this bitmap.
+     * may view the same storage as this bitmap, but only if both views have the same starting
+     * address.
      * @return A void result on success, or an error code indicating the failure:
      * - std::errc::invalid_argument if `other` has a different number of bits than this bitmap.
      */
@@ -234,7 +235,8 @@ public:
      * Performs an in-place bitwise OR with another bitmap.
      *
      * @param other The bitmap to OR with. Must have the same number of bits as this bitmap. It
-     * may view the same storage as this bitmap.
+     * may view the same storage as this bitmap, but only if both views have the same starting
+     * address.
      * @return A void result on success, or an error code indicating the failure:
      * - std::errc::invalid_argument if `other` has a different number of bits than this bitmap.
      */
@@ -318,7 +320,7 @@ private:
      * - Forwards `bit_visitor`'s return values on failure.
      */
     template <bool visit_set>
-    [[nodiscard]] auto visit_bits(BitVisitorReq auto bit_visitor)
+    [[nodiscard]] auto visit_bits(BitVisitorReq auto& bit_visitor)
             -> ystdlib::error_handling::Result<void> {
         auto const components{m_bitmap_span};
         auto const last_component_idx{m_bitmap_span.size() - 1};
@@ -373,7 +375,9 @@ private:
         for (auto remaining{candidates}; 0 != remaining;
              remaining = static_cast<BitmapComponentType>(remaining & (remaining - 1)))
         {
-            auto const bit_offset{static_cast<size_t>(std::countr_zero(remaining))};
+            auto const bit_offset{static_cast<size_t>(
+                    std::countr_zero(std::make_unsigned_t<BitmapComponentType>(remaining))
+            )};
             auto const bit_mask{static_cast<BitmapComponentType>(
                     remaining & (BitmapComponentType{} - remaining)
             )};
