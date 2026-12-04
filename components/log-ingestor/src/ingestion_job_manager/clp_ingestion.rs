@@ -134,10 +134,10 @@ impl ClpIngestionJobContext {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * Forwards [`ClpIngestionState::get_job_status`]'s return values on failure.
-    /// * Forwards [`ClpIngestionState::end`]'s return values on failure.
+    /// * [`ClpIngestionState::get_job_status`]'s errors.
+    /// * [`ClpIngestionState::end`]'s errors.
     pub async fn shutdown(self) -> anyhow::Result<TerminalStatus> {
         self.listener.shutdown_and_join().await;
         if ClpIngestionJobStatus::Failed == self.ingestion_state.get_job_status().await? {
@@ -175,13 +175,12 @@ impl ClpDbIngestionConnector {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * Forwards [`clp_rust_utils::database::mysql::create_clp_db_mysql_pool`]'s return values on
-    ///   failure.
-    /// * Forwards [`Self::create_tables`]'s return values on failure.
-    /// * Forwards [`Self::get_unfinished_compression_jobs`]'s return values on failure.
-    /// * Forwards [`Self::load_ingestion_jobs`]'s return values on failure.
+    /// * [`clp_rust_utils::database::mysql::create_clp_db_mysql_pool`]'s errors.
+    /// * [`Self::create_tables`]'s errors.
+    /// * [`Self::get_unfinished_compression_jobs`]'s errors.
+    /// * [`Self::load_ingestion_jobs`]'s errors.
     ///
     /// # Panics
     ///
@@ -235,13 +234,13 @@ impl ClpDbIngestionConnector {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * Forwards [`sqlx::Pool::begin`]'s return values on failure.
-    /// * Forwards [`sqlx::query::Query::execute`]'s return values on failure.
-    /// * Forwards [`sqlx::Transaction::commit`]'s return values on failure.
-    /// * Forwards [`serde_json::to_string`]'s return values on failure.
-    /// * Forwards [`Self::create_clp_ingestion_context`]'s return values on failure.
+    /// * [`sqlx::Pool::begin`]'s errors.
+    /// * [`serde_json::to_string`]'s errors.
+    /// * [`sqlx::query::Query::execute`]'s errors.
+    /// * [`sqlx::Transaction::commit`]'s errors.
+    /// * [`Self::create_clp_ingestion_context`]'s errors.
     pub async fn create_ingestion_job(
         &self,
         config: S3IngestionJobConfig,
@@ -282,9 +281,9 @@ impl ClpDbIngestionConnector {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * Forwards [`sqlx::query::Query::fetch_optional`]'s return values on failure.
+    /// * [`sqlx::query::QueryScalar::fetch_optional`]'s errors.
     pub async fn get_job_status(
         &self,
         job_id: IngestionJobId,
@@ -312,9 +311,9 @@ impl ClpDbIngestionConnector {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * Forwards [`update_job_status`]'s return values on failure.
+    /// * [`update_job_status`]'s errors.
     pub async fn try_fail(&self, job_id: IngestionJobId, error_msg: String) -> anyhow::Result<()> {
         update_job_status(
             self.db_pool.clone(),
@@ -337,10 +336,10 @@ impl ClpDbIngestionConnector {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * Forwards [`sqlx::query::Query::fetch_all`]'s return values on failure when failing to
-    ///   fetch already-submitted compression jobs.
+    /// * [`sqlx::query::QueryAs::fetch_all`]'s errors, when failing to fetch already-submitted
+    ///   compression jobs.
     async fn get_unfinished_compression_jobs(
         &self,
     ) -> anyhow::Result<Vec<ClpCompressionJobContext>> {
@@ -379,9 +378,9 @@ impl ClpDbIngestionConnector {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * Forwards [`sqlx::query::Query::execute`]'s return values on failure if:
+    /// * [`sqlx::query::Query::execute`]'s errors, if:
     ///   * [`INGESTION_JOB_TABLE_NAME`] table creation query execution fails.
     ///   * [`INGESTION_JOB_S3_SCANNER_STATE_TABLE_NAME`] table creation query execution fails.
     ///   * [`INGESTED_S3_OBJECT_METADATA_TABLE_NAME`] table creation query execution fails.
@@ -410,9 +409,9 @@ impl ClpDbIngestionConnector {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * Forwards [`Listener::spawn`]'s return values on failure.
+    /// * [`Listener::spawn`]'s errors.
     fn create_clp_ingestion_context(
         &self,
         job_id: IngestionJobId,
@@ -468,10 +467,9 @@ impl ClpDbIngestionConnector {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * Forwards [`sqlx::query::Query::fetch_all`]'s return values on failure when fetching job
-    ///   metadata.
+    /// * [`sqlx::query::QueryAs::fetch_all`]'s errors, when fetching job metadata.
     async fn load_ingestion_jobs(
         &self,
     ) -> anyhow::Result<(Vec<ClpIngestionJobContext>, Vec<ClpIngestionJobContext>)> {
@@ -622,11 +620,12 @@ impl ClpDbIngestionConnector {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * [`anyhow::Error`] if the query fails to fetch the last ingested key for the given S3
-    ///   scanner job.
-    /// * [`anyhow::Error`] if the last ingested key fetched from CLP DB is an empty string.
+    /// * [`sqlx::query::QueryScalar::fetch_one`]'s errors, replaced by a new error, if the query
+    ///   fails to fetch the last ingested key for the given S3 scanner job.
+    /// * [`NonEmptyString::new`]'s errors, replaced by a new error, if the last ingested key
+    ///   fetched from CLP DB is an empty string.
     async fn update_start_after(
         &self,
         job_id: IngestionJobId,
@@ -706,9 +705,9 @@ impl ClpIngestionState {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * Forwards [`sqlx::query::Query::fetch_one`]'s return values on failure.
+    /// * [`sqlx::query::QueryScalar::fetch_one`]'s errors.
     pub async fn get_job_status(&self) -> anyhow::Result<ClpIngestionJobStatus> {
         const QUERY: &str = formatcp!(
             r"SELECT `status` FROM `{table}` WHERE `id` = ?;",
@@ -733,9 +732,9 @@ impl ClpIngestionState {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * Forwards [`sqlx::query::Query::fetch_all`]'s return values on failure.
+    /// * [`sqlx::query::QueryAs::fetch_all`]'s errors.
     pub async fn get_buffered_object_metadata(
         &self,
     ) -> anyhow::Result<Vec<CompressionBufferEntry>> {
@@ -762,9 +761,9 @@ impl ClpIngestionState {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * Forwards [`sqlx::query::Query::execute`]'s return values on failure.
+    /// * [`sqlx::query::Query::execute`]'s errors.
     ///
     /// # Panics
     ///
@@ -838,11 +837,14 @@ impl ClpIngestionState {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Returned directly
     ///
     /// * [`anyhow::Error`] if the job is not in the running state.
-    /// * Forwards [`sqlx::query::Query::fetch_one`]'s return values on failure.
-    /// * Forwards [`sqlx::Transaction::commit`]'s return values on failure.
+    ///
+    /// ## Forwarded from calls
+    ///
+    /// * [`sqlx::query::QueryScalar::fetch_one`]'s errors.
+    /// * [`sqlx::Transaction::commit`]'s errors.
     async fn check_job_status_and_commit(
         &self,
         mut tx: sqlx::Transaction<'_, sqlx::MySql>,
@@ -878,11 +880,11 @@ impl ClpIngestionState {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * Forwards [`Self::ingest_s3_object_metadata`]'s return values on failure.
-    /// * Forwards [`Self::check_job_status_and_commit`]'s return values on failure.
-    /// * Forwards [`mpsc::Sender::send`]'s return values on failure.
+    /// * [`Self::ingest_s3_object_metadata`]'s errors.
+    /// * [`Self::check_job_status_and_commit`]'s errors.
+    /// * [`mpsc::Sender::send`]'s errors.
     async fn ingest_and_send(
         &self,
         mut tx: sqlx::Transaction<'_, sqlx::MySql>,
@@ -921,7 +923,9 @@ impl IngestionJobState for ClpIngestionState {
     ///
     /// # Errors
     ///
-    /// * Forwards [`update_job_status`]'s return values on failure.
+    /// ## Forwarded from calls
+    ///
+    /// * [`update_job_status`]'s errors.
     async fn start(&self) -> anyhow::Result<()> {
         update_job_status(
             self.db_pool.clone(),
@@ -939,7 +943,9 @@ impl IngestionJobState for ClpIngestionState {
     ///
     /// # Errors
     ///
-    /// * Forwards [`update_job_status`]'s return values on failure.
+    /// ## Forwarded from calls
+    ///
+    /// * [`update_job_status`]'s errors.
     async fn end(&self) -> anyhow::Result<()> {
         update_job_status(
             self.db_pool.clone(),
@@ -954,10 +960,6 @@ impl IngestionJobState for ClpIngestionState {
     ///
     /// This method is idempotent. It returns success if the underlying job is already in the failed
     /// state. The previous error message will not be overwritten.
-    ///
-    /// # Errors
-    ///
-    /// * Forwards [`update_job_status`]'s return values on failure.
     async fn fail(&self, msg: String) {
         match update_job_status(
             self.db_pool.clone(),
@@ -984,12 +986,17 @@ impl IngestionJobState for ClpIngestionState {
 impl S3ScannerState for ClpIngestionState {
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Returned directly
     ///
-    /// * Forwards [`sqlx::Pool::begin`]'s return values on failure.
-    /// * Forwards [`sqlx::query::Query::execute`]'s return values on failure when updating the last
-    ///   ingested key for the S3 scanner state.
-    /// * Forwards [`Self::ingest_and_send`]'s return values on failure.
+    /// * [`anyhow::Error`] if the job has no S3 scanner state row to update the last ingested key
+    ///   in.
+    ///
+    /// ## Forwarded from calls
+    ///
+    /// * [`sqlx::Pool::begin`]'s errors.
+    /// * [`sqlx::query::Query::execute`]'s errors, when updating the last ingested key for the S3
+    ///   scanner state.
+    /// * [`Self::ingest_and_send`]'s errors.
     async fn ingest(
         &self,
         objects: Vec<ObjectMetadata>,
@@ -1027,10 +1034,10 @@ impl S3ScannerState for ClpIngestionState {
 impl SqsListenerState for ClpIngestionState {
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * Forwards [`sqlx::Pool::begin`]'s return values on failure.
-    /// * Forwards [`Self::ingest_and_send`]'s return values on failure.
+    /// * [`sqlx::Pool::begin`]'s errors.
+    /// * [`Self::ingest_and_send`]'s errors.
     async fn ingest(&self, objects: Vec<ObjectMetadata>) -> anyhow::Result<()> {
         self.ingest_and_send(self.db_pool.begin().await?, objects)
             .await
@@ -1066,15 +1073,19 @@ impl ClpCompressionState {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Returned directly
     ///
-    /// * [`anyhow::Error`] if the submitted compression job ID overflows.
     /// * [`anyhow::Error`] if one or more object metadata rows fail to be updated in the DB.
-    /// * Forwards [`clp_rust_utils::serde::ZstdMsgpack::serialize`]'s return values on failure.
-    /// * Forwards [`sqlx::query::Query::execute`]'s return values on failure.
-    /// * Forwards [`sqlx::Connection::begin`]'s return values on failure.
-    /// * Forwards [`sqlx::Transaction::commit`]'s return values on failure.
-    /// * Forwards [`run_read_committed_tx`]'s return values on failure.
+    ///
+    /// ## Forwarded from calls
+    ///
+    /// * [`run_read_committed_tx`]'s errors.
+    /// * [`sqlx::Connection::begin`]'s errors.
+    /// * [`clp_rust_utils::serde::ZstdMsgpack::serialize`]'s errors.
+    /// * [`sqlx::query::Query::execute`]'s errors.
+    /// * [`CompressionJobId::try_from`]'s errors, replaced by a new error, if the submitted
+    ///   compression job ID overflows.
+    /// * [`sqlx::Transaction::commit`]'s errors.
     ///
     /// # Panics
     ///
@@ -1163,13 +1174,16 @@ impl ClpCompressionState {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Returned directly
     ///
     /// * [`anyhow::Error`] if one or more object metadata rows fail to be updated in the DB.
-    /// * Forwards [`Self::wait_for_compression_result`]'s return values.
-    /// * Forwards [`sqlx::Pool::begin`]'s return values on failure.
-    /// * Forwards [`sqlx::query::Query::execute`]'s return values on failure.
-    /// * Forwards [`sqlx::Transaction::commit`]'s return values on failure.
+    ///
+    /// ## Forwarded from calls
+    ///
+    /// * [`Self::wait_for_compression_result`]'s errors.
+    /// * [`sqlx::Pool::begin`]'s errors.
+    /// * [`sqlx::query::Query::execute`]'s errors.
+    /// * [`sqlx::Transaction::commit`]'s errors.
     ///
     /// # Panics
     ///
@@ -1248,10 +1262,11 @@ impl ClpCompressionState {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * [`anyhow::Error`] if the fetched status is unknown.
-    /// * Forwards [`sqlx::query::Query::fetch_one`]'s return values on failure.
+    /// * [`sqlx::query::QueryAs::fetch_one`]'s errors.
+    /// * [`CompressionJobStatus::try_from`]'s errors, replaced by a new error, if the fetched
+    ///   status is unknown.
     async fn wait_for_compression_result(
         &self,
         id: CompressionJobId,
@@ -1447,15 +1462,18 @@ CREATE TABLE IF NOT EXISTS `{table}` (
 ///
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Returned directly
 ///
-/// * [`anyhow::Error`] if the ingestion job is not found in the database.
 /// * [`anyhow::Error`] if the status transition is invalid (as indicated by
 ///   [`ClpIngestionJobStatus::is_valid_transition`]).
-/// * Forwards [`sqlx::Pool::begin`]'s return values on failure.
-/// * Forwards [`sqlx::query::Query::fetch_one`]'s return values on failure.
-/// * Forwards [`sqlx::query::Query::execute`]'s return values on failure.
-/// * Forwards [`sqlx::Transaction::commit`]'s return values on failure.
+///
+/// ## Forwarded from calls
+///
+/// * [`sqlx::Pool::begin`]'s errors.
+/// * [`sqlx::query::QueryScalar::fetch_one`]'s errors, with [`sqlx::Error::RowNotFound`] replaced
+///   by a new error if the ingestion job is not found in the database.
+/// * [`sqlx::query::Query::execute`]'s errors.
+/// * [`sqlx::Transaction::commit`]'s errors.
 async fn update_job_status(
     db_pool: MySqlPool,
     job_id: IngestionJobId,
@@ -1535,11 +1553,11 @@ async fn update_job_status(
 ///
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Forwarded from calls
 ///
-/// * Forwards [`sqlx::Pool::acquire`]'s return values on failure.
-/// * Forwards [`sqlx::query::Query::execute`]'s return values on failure.
-/// * Forwards `tx`'s return values on failure.
+/// * [`sqlx::Pool::acquire`]'s errors.
+/// * [`sqlx::query::Query::execute`]'s errors.
+/// * `tx`'s errors.
 async fn run_read_committed_tx<ReturnType, TransactionType>(
     pool: MySqlPool,
     tx: TransactionType,

@@ -18,11 +18,17 @@ use crate::error::ClientError;
 ///
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Returned directly
 ///
-/// * [`ClientError`] if the job doesn't exist. The error is supplied by `job_not_found`.
-/// * Forwards `read_status`'s return values on failure.
-/// * Forwards `evaluate_status`'s return values on failure.
+/// * [`ClientError`] returned from `job_not_found` if the job doesn't exist.
+///
+/// ## Forwarded from calls
+///
+/// * `read_status`'s errors.
+///
+/// ## Forwarded from values
+///
+/// * The errors of the [`ControlFlow::Break`] that `evaluate_status` returns to stop polling.
 ///
 /// # Cancel safety
 ///
@@ -40,6 +46,8 @@ pub async fn wait_for_status(
             return Err(job_not_found());
         };
         if let ControlFlow::Break(result) = evaluate_status(status) {
+            // yscope-linter: allow(errors-doc-opaque): `result` is the `Result` that
+            // `evaluate_status` breaks with, whose errors are documented
             return result.map(|()| status);
         }
         tokio::time::sleep(backoff.next_delay()).await;

@@ -33,7 +33,7 @@ pub trait ArchiveLookup {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Returned directly
     ///
     /// * [`Error::Sqlx`] if a statement fails or a row can't be decoded.
     async fn find_archives_for_query(
@@ -56,7 +56,7 @@ pub trait ArchiveLookup {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Returned directly
     ///
     /// * [`Error::Sqlx`] if a statement fails or a row can't be decoded.
     async fn find_archives_by_time_range(
@@ -78,7 +78,7 @@ pub trait ArchiveLookup {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Returned directly
     ///
     /// * [`Error::Sqlx`] if a statement fails or a row can't be decoded.
     async fn find_archives_by_ids(
@@ -101,7 +101,7 @@ pub trait ArchiveLookup {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Returned directly
     ///
     /// * [`Error::AmbiguousArchiveUuid`] if more than one archive of the dataset has the same UUID.
     /// * [`Error::Sqlx`] if a statement fails or a row can't be decoded.
@@ -130,7 +130,7 @@ pub trait ArchiveManagement {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Returned directly
     ///
     /// * [`Error::Sqlx`] if a statement fails or a row can't be decoded.
     async fn insert_archives(
@@ -155,7 +155,7 @@ pub trait ArchiveManagement {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Returned directly
     ///
     /// * [`Error::Sqlx`] if a statement fails or a row can't be decoded.
     async fn delete_archives(&mut self, ids: &[ArchiveId]) -> Result<Vec<ArchiveId>, Error>;

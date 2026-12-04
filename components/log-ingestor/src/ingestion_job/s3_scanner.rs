@@ -157,9 +157,9 @@ impl<S3ClientManager: AwsClientManagerType<Client>, State: IngestionJobState + S
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from values
     ///
-    /// * Forwards [`Self::scan_until_exhausted`]'s return values on failure.
+    /// * The scan result's errors, which are [`Self::scan_until_exhausted`]'s errors.
     pub async fn run(mut self, cancel_token: CancellationToken) -> Result<()> {
         loop {
             select! {
@@ -170,6 +170,8 @@ impl<S3ClientManager: AwsClientManagerType<Client>, State: IngestionJobState + S
 
                 // Scanner execution
                 result = self.scan_until_exhausted() => {
+                    // yscope-linter: allow(errors-doc-opaque): `result` is the output of the arm's
+                    // `Self::scan_until_exhausted` future, whose errors are documented
                     result?;
                 }
             }
@@ -194,10 +196,11 @@ impl<S3ClientManager: AwsClientManagerType<Client>, State: IngestionJobState + S
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * Forwards [`AwsClientManagerType::get`]'s return values on failure.
-    /// * Forwards [`scan_prefix`]'s return values on failure.
+    /// * [`AwsClientManagerType::get`]'s errors.
+    /// * [`scan_prefix`]'s errors.
+    /// * [`S3ScannerState::ingest`]'s errors.
     pub async fn scan_until_exhausted(&mut self) -> Result<()> {
         let client = self.s3_client_manager.get().await?;
         let state = self.state.clone();

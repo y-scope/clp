@@ -75,10 +75,11 @@ pub(super) fn clp_binary_path(clp_home: &Path, binary: &str) -> PathBuf {
 ///
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Forwarded from calls
 ///
-/// * `auth` relies on the default AWS SDK credential provider chain, but the chain has no provider.
-/// * Forwards [`ProvideCredentials::provide_credentials`]'s return values on failure.
+/// * [`aws_config::SdkConfig::credentials_provider`]'s errors, which stand for its `None` case:
+///   `auth` relies on the default AWS SDK credential provider chain, but the chain has no provider.
+/// * [`ProvideCredentials::provide_credentials`]'s errors.
 pub(super) fn s3_credential_env(
     runtime: &tokio::runtime::Handle,
     region: &str,
@@ -149,11 +150,10 @@ pub(super) fn build_s3_client(
 ///
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Forwarded from calls
 ///
-/// * Forwards [`aws_sdk_s3::primitives::ByteStream::from_path`]'s return values on failure.
-/// * Forwards [`aws_sdk_s3::operation::put_object::builders::PutObjectFluentBuilder::send`]'s
-///   return values on failure.
+/// * [`aws_sdk_s3::primitives::ByteStream::from_path`]'s errors.
+/// * [`aws_sdk_s3::operation::put_object::builders::PutObjectFluentBuilder::send`]'s errors.
 pub(super) async fn upload_file_to_s3(
     client: &aws_sdk_s3::Client,
     bucket: &str,
@@ -182,9 +182,9 @@ pub(super) async fn upload_file_to_s3(
 ///
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Forwarded from calls
 ///
-/// * Forwards [`std::env::var`]'s return values if either variable is unset or not valid Unicode.
+/// * [`std::env::var`]'s errors, if either variable is unset or not valid Unicode.
 pub(super) fn db_credentials_from_env() -> anyhow::Result<credentials::Database> {
     const CLP_DB_USER_ENV_VAR: &str = "CLP_DB_USER";
     const CLP_DB_PASS_ENV_VAR: &str = "CLP_DB_PASS";

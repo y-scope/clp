@@ -37,12 +37,16 @@ impl WebuiClient {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Returned directly
     ///
-    /// * [`ClientError::TaskJoin`] if the task listing the directory panics.
-    /// * Forwards [`Self::check_logs_input_access`]'s return values on failure.
-    /// * Forwards [`LogsInputMountPoint::resolve`]'s return values on failure.
-    /// * Forwards [`LogsInputMountPoint::list`]'s return values on failure.
+    /// * [`tokio::task::JoinError`] if the task listing the directory panics, converted into
+    ///   [`ClientError::TaskJoin`].
+    ///
+    /// ## Forwarded from calls
+    ///
+    /// * [`Self::check_logs_input_access`]'s errors.
+    /// * [`LogsInputMountPoint::resolve`]'s errors.
+    /// * [`LogsInputMountPoint::list`]'s errors.
     pub async fn list_logs_input_entries(
         &self,
         path: LogsInputPath,
@@ -70,10 +74,10 @@ impl WebuiClient {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Returned directly
     ///
     /// * [`ClientError::InvalidInput`] if:
-    ///   * the package's storage engine isn't clp-s.
+    ///   * the package's storage engine isn't clp-s; or
     ///   * the package's logs input isn't on the filesystem.
     pub(super) fn check_logs_input_access(&self, operation: &str) -> Result<(), ClientError> {
         if self.config.package.storage_engine != StorageEngine::ClpS {

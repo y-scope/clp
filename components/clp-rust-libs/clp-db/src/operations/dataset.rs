@@ -22,7 +22,7 @@ pub trait DatasetLookup {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Returned directly
     ///
     /// * [`Error::Sqlx`] if a statement fails or a row can't be decoded.
     async fn get_datasets(&mut self) -> Result<Vec<Dataset>, Error>;
@@ -37,7 +37,7 @@ pub trait DatasetLookup {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Returned directly
     ///
     /// * [`Error::Sqlx`] if a statement fails or a row can't be decoded.
     async fn get_dataset_by_name(&mut self, name: &DatasetName) -> Result<Option<Dataset>, Error>;
@@ -53,7 +53,7 @@ pub trait DatasetLookup {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Returned directly
     ///
     /// * [`Error::Sqlx`] if a statement fails or a row can't be decoded.
     async fn get_dataset_ids_by_names(
@@ -81,7 +81,7 @@ pub trait DatasetManagement {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Returned directly
     ///
     /// * [`Error::DatasetDeleted`] if a dataset with `dataset`'s name is marked as deleted: its
     ///   name can't be reused.
@@ -103,7 +103,7 @@ pub trait DatasetManagement {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Returned directly
     ///
     /// * [`Error::DatasetNotFound`] if no dataset is named `name`.
     /// * [`Error::Sqlx`] if a statement fails or a row can't be decoded.
@@ -132,7 +132,7 @@ pub trait DatasetLocking {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Returned directly
     ///
     /// * [`Error::Sqlx`] if a statement fails or a row can't be decoded.
     async fn lock_datasets_by_names(
@@ -152,7 +152,7 @@ pub trait DatasetLocking {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Returned directly
     ///
     /// * [`Error::DatasetNotFound`] if no dataset has `id`.
     /// * [`Error::DatasetDeleted`] if the dataset is marked as deleted.

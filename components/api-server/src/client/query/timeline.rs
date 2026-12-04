@@ -21,20 +21,33 @@ impl Client {
     ///
     /// # Returns
     ///
-    /// A stream of [`Bucket`] values in ascending timestamp order on success.
+    /// A stream of [`Bucket`] values in ascending timestamp order on success. Each item in the
+    /// stream is a [`Result`] that:
+    ///
+    /// ## Returns
+    ///
+    /// The bucket on success.
+    ///
+    /// ## Errors
+    ///
+    /// ### Forwarded from calls
+    ///
+    /// * [`mongodb::Collection::find`]'s errors, if querying buckets fails.
+    /// * [`futures::TryStreamExt::try_next`]'s errors, if reading buckets fails.
+    /// * [`Bucket::try_from_committed_document`]'s errors, as [`ClientError::Timeline`].
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Returned directly
     ///
     /// * [`ClientError::InvalidInput`] if the query job has no timeline configuration.
     /// * [`ClientError::TimelineNotCommitted`] if the timeline's commit marker is absent.
-    /// * Forwards [`Self::get_job_config`]'s return values on failure.
-    /// * Forwards [`Self::wait_for_query_success`]'s return values on failure.
-    /// * Forwards [`mongodb::Collection::find_one`]'s return values on failure.
     ///
-    /// When consumed, the stream yields [`ClientError::Mongo`] if querying or reading buckets
-    /// fails, and [`ClientError::Timeline`] if [`Bucket::try_from_committed_document`] fails.
+    /// ## Forwarded from calls
+    ///
+    /// * [`Self::get_job_config`]'s errors.
+    /// * [`Self::wait_for_query_success`]'s errors.
+    /// * [`mongodb::Collection::find_one`]'s errors.
     ///
     /// # Panics
     ///

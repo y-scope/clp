@@ -18,9 +18,9 @@ use crate::job_handle::JobPlan;
 ///
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Forwarded from calls
 ///
-/// * Forwards `build_extract_task_graph`'s return values on failure.
+/// * [`build_extract_task_graph`]'s errors.
 pub fn plan(
     job_id: QueryJobId,
     extract_job_config: ExtractJobConfig,

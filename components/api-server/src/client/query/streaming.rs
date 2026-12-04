@@ -38,10 +38,10 @@ impl Client {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * Forwards [`ResultListener::open_session`]'s return values on failure.
-    /// * Forwards [`Client::submit_query`]'s return values on failure.
+    /// * [`ResultListener::open_session`]'s errors.
+    /// * [`Client::submit_query`]'s errors.
     ///
     /// # Cancel safety
     ///
@@ -133,9 +133,9 @@ fn encode_streaming_query_events(
 ///
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Forwarded from calls
 ///
-/// * Forwards [`encode_event`]'s return values on failure.
+/// * [`encode_event`]'s errors.
 fn encode_session_event(
     query_job_id: u64,
     event: SessionEvent<Bytes>,

@@ -27,9 +27,9 @@ impl TerminationSignals {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * Forwards [`tokio::signal::unix::signal`]'s return values on failure.
+    /// * [`tokio::signal::unix::signal`]'s errors.
     pub fn listen() -> anyhow::Result<Self> {
         use tokio::signal::unix::SignalKind;
         use tokio::signal::unix::signal;
@@ -95,9 +95,9 @@ pub fn set_up_logging(target: &str, is_verbose: bool) {
 ///
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Forwarded from calls
 ///
-/// * Forwards [`tokio::runtime::Builder::build`]'s return values on failure.
+/// * [`tokio::runtime::Builder::build`]'s errors.
 pub fn run_on_runtime<FutureType: Future>(
     future: FutureType,
 ) -> anyhow::Result<FutureType::Output> {
@@ -123,12 +123,16 @@ pub fn run_on_runtime<FutureType: Future>(
 ///
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Returned directly
 ///
-/// * [`anyhow::Error`] if:
-///   * An environment variable that the resolution needs isn't set.
-///   * The path on the host is still relative once it's joined onto `CLP_PWD_HOST`.
-/// * Forwards [`resolve_host_path`]'s return values on failure.
+/// * [`anyhow::Error`] if the path on the host is still relative once it's joined onto
+///   `CLP_PWD_HOST`.
+///
+/// ## Forwarded from calls
+///
+/// * [`std::env::var_os`]'s errors, which stand for its `None` case: an environment variable that
+///   the resolution needs isn't set.
+/// * [`resolve_host_path`]'s errors.
 pub fn resolve_config_path(host_config_path: Option<PathBuf>) -> anyhow::Result<PathBuf> {
     use std::env::var_os;
 
@@ -180,7 +184,7 @@ const MAX_NUM_SYMLINKS_FOLLOWED: usize = 40;
 ///
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Returned directly
 ///
 /// * [`anyhow::Error`] if the path has more than [`MAX_NUM_SYMLINKS_FOLLOWED`] symlinks to follow
 ///   (e.g., in a symlink loop).

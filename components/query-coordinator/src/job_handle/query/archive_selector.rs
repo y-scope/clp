@@ -68,11 +68,11 @@ impl<'context_lifetime> ArchiveSelector<'context_lifetime> {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * Forwards [`Self::deduplicate_and_validate_requested_datasets`]'s return values on failure.
-    /// * Forwards [`ensure_datasets_exist`]'s return values on failure.
-    /// * Forwards [`Self::fetch_archives`]'s return values on failure.
+    /// * [`Self::deduplicate_and_validate_requested_datasets`]'s errors.
+    /// * [`ensure_datasets_exist`]'s errors.
+    /// * [`Self::fetch_archives`]'s errors.
     pub(super) async fn select(
         &self,
         query: &SearchQuery,
@@ -120,7 +120,7 @@ impl<'context_lifetime> ArchiveSelector<'context_lifetime> {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Returned directly
     ///
     /// * [`Error::InvalidJobConfig`] if the number of distinct datasets exceeds
     ///   [`ArchiveSelectionOptions::max_datasets_per_query`].
@@ -151,9 +151,9 @@ impl<'context_lifetime> ArchiveSelector<'context_lifetime> {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * Forwards [`sqlx::query::QueryAs::fetch_all`]'s return values on failure.
+    /// * [`sqlx::query::QueryAs::fetch_all`]'s errors.
     async fn fetch_archives(
         &self,
         dataset: &DatasetName,
