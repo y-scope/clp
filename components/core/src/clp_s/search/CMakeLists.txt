@@ -42,6 +42,7 @@ if(CLP_BUILD_CLP_S_SEARCH)
                 clp_s_search
                 PUBLIC
                 absl::flat_hash_map
+                absl::flat_hash_set
                 clp_s::archive_reader
                 clp_s::filter
                 clp_s::search::ast
