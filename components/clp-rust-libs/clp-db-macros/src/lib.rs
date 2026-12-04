@@ -47,11 +47,15 @@ pub fn derive_select_list(input: TokenStream) -> TokenStream {
 ///
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Returned directly
 ///
-/// * [`syn::Error`] if the input isn't a struct with named fields.
-/// * Forwards [`reject_unsupported_struct_attributes`]'s return values on failure.
-/// * Forwards [`column_name`]'s return values on failure.
+/// * [`syn::Error`] returned from [`syn::Error::new_spanned`] if the input isn't a struct with
+///   named fields.
+///
+/// ## Forwarded from calls
+///
+/// * [`reject_unsupported_struct_attributes`]'s errors.
+/// * [`column_name`]'s errors.
 fn expand_select_list(input: &DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
     let Data::Struct(DataStruct {
         fields: Fields::Named(FieldsNamed { named, .. }),
@@ -85,10 +89,14 @@ fn expand_select_list(input: &DeriveInput) -> syn::Result<proc_macro2::TokenStre
 ///
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Returned directly
 ///
 /// * [`syn::Error`] if an attribute is `#[sqlx(rename_all = "...")]`.
-/// * Forwards [`Attribute::parse_nested_meta`]'s return values on failure.
+///
+/// ## Forwarded from calls
+///
+/// * [`syn::Attribute::parse_nested_meta`]'s errors.
+/// * [`skip_nested_meta_arguments`]'s errors.
 fn reject_unsupported_struct_attributes(attrs: &[Attribute]) -> syn::Result<()> {
     for attr in attrs.iter().filter(|attr| attr.path().is_ident("sqlx")) {
         attr.parse_nested_meta(|meta| {
@@ -110,10 +118,16 @@ fn reject_unsupported_struct_attributes(attrs: &[Attribute]) -> syn::Result<()> 
 ///
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Returned directly
 ///
 /// * [`syn::Error`] if the field has `#[sqlx(flatten)]` or `#[sqlx(skip)]`.
-/// * Forwards [`Attribute::parse_nested_meta`]'s return values on failure.
+///
+/// ## Forwarded from calls
+///
+/// * [`syn::Attribute::parse_nested_meta`]'s errors.
+/// * [`syn::meta::ParseNestedMeta::value`]'s errors.
+/// * [`syn::parse::ParseBuffer::parse`]'s errors.
+/// * [`skip_nested_meta_arguments`]'s errors.
 ///
 /// # Panics
 ///
@@ -154,10 +168,10 @@ fn column_name(field: &Field) -> syn::Result<String> {
 ///
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Forwarded from calls
 ///
-/// * Forwards [`ParseNestedMeta::value`]'s return values on failure.
-/// * Forwards [`syn::parse::ParseBuffer::parse`]'s return values on failure.
+/// * [`syn::meta::ParseNestedMeta::value`]'s errors.
+/// * [`syn::parse::ParseBuffer::parse`]'s errors.
 fn skip_nested_meta_arguments(meta: &ParseNestedMeta) -> syn::Result<()> {
     if meta.input.peek(Token![=]) {
         meta.value()?.parse::<LitStr>()?;
