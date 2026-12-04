@@ -44,9 +44,9 @@ impl ClpDbClient {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * Forwards [`sqlx::query::Query::execute`]'s return values on failure.
+    /// * [`sqlx::query::Query::execute`]'s errors.
     pub async fn create_tables(&self) -> Result<(), Error> {
         for statement in [
             create_datasets_table_statement(&self.inner.tables),
@@ -65,9 +65,9 @@ impl ClpDbClient {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * Forwards [`sqlx::Pool::acquire`]'s return values on failure.
+    /// * [`sqlx::Pool::acquire`]'s errors.
     pub async fn acquire(&self) -> Result<ClpDbConnection<'_>, Error> {
         Ok(ClpDbConnection {
             tables: &self.inner.tables,
@@ -81,9 +81,9 @@ impl ClpDbClient {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * Forwards [`sqlx::Pool::begin`]'s return values on failure.
+    /// * [`sqlx::Pool::begin`]'s errors.
     pub async fn begin(&self) -> Result<ClpDbTransaction<'_>, Error> {
         Ok(ClpDbTransaction {
             tables: &self.inner.tables,
@@ -129,9 +129,9 @@ impl ClpDbTransaction<'_> {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * Forwards [`sqlx::Transaction::commit`]'s return values on failure.
+    /// * [`sqlx::Transaction::commit`]'s errors.
     pub async fn commit(self) -> Result<(), Error> {
         Ok(self.transaction.commit().await?)
     }
@@ -140,9 +140,9 @@ impl ClpDbTransaction<'_> {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * Forwards [`sqlx::Transaction::rollback`]'s return values on failure.
+    /// * [`sqlx::Transaction::rollback`]'s errors.
     pub async fn rollback(self) -> Result<(), Error> {
         Ok(self.transaction.rollback().await?)
     }

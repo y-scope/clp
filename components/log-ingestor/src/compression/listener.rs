@@ -37,7 +37,7 @@ impl Listener {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Returned directly
     ///
     /// * [`anyhow::Error`] if `channel_capacity` is 0, since [`mpsc::channel`] requires a positive
     ///   capacity.
@@ -130,10 +130,10 @@ impl<Submitter: BufferSubmitter + Send + 'static> ListenerTask<Submitter> {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * Forwards [`Buffer::add`]'s return values on failure.
-    /// * Forwards [`Buffer::submit`]'s return values on failure.
+    /// * [`Buffer::add`]'s errors.
+    /// * [`Buffer::submit`]'s errors.
     pub async fn run(mut self, cancel_token: CancellationToken) -> Result<()> {
         // To avoid reallocating the timer on every reset, we preallocate and pin it. A boolean flag
         // is used to track whether the timer is active, which defaults to false since the buffer is

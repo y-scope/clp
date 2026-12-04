@@ -24,13 +24,17 @@ pub trait Source {
 
     /// Checks an entry and extracts its path and size for partitioning.
     ///
+    /// # Parameters
+    ///
+    /// * `entry` - The discovered file or S3 object to check.
+    ///
     /// # Returns
     ///
     /// The entry's path or object key and its size in bytes on success.
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Returned directly
     ///
     /// * [`Error::S3BucketMismatch`] if an S3 object's bucket differs from the configured bucket.
     /// * [`Error::S3KeyPrefixMismatch`] if an S3 object's key lacks the configured prefix.
@@ -92,9 +96,9 @@ impl<SourceType: Source> CompressionInputBuilder<SourceType> {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * Forwards [`Source::prepare_entry`]'s return values on failure.
+    /// * [`Source::prepare_entry`]'s errors.
     pub fn add(&mut self, entry: SourceType::Entry) -> Result<(), Error> {
         let input = self.source.prepare_entry(entry)?;
         let file = FileMetadata::new(input.path, input.size);

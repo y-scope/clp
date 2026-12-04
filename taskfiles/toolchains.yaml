@@ -24,6 +24,10 @@ vars:
   # `nightly-2026-10-31`) to pin it if a nightly regression breaks linting.
   G_RUST_NIGHTLY_TOOLCHAIN: "nightly"
 
+  # The `cargo install` git ref flag selecting the `yscope-linter` revision to install. Set it to
+  # `--rev <commit>` (e.g., `--rev b71cc5e`) to pin it if a linter change breaks linting.
+  G_YSCOPE_LINTER_REF: "--branch main"
+
   # Rust toolchain checksum file
   G_RUST_TOOLCHAIN_CHECKSUM_FILE: "{{.G_BUILD_DIR}}/toolchains-rust.md5"
 
@@ -192,6 +196,8 @@ tasks:
         rustup toolchain install stable
         rustup default stable
         cargo install --locked cargo-nextest
+        cargo install --locked --git https://github.com/y-scope/yscope-linter \
+          {{.G_YSCOPE_LINTER_REF}} yscope-linter
         rustup set auto-self-update disable
 
       # This command must be last

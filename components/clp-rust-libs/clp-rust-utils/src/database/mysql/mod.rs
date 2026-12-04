@@ -55,9 +55,9 @@ where
 ///
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Forwarded from calls
 ///
-/// * Forwards [`sqlx::mysql::MySqlPoolOptions::connect_with`]'s errors on failure.
+/// * [`sqlx::mysql::MySqlPoolOptions::connect_with`]'s errors.
 pub async fn create_clp_db_mysql_pool(
     config: &DatabaseConfig,
     credentials: &DatabaseCredentials,

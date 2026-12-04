@@ -16,7 +16,11 @@ use serde_json::Value;
 ///
 /// # Errors
 ///
-/// Returns an error if Zstandard compression or `MessagePack` conversion fails.
+/// ## Forwarded from calls
+///
+/// * [`str::parse`]'s errors.
+/// * [`ZstdMsgpack::serialize`]'s errors.
+/// * [`ZstdMsgpack::deserialize`]'s errors.
 #[test]
 fn test_clp_io_config_serialization() -> Result<(), Box<dyn Error>> {
     let s3_config = S3Config {

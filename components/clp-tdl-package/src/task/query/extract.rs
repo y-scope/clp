@@ -42,16 +42,16 @@ use crate::task::utils::upload_file_to_s3;
 ///
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Forwarded from calls
 ///
-/// * Forwards [`fs::create_dir_all`]'s return values on failure.
-/// * Forwards [`fs::create_dir`]'s return values on failure.
-/// * Forwards [`run_clp_s_extract`]'s return values on failure.
-/// * Forwards [`reject_unordered_output`]'s return values on failure.
-/// * Forwards [`ChunkBatch::parse`]'s return values on failure.
-/// * Forwards [`prepare_metadata_collection`]'s return values on failure.
-/// * Forwards [`publish_files`]'s return values on failure.
-/// * Forwards [`upsert_metadata`]'s return values on failure.
+/// * [`fs::create_dir_all`]'s errors.
+/// * [`fs::create_dir`]'s errors.
+/// * [`run_clp_s_extract`]'s errors.
+/// * [`reject_unordered_output`]'s errors.
+/// * [`ChunkBatch::parse`]'s errors.
+/// * [`prepare_metadata_collection`]'s errors.
+/// * [`publish_files`]'s errors.
+/// * [`upsert_metadata`]'s errors.
 pub(super) fn extract(
     runtime: &tokio::runtime::Handle,
     clp_home: &Path,
@@ -132,13 +132,22 @@ impl<'staging_path> ChunkBatch<'staging_path> {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Returned directly
     ///
-    /// * [`anyhow::Error`] if:
-    ///   * A path is not the exact path of a file directly under `staging_path`.
-    ///   * A filename does not match the archive UUID and chunk naming format.
-    ///   * The ranges do not form a contiguous sequence of positive-length ranges from index zero.
-    /// * Forwards [`parse_chunk_index`]'s return values on failure.
+    /// * [`anyhow::Error`] if the ranges do not form a contiguous sequence of positive-length
+    ///   ranges from index zero.
+    ///
+    /// ## Forwarded from calls
+    ///
+    /// * [`Option::filter`]'s errors, which stand for its `None` case: a path is not the exact path
+    ///   of a file with a UTF-8 name directly under `staging_path`.
+    /// * [`str::strip_prefix`]'s errors, which stand for its `None` case: a filename does not start
+    ///   with the archive UUID followed by `_`.
+    /// * [`str::strip_suffix`]'s errors, which stand for its `None` case: a filename does not end
+    ///   with `.jsonl`.
+    /// * [`str::split_once`]'s errors, which stand for its `None` case: a filename's chunk range
+    ///   does not contain `_`.
+    /// * [`parse_chunk_index`]'s errors.
     fn parse(
         staging_path: &'staging_path Path,
         archive_uuid: ArchiveUuid,
@@ -226,9 +235,9 @@ impl ChildGuard {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * Forwards [`Child::wait`]'s return values on failure.
+    /// * [`Child::wait`]'s errors.
     ///
     /// # Panics
     ///
@@ -268,10 +277,13 @@ struct ChunkStatsLine {
 ///
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Returned directly
 ///
 /// * [`anyhow::Error`] if the unordered output exists.
-/// * Forwards [`fs::symlink_metadata`]'s return values on failure, except when the file is absent.
+///
+/// ## Forwarded from calls
+///
+/// * [`fs::symlink_metadata`]'s errors, except when the file is absent.
 fn reject_unordered_output(staging_path: &Path) -> anyhow::Result<()> {
     let path = staging_path.join("original");
     match fs::symlink_metadata(&path) {
@@ -287,10 +299,13 @@ fn reject_unordered_output(staging_path: &Path) -> anyhow::Result<()> {
 ///
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Returned directly
 ///
 /// * [`anyhow::Error`] if the index is not written in canonical decimal form.
-/// * Forwards [`str::parse`]'s return values on failure.
+///
+/// ## Forwarded from calls
+///
+/// * [`str::parse`]'s errors.
 fn parse_chunk_index(index: &str, filename: &str) -> anyhow::Result<i64> {
     anyhow::ensure!(
         !index.is_empty()
@@ -307,12 +322,15 @@ fn parse_chunk_index(index: &str, filename: &str) -> anyhow::Result<i64> {
 ///
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Returned directly
 ///
 /// * [`anyhow::Error`] if a staged chunk is not a regular file.
-/// * Forwards [`fs::symlink_metadata`]'s return values on failure.
-/// * Forwards [`fs::rename`]'s return values on failure.
-/// * Forwards [`upload_file_to_s3`]'s return values on failure.
+///
+/// ## Forwarded from calls
+///
+/// * [`fs::symlink_metadata`]'s errors.
+/// * [`fs::rename`]'s errors.
+/// * [`upload_file_to_s3`]'s errors.
 fn publish_files(
     runtime: &tokio::runtime::Handle,
     clp_home: &Path,
@@ -377,10 +395,10 @@ fn publish_files(
 ///
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Forwarded from calls
 ///
-/// * Forwards [`parse_results_cache_uri`]'s return values on failure.
-/// * Forwards [`Client::with_options`]'s return values on failure.
+/// * [`parse_results_cache_uri`]'s errors.
+/// * [`Client::with_options`]'s errors.
 async fn prepare_metadata_collection(
     config: &ResultsCache,
 ) -> anyhow::Result<Collection<Document>> {
@@ -395,9 +413,9 @@ async fn prepare_metadata_collection(
 ///
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Forwarded from calls
 ///
-/// * Forwards [`Client::bulk_write`]'s return values on failure.
+/// * [`Client::bulk_write`]'s errors.
 async fn upsert_metadata(
     collection: &Collection<Document>,
     batch: &ChunkBatch<'_>,
@@ -423,16 +441,19 @@ async fn upsert_metadata(
 ///
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Returned directly
 ///
 /// * [`anyhow::Error`] if:
 ///   * The configured storage engine is not [`StorageEngine::ClpS`].
 ///   * `clp-s` exits unsuccessfully.
-/// * Forwards [`ArchiveDescriptor::resolve`]'s return values on failure.
-/// * Forwards [`Command::spawn`]'s return values on failure.
-/// * Forwards [`thread::Builder::spawn_scoped`]'s return values on failure.
-/// * Forwards [`read_chunk_paths`]'s return values on failure.
-/// * Forwards [`ChildGuard::wait`]'s return values on failure.
+///
+/// ## Forwarded from calls
+///
+/// * [`ArchiveDescriptor::resolve`]'s errors.
+/// * [`Command::spawn`]'s errors.
+/// * [`thread::Builder::spawn_scoped`]'s errors.
+/// * [`read_chunk_paths`]'s errors.
+/// * [`ChildGuard::wait`]'s errors.
 ///
 /// # Panics
 ///
@@ -531,15 +552,19 @@ fn build_clp_s_extract_command(
 ///
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Returned directly
 ///
 /// * [`anyhow::Error`] if:
-///   * A line is missing its terminating newline.
 ///   * A line exceeds [`MAX_STATS_LINE_SIZE`] bytes before its newline.
 ///   * The output exceeds [`MAX_STATS_OUTPUT_SIZE`] bytes or [`MAX_CHUNKS`] records.
 ///   * A line does not start with `{` after skipping ASCII whitespace.
-/// * Forwards [`BufRead::read_until`]'s return values on failure.
-/// * Forwards [`serde_json::from_slice`]'s return values on failure.
+///
+/// ## Forwarded from calls
+///
+/// * [`BufRead::read_until`]'s errors.
+/// * [`slice::strip_suffix`]'s errors, which stand for its `None` case: a line is missing its
+///   terminating newline.
+/// * [`serde_json::from_slice`]'s errors.
 ///
 /// # Panics
 ///
@@ -595,9 +620,9 @@ fn read_chunk_paths(mut reader: impl BufRead) -> anyhow::Result<Vec<PathBuf>> {
 ///
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Forwarded from calls
 ///
-/// * Forwards [`Read::read_to_end`]'s return values on failure.
+/// * [`Read::read_to_end`]'s errors.
 fn drain_stderr_tail(mut stderr: impl Read) -> std::io::Result<Vec<u8>> {
     const READ_SIZE: u64 = 8 * 1024;
 
@@ -1291,9 +1316,9 @@ exec sleep 30"#
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from values
     ///
-    /// * Forwards [`run_clp_s_extract`]'s return values on failure.
+    /// * The runner thread's result's errors, which are [`run_clp_s_extract`]'s errors.
     ///
     /// # Panics
     ///
@@ -1344,6 +1369,7 @@ exec sleep 30"#
             .recv_timeout(RETURN_TIMEOUT)
             .expect("the clp-s runner should return promptly");
         worker.join().expect("the runner thread should finish");
+        // yscope-linter: allow(errors-doc-opaque): the runner sends `run_clp_s_extract`'s result
         result
     }
 
@@ -1351,11 +1377,11 @@ exec sleep 30"#
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * Forwards [`fs::create_dir`]'s return values on failure.
-    /// * Forwards [`fs::write`]'s return values on failure.
-    /// * Forwards [`fs::set_permissions`]'s return values on failure.
+    /// * [`fs::create_dir`]'s errors.
+    /// * [`fs::write`]'s errors.
+    /// * [`fs::set_permissions`]'s errors.
     fn install_stand_in(clp_home: &Path, script: &str) -> io::Result<()> {
         let bin_directory = clp_home.join("bin");
         let clp_s_path = bin_directory.join("clp-s");

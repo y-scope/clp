@@ -119,9 +119,9 @@ impl<EventStreamType: Stream<Item = Result<Bytes, serde_json::Error>> + Send + '
 ///
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Forwarded from calls
 ///
-/// * Forwards [`serde_json::to_writer`]'s return values on failure.
+/// * [`serde_json::to_writer`]'s errors.
 pub fn encode_event<DataType: Serialize>(
     name: &str,
     data: &DataType,
@@ -371,15 +371,22 @@ mod tests {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * [`anyhow::Error`] if `body` ends, or its frame isn't data.
-    /// * Forwards [`tokio::time::timeout`]'s return values on failure.
-    /// * Forwards [`http_body_util::BodyExt::frame`]'s return values on failure.
+    /// * [`tokio::time::timeout`]'s errors.
+    /// * [`http_body::Frame::into_data`]'s errors, replaced by a new error, if the frame isn't
+    ///   data.
+    ///
+    /// ## Forwarded from values
+    ///
+    /// * The output of [`http_body_util::BodyExt::frame`], whose `None` becomes an error if `body`
+    ///   ends, and whose error is yielded if reading the next frame from `body` fails.
     async fn next_frame_data(body: &mut axum::body::Body) -> Result<Bytes> {
         use anyhow::Context as _;
         use http_body_util::BodyExt;
 
+        // yscope-linter: allow(errors-doc-opaque): the timed-out value is `body.frame()`'s output,
+        // whose `None` and errors are documented
         let frame = tokio::time::timeout(SSE_KEEP_ALIVE_INTERVAL.saturating_mul(2), body.frame())
             .await?
             .context("the body ended")??;

@@ -60,9 +60,9 @@ fn read_config_and_credentials(
 ///
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Forwarded from calls
 ///
-/// * Forwards [`ResultListener::bind`]'s return values on failure.
+/// * [`ResultListener::bind`]'s errors.
 fn bind_query_result_listener(
     config: &package::config::QueryResultListener,
     advertised_host: &NonEmptyString,

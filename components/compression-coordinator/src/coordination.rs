@@ -72,14 +72,19 @@ impl Coordinator {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Returned directly
     ///
-    /// * [`Error::InvalidConfiguration`] if the compression coordinator configuration is invalid.
-    /// * [`Error::InvalidEndpoint`] if the Spider host and port do not form a valid endpoint.
-    /// * Forwards [`SpiderClient::builder`]'s connection return values on failure.
-    /// * Forwards [`ExternalResourceGroupCredentials::from_env`]'s return values on failure.
-    /// * Forwards [`SpiderClient::add_or_verify_resource_group`]'s return values on failure.
-    /// * Forwards [`Self::fetch_submitted_running_jobs`]'s return values on failure.
+    /// * [`Error::InvalidConfiguration`] if `max_concurrent_jobs` exceeds
+    ///   [`Semaphore::MAX_PERMITS`].
+    ///
+    /// ## Forwarded from calls
+    ///
+    /// * [`spider_client::SpiderClientBuilder::connect`]'s errors.
+    /// * [`ExternalResourceGroupCredentials::from_env`]'s errors.
+    /// * [`SpiderClient::add_or_verify_resource_group`]'s errors.
+    /// * [`Self::fetch_submitted_running_jobs`]'s errors.
+    /// * [`Endpoint::from_shared`]'s errors, as [`Error::InvalidEndpoint`], if the Spider host and
+    ///   port do not form a valid endpoint.
     pub async fn new(
         coordinator_config: &CoordinatorConfig,
         spider_config: &SpiderConfig,
@@ -194,16 +199,22 @@ impl Coordinator {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * Forwards [`Self::schedule_new_jobs`]'s return values on failure.
-    /// * Forwards [`Self::mark_jobs_dispatched`]'s return values on failure.
+    /// * [`Self::mark_jobs_dispatched`]'s errors.
+    ///
+    /// ## Forwarded from values
+    ///
+    /// * [`Self::schedule_new_jobs`]'s errors, received as the result of the scheduling `select!`
+    ///   arm.
     pub async fn run(mut self) -> Result<(), Error> {
         let cancellation_token = self.cancellation_token.clone();
         loop {
             let now = Instant::now();
 
             let dispatched_job_ids;
+            // yscope-linter: allow(errors-doc-opaque): the scheduling arm's `result` is the result
+            // of `Self::schedule_new_jobs`, whose errors are documented
             select! {
                 () = cancellation_token.cancelled() => {
                     break;
@@ -271,10 +282,11 @@ impl Coordinator {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * [`Error::Semaphore`] if acquiring a job handler permit from `job_handler_sem` fails.
-    /// * Forwards [`Self::fetch_new_job_rows`]'s return values on failure.
+    /// * [`Self::fetch_new_job_rows`]'s errors.
+    /// * [`Semaphore::acquire_owned`]'s errors, as [`Error::Semaphore`], if `job_handler_sem` has
+    ///   been closed.
     async fn schedule_new_jobs(&mut self) -> Result<Vec<CompressionJobId>, Error> {
         if self.job_handler_sem.available_permits() == 0 {
             return Ok(Vec::new());
@@ -337,11 +349,11 @@ impl Coordinator {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * Forwards [`sqlx::Pool::begin`]'s return values on failure.
-    /// * Forwards [`sqlx::query::Query::execute`]'s return values on failure.
-    /// * Forwards [`sqlx::Transaction::commit`]'s return values on failure.
+    /// * [`sqlx::Pool::begin`]'s errors.
+    /// * [`sqlx::query::Query::execute`]'s errors.
+    /// * [`sqlx::Transaction::commit`]'s errors.
     async fn mark_jobs_dispatched(&self, job_ids: &[CompressionJobId]) -> Result<(), Error> {
         if job_ids.is_empty() {
             return Ok(());
@@ -376,9 +388,9 @@ impl Coordinator {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * Forwards [`CompressionJobHandle::new`]'s return values on failure.
+    /// * [`CompressionJobHandle::new`]'s errors.
     async fn create_job_handle(
         &self,
         job_id: CompressionJobId,
@@ -430,9 +442,9 @@ impl Coordinator {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * Forwards [`sqlx::query::QueryAs::fetch_all`]'s return values on failure.
+    /// * [`sqlx::query::QueryAs::fetch_all`]'s errors.
     async fn fetch_new_job_rows(&mut self) -> Result<Vec<PendingJobRowProjection>, Error> {
         const FIRST_FETCH_QUERY: &str = formatcp!(
             "SELECT `id`, `clp_config` FROM `{table}` WHERE `status` = ? AND `dispatch_time` IS \
@@ -479,9 +491,9 @@ impl Coordinator {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * Forwards [`sqlx::query::QueryAs::fetch_all`]'s return values on failure.
+    /// * [`sqlx::query::QueryAs::fetch_all`]'s errors.
     async fn fetch_submitted_running_jobs(
         &self,
     ) -> Result<Vec<(CompressionJobId, SpiderJobId, ClpIoConfig)>, Error> {

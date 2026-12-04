@@ -31,7 +31,7 @@ impl ArchiveTimestampRange {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Returned directly
     ///
     /// * [`InvalidArchiveTimestampRangeError`] if `begin_timestamp_millisecs` exceeds
     ///   `end_timestamp_millisecs`.

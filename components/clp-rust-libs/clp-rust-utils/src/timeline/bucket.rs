@@ -44,10 +44,13 @@ impl Bucket {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Returned directly
     ///
     /// * [`Error::NegativeCount`] if the count is negative.
-    /// * Forwards [`get_integer_field`]'s return values on failure.
+    ///
+    /// ## Forwarded from calls
+    ///
+    /// * [`get_integer_field`]'s errors.
     pub fn try_from_committed_document(document: &Document) -> Result<Self, Error> {
         let bucket = Self {
             timestamp: get_integer_field(document, "_id")?,
@@ -69,13 +72,16 @@ impl Bucket {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Returned directly
     ///
     /// * [`Error::InvalidArchiveBucket`] if the aggregate flags invalid archive buckets.
     /// * [`Error::CountOverflow`] if the sum of valid archive bucket counts overflows a BSON
     ///   integer.
-    /// * Forwards [`get_integer_field`]'s return values on failure.
-    /// * Forwards [`Self::try_from_committed_document`]'s return values on failure.
+    ///
+    /// ## Forwarded from calls
+    ///
+    /// * [`get_integer_field`]'s errors.
+    /// * [`Self::try_from_committed_document`]'s errors.
     pub(super) fn try_from_aggregation_document(document: &Document) -> Result<Self, Error> {
         if get_integer_field(document, "invalid")? != 0 {
             return Err(Error::InvalidArchiveBucket);
@@ -97,7 +103,7 @@ impl Bucket {
 ///
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Returned directly
 ///
 /// * [`Error::MissingField`] if the field is absent.
 /// * [`Error::NonIntegerField`] if the field does not contain a BSON integer.

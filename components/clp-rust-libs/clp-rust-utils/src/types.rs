@@ -117,9 +117,10 @@ impl FromStr for ArchiveUuid {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * [`ParseArchiveUuidError`] if `value` is not a valid UUID.
+    /// * [`uuid::Uuid::parse_str`]'s errors, as [`ParseArchiveUuidError`], if `value` is not a
+    ///   valid UUID.
     fn from_str(value: &str) -> Result<Self, Self::Err> {
         let uuid = uuid::Uuid::parse_str(value).map_err(|source| ParseArchiveUuidError {
             value: value.to_owned(),
@@ -280,6 +281,10 @@ pub mod non_empty_string {
 
     /// Trait for creating [`NonEmptyString`] instances from an expected non-empty string.
     pub trait ExpectedNonEmpty {
+        /// # Parameters
+        ///
+        /// * `str` - The static string slice to wrap.
+        ///
         /// # Returns
         ///
         /// A [`NonEmptyString`] of the provided static string slice.
@@ -292,6 +297,10 @@ pub mod non_empty_string {
             NonEmptyString::new(str.to_owned()).expect("static &str shouldn't be empty")
         }
 
+        /// # Parameters
+        ///
+        /// * `str` - The string to wrap.
+        ///
         /// # Returns
         ///
         /// A [`NonEmptyString`] of the provided string.

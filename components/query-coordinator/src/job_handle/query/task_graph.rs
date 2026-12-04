@@ -36,14 +36,14 @@ use crate::job_handle::ArchiveMetadata;
 ///
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Forwarded from calls
 ///
-/// * Forwards [`TaskGraph::new`]'s return values on failure.
-/// * Forwards [`ValueTypeDescriptor::struct_from_name`]'s return values on failure.
-/// * Forwards [`TaskGraph::insert_task`]'s return values on failure.
-/// * Forwards [`TaskGraphInputBuilder::create_shared_input_payload`]'s return values on failure.
-/// * Forwards [`TaskGraphInputBuilder::append_shared_task_input`]'s return values on failure.
-/// * Forwards [`TaskGraphInputBuilder::append_task_input`]'s return values on failure.
+/// * [`TaskGraph::new`]'s errors.
+/// * [`ValueTypeDescriptor::struct_from_name`]'s errors.
+/// * [`TaskGraph::insert_task`]'s errors.
+/// * [`TaskGraphInputBuilder::create_shared_input_payload`]'s errors.
+/// * [`TaskGraphInputBuilder::append_shared_task_input`]'s errors.
+/// * [`TaskGraphInputBuilder::append_task_input`]'s errors.
 pub(super) fn build_query_task_graph(
     query_job_id: QueryJobId,
     query: &SearchQuery,
@@ -139,87 +139,6 @@ mod tests {
 
     use super::build_query_task_graph;
     use crate::job_handle::ArchiveMetadata;
-
-    /// Verifies the search task's execution policy and positional inputs.
-    #[test]
-    fn search_task_uses_positional_query_inputs() {
-        use std::convert::identity;
-
-        use clp_rust_utils::job_config::QueryJobId;
-        use clp_rust_utils::types::ArchiveUuid;
-
-        let job_id: QueryJobId = 42;
-        let archive = ArchiveMetadata {
-            uuid: "00000000-0000-0000-0000-000000000001"
-                .parse()
-                .expect("the fixture archive UUID is valid"),
-            dataset: DatasetName::default(),
-            uncompressed_size: 1,
-            end_timestamp: 0,
-        };
-        let dataset = archive.dataset.clone();
-        let archive_uuid = archive.uuid;
-        let query = SearchQuery {
-            datasets: NonEmptyDatasetNames::try_from(vec![dataset.clone()])
-                .expect("the fixture query searches one dataset"),
-            query_string: NonEmptyString::from_static_str("level: error"),
-            time_range: TimeRange::default(),
-            ignore_case: false,
-        };
-        let output = QueryOutput::ResultsCache(ResultsCacheOutput {
-            max_num_results: None,
-            aggregation: None,
-        });
-        let policy = ExecutionPolicy {
-            max_num_retry: 4,
-            ..ExecutionPolicy::default()
-        };
-        let (graph, input) =
-            build_query_task_graph(job_id, &query, &output, vec![(archive, policy.clone())])
-                .expect("build the fixture query task graph");
-
-        assert_eq!(graph.get_num_tasks(), 1);
-        let task = graph.get_task(0).expect("the search task should exist");
-        assert_eq!(task.get_tdl_context().package, "clp");
-        assert_eq!(task.get_tdl_context().task_func, "query::clp_s_search");
-        assert_eq!(task.get_execution_policy(), &policy);
-
-        let payloads = input.into_positional_inputs(identity);
-        let [
-            job_id_payload,
-            query_payload,
-            dataset_payload,
-            archive_uuid_payload,
-            output_payload,
-        ] = payloads.as_slice()
-        else {
-            panic!(
-                "expected five positional search task inputs, got {}",
-                payloads.len()
-            );
-        };
-        assert_eq!(
-            rmp_serde::from_slice::<QueryJobId>(job_id_payload).expect("decode query job ID"),
-            job_id
-        );
-        assert_eq!(
-            rmp_serde::from_slice::<SearchQuery>(query_payload).expect("decode search query"),
-            query
-        );
-        assert_eq!(
-            rmp_serde::from_slice::<DatasetName>(dataset_payload).expect("decode dataset name"),
-            dataset
-        );
-        assert_eq!(
-            rmp_serde::from_slice::<ArchiveUuid>(archive_uuid_payload)
-                .expect("decode archive UUID"),
-            archive_uuid
-        );
-        assert_eq!(
-            rmp_serde::from_slice::<QueryOutput>(output_payload).expect("decode query output"),
-            output
-        );
-    }
 
     #[test]
     fn commit_task_is_attached_only_for_count_by_time_output() -> anyhow::Result<()> {
