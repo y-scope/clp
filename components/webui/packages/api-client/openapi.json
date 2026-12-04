@@ -55,6 +55,78 @@
         }
       }
     },
+    "/extract": {
+      "post": {
+        "tags": [],
+        "description": "Extracts an archive's ordered JSON stream to the configured stream output and waits for the extraction job to finish. Only the clp-s storage engine is supported. A client disconnect does not cancel a submitted job.",
+        "operationId": "extract_archive",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ArchiveExtraction"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArchiveExtractionResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request body isn't valid JSON or couldn't be read, or the storage engine isn't clp-s.",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body exceeds the configured size limit.",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The Content-Type header is missing or isn't a JSON media type.",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The JSON body has missing or unknown fields, or invalid values such as an invalid dataset name, a non-UUID archive ID, or a non-positive chunk size.",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Submitting the job, running the extraction, or waiting for completion failed, or the job was cancelled."
+          }
+        }
+      }
+    },
     "/health": {
       "get": {
         "tags": [],
@@ -841,6 +913,50 @@
           }
         ],
         "description": "An aggregation over a query job's results."
+      },
+      "ArchiveExtraction": {
+        "type": "object",
+        "description": "Request body for the archive extraction endpoint.",
+        "required": [
+          "dataset",
+          "archive_id"
+        ],
+        "properties": {
+          "archive_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The UUID of the archive to extract."
+          },
+          "dataset": {
+            "type": "string",
+            "description": "The dataset containing the archive."
+          },
+          "target_chunk_size": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The target uncompressed chunk size in bytes. Omit or set to `null` to extract one chunk.",
+            "minimum": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "ArchiveExtractionResult": {
+        "type": "object",
+        "description": "The result of a completed archive extraction.",
+        "required": [
+          "job_id"
+        ],
+        "properties": {
+          "job_id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The ID of the completed extraction job.",
+            "minimum": 0
+          }
+        }
       },
       "CompressionJob": {
         "type": "object",

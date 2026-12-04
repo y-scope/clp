@@ -1,5 +1,7 @@
 mod webui;
 
+use std::num::NonZeroU64;
+
 use axum::Json;
 use axum::body::Bytes;
 use axum::extract::FromRef;
@@ -14,12 +16,16 @@ use axum::response::sse::KeepAlive;
 use axum::routing::get;
 use clp_rust_utils::api_server::streaming_query::StreamingQueryConfig;
 use clp_rust_utils::api_server::streaming_query::StreamingQueryEventData;
+use clp_rust_utils::dataset::DatasetName;
+use clp_rust_utils::job_config::ExtractJobConfig;
 use clp_rust_utils::job_config::QueryJobConfig;
 use clp_rust_utils::logs_input::LogsInputError;
 use clp_rust_utils::timeline::Bucket;
+use clp_rust_utils::types::ArchiveUuid;
 use futures::Stream;
 use futures::StreamExt;
 use serde::Deserialize;
+use serde::Deserializer;
 use serde::Serialize;
 use thiserror::Error;
 use tower_http::cors::Any;
@@ -81,6 +87,7 @@ pub fn from_app_state(state: AppState) -> Result<axum::Router, serde_json::Error
         .routes(routes!(query_results))
         .routes(routes!(query_timeline))
         .routes(routes!(cancel_query))
+        .routes(routes!(extract_archive))
         .routes(routes!(compression_usage))
         .split_for_parts();
     let api_json = api.to_json()?;
@@ -101,6 +108,7 @@ mod api_doc {
     // documentation. Importing the paths directly prevents this issue.
     use super::__path_cancel_query;
     use super::__path_compression_usage;
+    use super::__path_extract_archive;
     use super::__path_health;
     use super::__path_query;
     use super::__path_query_results;
@@ -126,6 +134,7 @@ mod api_doc {
             query_results,
             query_timeline,
             cancel_query,
+            extract_archive,
             compression_usage
         ),
         components(schemas(CompressionUsage, CompressionJobStatus))
@@ -151,6 +160,31 @@ pub use api_doc::*;
 struct QueryResultsUri {
     /// The uri to get the query results.
     query_results_uri: String,
+}
+
+/// Request body for the archive extraction endpoint.
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+struct ArchiveExtraction {
+    /// The dataset containing the archive.
+    #[serde(deserialize_with = "deserialize_required_dataset")]
+    #[schema(value_type = String)]
+    dataset: DatasetName,
+
+    /// The UUID of the archive to extract.
+    #[schema(value_type = String, format = "uuid")]
+    archive_id: ArchiveUuid,
+
+    /// The target uncompressed chunk size in bytes. Omit or set to `null` to extract one chunk.
+    #[schema(value_type = Option<u64>, minimum = 1)]
+    target_chunk_size: Option<NonZeroU64>,
+}
+
+/// The result of a completed archive extraction.
+#[derive(Serialize, ToSchema)]
+struct ArchiveExtractionResult {
+    /// The ID of the completed extraction job.
+    job_id: u64,
 }
 
 /// Query parameters for the query results endpoint.
@@ -298,7 +332,7 @@ async fn query(
 ) -> Result<Json<QueryResultsUri>, HandlerError> {
     tracing::info!("Submitting query: {:?}", query_config);
     let query_job_config = QueryJobConfig::from(query_config);
-    let query_job_id = match client.submit_query(&query_job_config).await {
+    let query_job_id = match client.submit_query(query_job_config).await {
         Ok(id) => {
             tracing::info!("Submitted query job ID: {}", id);
             id
@@ -312,6 +346,74 @@ async fn query(
     Ok(Json(QueryResultsUri {
         query_results_uri: uri,
     }))
+}
+
+#[utoipa::path(
+    post,
+    path = "/extract",
+    description = "Extracts an archive's ordered JSON stream to the configured stream output and \
+        waits for the extraction job to finish. Only the clp-s storage engine is supported. A \
+        client disconnect does not cancel a submitted job.",
+    request_body(content = ArchiveExtraction),
+    responses(
+        (status = OK, body = ArchiveExtractionResult),
+        (status = BAD_REQUEST, body = String, content_type = "text/plain",
+            description = "The request body isn't valid JSON or couldn't be read, or the storage \
+                engine isn't clp-s."),
+        (status = PAYLOAD_TOO_LARGE, body = String, content_type = "text/plain",
+            description = "The request body exceeds the configured size limit."),
+        (status = UNSUPPORTED_MEDIA_TYPE, body = String, content_type = "text/plain",
+            description = "The Content-Type header is missing or isn't a JSON media type."),
+        (status = UNPROCESSABLE_ENTITY, body = String, content_type = "text/plain",
+            description = "The JSON body has missing or unknown fields, or invalid values such as \
+                an invalid dataset name, a non-UUID archive ID, or a non-positive chunk size."),
+        (status = INTERNAL_SERVER_ERROR,
+            description = "Submitting the job, running the extraction, or waiting for completion \
+                failed, or the job was cancelled."),
+    )
+)]
+async fn extract_archive(
+    State(client): State<Client>,
+    Json(extraction): Json<ArchiveExtraction>,
+) -> Result<Json<ArchiveExtractionResult>, HandlerError> {
+    let job_id = client
+        .extract_archive(ExtractJobConfig {
+            dataset: extraction.dataset,
+            archive_uuid: extraction.archive_id,
+            target_chunk_size: extraction.target_chunk_size,
+        })
+        .await
+        .inspect_err(|error| {
+            tracing::error!(
+                archive_uuid = % extraction.archive_id,
+                error = % error,
+                "Archive extraction failed."
+            );
+        })?;
+    Ok(Json(ArchiveExtractionResult { job_id }))
+}
+
+/// Deserializes a dataset name without accepting the default from a `null` value.
+///
+/// # Type Parameters
+///
+/// * `'deserializer` - The lifetime of data borrowed by the deserializer.
+/// * `DeserializerType` - The deserializer type.
+///
+/// # Returns
+///
+/// The validated dataset name on success.
+///
+/// # Errors
+///
+/// ## Forwarded from calls
+///
+/// * [`String::deserialize`]'s errors.
+/// * [`DatasetName::try_from`]'s errors, as [`serde::de::Error::custom`].
+fn deserialize_required_dataset<'deserializer, DeserializerType: Deserializer<'deserializer>>(
+    deserializer: DeserializerType,
+) -> Result<DatasetName, DeserializerType::Error> {
+    DatasetName::try_from(String::deserialize(deserializer)?).map_err(serde::de::Error::custom)
 }
 
 #[utoipa::path(
@@ -621,7 +723,7 @@ mod tests {
 
     #[tokio::test]
     async fn query_rejects_a_network_output_with_unprocessable_entity() -> anyhow::Result<()> {
-        let app = clp_s_app_with_lazy_clients().await;
+        let app = app_with_lazy_clients(StorageEngine::ClpS).await;
         let body = serde_json::json!({
             "query": {"datasets": ["default"], "query_string": "*"},
             "output": {
@@ -653,6 +755,57 @@ mod tests {
         Ok(())
     }
 
+    #[tokio::test]
+    async fn archive_extraction_rejects_the_clp_storage_engine() -> anyhow::Result<()> {
+        let app = app_with_lazy_clients(StorageEngine::Clp).await;
+        let body = serde_json::json!({
+            "dataset": "default",
+            "archive_id": "3f1c1a5e-5b6e-4a43-9d6b-0f2b2f5a8c11",
+            "target_chunk_size": 1,
+        });
+        let response = app
+            .oneshot(
+                Request::post("/extract")
+                    .header(CONTENT_TYPE, "application/json")
+                    .body(Body::from(body.to_string()))?,
+            )
+            .await?;
+
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(
+            get_body(response).await,
+            "Invalid input: stream extraction requires the clp-s storage engine"
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn archive_extraction_rejects_nonpositive_chunk_sizes() -> anyhow::Result<()> {
+        let app = app_with_lazy_clients(StorageEngine::ClpS).await;
+        for target_chunk_size in [0, -1] {
+            let body = serde_json::json!({
+                "dataset": "default",
+                "archive_id": "3f1c1a5e-5b6e-4a43-9d6b-0f2b2f5a8c11",
+                "target_chunk_size": target_chunk_size,
+            });
+            let response = app
+                .clone()
+                .oneshot(
+                    Request::post("/extract")
+                        .header(CONTENT_TYPE, "application/json")
+                        .body(Body::from(body.to_string()))?,
+                )
+                .await?;
+            assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+            let response_body = get_body(response).await;
+            assert!(
+                response_body.contains("target_chunk_size:"),
+                "{response_body}"
+            );
+        }
+        Ok(())
+    }
+
     /// Builds a minimal Axum app that validates compression usage params via
     /// [`TryFrom<CompressionUsageParams>`] and returns the resolved status integer codes on
     /// success. No real database is needed.
@@ -667,10 +820,10 @@ mod tests {
         )
     }
 
-    /// Builds the application router for the CLP-S storage engine, with clients whose `MySQL` and
+    /// Builds the application router for the given storage engine, with clients whose `MySQL` and
     /// `MongoDB` connections are only established on first use, and a query result listener bound
     /// to a loopback port.
-    async fn clp_s_app_with_lazy_clients() -> axum::Router {
+    async fn app_with_lazy_clients(storage_engine: StorageEngine) -> axum::Router {
         use std::net::Ipv4Addr;
         use std::net::SocketAddr;
         use std::num::NonZeroU64;
@@ -682,9 +835,7 @@ mod tests {
         use query_result_listener::listener::ResultListener;
 
         let config = Config {
-            package: Package {
-                storage_engine: StorageEngine::ClpS,
-            },
+            package: Package { storage_engine },
             ..Config::default()
         };
         let mongodb_client = mongodb::Client::with_uri_str("mongodb://localhost:27017")
@@ -724,7 +875,7 @@ mod tests {
     #[tokio::test]
     async fn cors_allows_any_origin_on_public_routes_but_not_on_webui_routes() -> anyhow::Result<()>
     {
-        let app = clp_s_app_with_lazy_clients().await;
+        let app = app_with_lazy_clients(StorageEngine::ClpS).await;
 
         let public_response = app
             .clone()
@@ -759,7 +910,7 @@ mod tests {
 
     #[tokio::test]
     async fn timestamp_column_names_route_rejects_invalid_dataset_name() -> anyhow::Result<()> {
-        let app = clp_s_app_with_lazy_clients().await;
+        let app = app_with_lazy_clients(StorageEngine::ClpS).await;
         let response = app
             .oneshot(
                 Request::builder()
@@ -857,7 +1008,7 @@ mod tests {
 
     #[tokio::test]
     async fn stream_file_extraction_route_rejects_an_index_above_i64_max() -> anyhow::Result<()> {
-        let app = clp_s_app_with_lazy_clients().await;
+        let app = app_with_lazy_clients(StorageEngine::ClpS).await;
         let response = app
             .oneshot(
                 Request::builder()
