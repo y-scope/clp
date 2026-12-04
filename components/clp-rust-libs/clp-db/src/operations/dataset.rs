@@ -24,6 +24,8 @@ pub trait DatasetLookup {
     ///
     /// Returns an error if:
     ///
+    /// * [`Error::CorruptedDbState`] if a stored dataset row is invalid (e.g. its name fails
+    ///   validation or its retention period is zero).
     /// * [`Error::Sqlx`] if a statement fails or a row can't be decoded.
     async fn get_datasets(&mut self) -> Result<Vec<Dataset>, Error>;
 
@@ -39,6 +41,8 @@ pub trait DatasetLookup {
     ///
     /// Returns an error if:
     ///
+    /// * [`Error::CorruptedDbState`] if a stored dataset row is invalid (e.g. its name fails
+    ///   validation or its retention period is zero).
     /// * [`Error::Sqlx`] if a statement fails or a row can't be decoded.
     async fn get_dataset_by_name(&mut self, name: &DatasetName) -> Result<Option<Dataset>, Error>;
 
@@ -55,6 +59,7 @@ pub trait DatasetLookup {
     ///
     /// Returns an error if:
     ///
+    /// * [`Error::CorruptedDbState`] if a stored dataset name fails validation.
     /// * [`Error::Sqlx`] if a statement fails or a row can't be decoded.
     async fn get_dataset_ids_by_names(
         &mut self,
