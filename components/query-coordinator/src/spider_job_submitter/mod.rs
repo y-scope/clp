@@ -42,7 +42,7 @@ pub trait SpiderJobSubmitter: Clone + Send + Sync + 'static {
     ///
     /// # Errors
     ///
-    /// Implementations must document their error conditions.
+    /// Implementations document their errors.
     async fn submit_job(
         &self,
         resource_group_id: ResourceGroupId,
@@ -67,7 +67,7 @@ pub trait SpiderJobSubmitter: Clone + Send + Sync + 'static {
     ///
     /// # Errors
     ///
-    /// Implementations must document their error conditions.
+    /// Implementations document their errors.
     async fn run_job_to_completion(
         &self,
         spider_job_id: JobId,
@@ -87,6 +87,6 @@ pub trait SpiderJobSubmitter: Clone + Send + Sync + 'static {
     ///
     /// # Errors
     ///
-    /// Implementations must document their error conditions.
+    /// Implementations document their errors.
     async fn cancel_job(&self, spider_job_id: JobId) -> Result<(), Error>;
 }

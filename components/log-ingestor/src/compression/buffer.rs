@@ -23,9 +23,9 @@ pub trait BufferSubmitter {
     ///
     /// `Ok(())` on success.
     ///
-    /// # Errors:
+    /// # Errors
     ///
-    /// Returns an [`anyhow::Error`] on failure.
+    /// Implementations document their errors.
     async fn submit(&self, buffer: &[S3ObjectMetadataId]) -> Result<()>;
 }
 
@@ -66,9 +66,9 @@ impl<Submitter: BufferSubmitter> Buffer<Submitter> {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * Forwards [`Self::submit`]'s return values on failure.
+    /// * [`Self::submit`]'s errors.
     pub async fn add(
         &mut self,
         object_metadata_to_ingest: Vec<CompressionBufferEntry>,
@@ -95,9 +95,9 @@ impl<Submitter: BufferSubmitter> Buffer<Submitter> {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * Forwards [`Submitter::submit`]'s return values on failure.
+    /// * [`BufferSubmitter::submit`]'s errors.
     pub async fn submit(&mut self) -> Result<()> {
         if self.buf.is_empty() {
             return Ok(());

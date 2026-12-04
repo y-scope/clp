@@ -61,7 +61,7 @@ impl<EncodingType: ResultEncoding> State<EncodingType> {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Returned directly
     ///
     /// * [`ProtocolError::ArchiveUuidMismatch`] if the cursor of task `task_index` is bound to
     ///   another archive.

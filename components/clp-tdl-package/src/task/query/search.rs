@@ -39,15 +39,18 @@ use crate::task::utils::upload_file_to_s3;
 ///
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Returned directly
 ///
 /// * [`anyhow::Error`] if:
 ///   * The configured storage engine is not [`StorageEngine::ClpS`].
 ///   * `ctx.task_id` isn't a [`TaskId::Index`].
-/// * Forwards [`ArchiveDescriptor::resolve`]'s return values on failure.
-/// * Forwards [`ResultsFile::create`]'s return values on failure.
-/// * Forwards [`run_clp_s_search`]'s return values on failure.
-/// * Forwards [`ResultsFile::publish`]'s return values on failure.
+///
+/// ## Forwarded from calls
+///
+/// * [`ArchiveDescriptor::resolve`]'s errors.
+/// * [`ResultsFile::create`]'s errors.
+/// * [`run_clp_s_search`]'s errors.
+/// * [`ResultsFile::publish`]'s errors.
 pub(super) fn search(
     ctx: &spider_tdl::TaskContext,
     config: &SpiderTaskExecutorConfig,
@@ -170,9 +173,9 @@ impl<'config> ResultsFile<'config> {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * Forwards [`std::fs::create_dir_all`]'s return values on failure.
+    /// * [`std::fs::create_dir_all`]'s errors.
     fn create(
         clp_home: &Path,
         config: &'config SpiderTaskExecutorConfig,
@@ -221,12 +224,11 @@ impl<'config> ResultsFile<'config> {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * Forwards [`std::fs::metadata`]'s return values on failure, unless the staged file is not
-    ///   found.
-    /// * Forwards [`std::fs::rename`]'s return values on failure.
-    /// * Forwards [`upload_file_to_s3`]'s return values on failure.
+    /// * [`std::fs::metadata`]'s errors, unless the staged file is not found.
+    /// * [`std::fs::rename`]'s errors.
+    /// * [`upload_file_to_s3`]'s errors.
     fn publish(self, runtime: &tokio::runtime::Handle) -> anyhow::Result<()> {
         let is_missing_or_empty = match std::fs::metadata(&self.staging_path) {
             Ok(metadata) => 0 == metadata.len(),
@@ -457,11 +459,15 @@ fn build_clp_s_query_command(
 ///
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Returned directly
 ///
-/// * [`anyhow::Error`] if `clp-s` exits with a non-zero status.
-/// * Forwards [`Command::spawn`]'s return values on failure.
-/// * Forwards [`std::process::Child::wait`]'s return values on failure.
+/// * [`anyhow::Error`] if `clp-s` doesn't exit successfully (a non-zero exit code or termination by
+///   a signal).
+///
+/// ## Forwarded from calls
+///
+/// * [`Command::spawn`]'s errors.
+/// * [`std::process::Child::wait`]'s errors.
 ///
 /// # Panics
 ///

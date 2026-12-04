@@ -54,7 +54,7 @@ impl<EncodingType: ResultEncoding> SessionRegistry<EncodingType> {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Returned directly
     ///
     /// * [`SessionError::TokenCollision`] if the fresh token is already registered.
     pub fn open(
@@ -100,13 +100,16 @@ impl<EncodingType: ResultEncoding> SessionRegistry<EncodingType> {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Returned directly
     ///
     /// * [`ConnectionError::UnknownSession`] if no session is registered under the handshake's
     ///   token.
     /// * [`ConnectionError::SessionFailed`] if the session has failed.
-    /// * Forwards [`State::cursor`]'s return values on failure.
-    /// * Forwards [`Connection::new`]'s return values on failure.
+    ///
+    /// ## Forwarded from calls
+    ///
+    /// * [`State::cursor`]'s errors.
+    /// * [`Connection::new`]'s errors.
     pub(super) fn join(
         &self,
         handshake: &Handshake,

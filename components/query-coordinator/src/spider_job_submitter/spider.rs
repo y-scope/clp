@@ -19,9 +19,9 @@ use crate::Error;
 impl SpiderJobSubmitter for SpiderClient {
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * Forwards [`SpiderClient::submit_job`]'s return values on failure.
+    /// * [`SpiderClient::submit_job`]'s errors.
     async fn submit_job(
         &self,
         resource_group_id: ResourceGroupId,
@@ -33,11 +33,11 @@ impl SpiderJobSubmitter for SpiderClient {
 
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * Forwards [`SpiderClient::start_job`]'s return values on failure, except
+    /// * [`SpiderClient::get_job_state`]'s errors.
+    /// * [`SpiderClient::start_job`]'s errors, as [`Error::SpiderClient`], except
     ///   [`ClientError::InvalidJobState`], after which the method still polls for a terminal state.
-    /// * Forwards [`SpiderClient::get_job_state`]'s return values on failure.
     async fn run_job_to_completion(
         &self,
         spider_job_id: JobId,
@@ -79,9 +79,9 @@ impl SpiderJobSubmitter for SpiderClient {
 
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * Forwards [`SpiderClient::cancel_job`]'s return values on failure, except
+    /// * [`SpiderClient::cancel_job`]'s errors, as [`Error::SpiderClient`], except
     ///   [`ClientError::InvalidJobState`], which indicates the job is already being cancelled or
     ///   has already terminated.
     async fn cancel_job(&self, spider_job_id: JobId) -> Result<(), Error> {

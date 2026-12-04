@@ -24,16 +24,19 @@ use super::Error;
 ///
 /// ## Errors
 ///
-/// Returns an error if:
+/// ### Forwarded from calls
 ///
-/// * [`Error::Mongo`] if reading the next document from the cursor fails.
-/// * Forwards [`Bucket::try_from_aggregation_document`]'s return values on failure.
+/// * [`Bucket::try_from_aggregation_document`]'s errors.
+///
+/// ### Forwarded from values
+///
+/// * The cursor's errors, as [`Error::Mongo`], if reading the next document from the cursor fails.
 ///
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Forwarded from calls
 ///
-/// * Forwards [`Collection::aggregate`]'s return values on failure.
+/// * [`Collection::aggregate`]'s errors.
 pub async fn merge_archive_buckets(
     collection: &Collection<Document>,
 ) -> Result<impl Stream<Item = Result<Bucket, Error>> + Unpin, Error> {
@@ -71,6 +74,8 @@ pub async fn merge_archive_buckets(
     ];
     let cursor = collection.aggregate(pipeline).await?;
     Ok(cursor.map(|document| {
+        // yscope-linter: allow(errors-doc-opaque): the cursor item's `MongoDB` error becomes
+        // `Error::Mongo` through `#[from]`, documented in the items' `## Errors`
         let document = document?;
         Bucket::try_from_aggregation_document(&document)
     }))

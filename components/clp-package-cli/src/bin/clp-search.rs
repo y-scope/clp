@@ -258,15 +258,20 @@ impl EventReader {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * Forwards [`LineParser::handle_line`]'s return values on failure.
-    /// * Forwards [`reqwest::Response::chunk`]'s return values as [`Failure::ApiServer`] on
-    ///   failure.
+    /// * [`reqwest::Response::chunk`]'s errors, as [`Failure::ApiServer`].
+    ///
+    /// ## Forwarded from values
+    ///
+    /// * The handled line's event's errors, which are [`LineParser::handle_line`]'s errors.
+    /// * The pending event's errors, which are [`LineParser::handle_line`]'s errors for a line that
+    ///   an earlier call handled, kept until the results before the line are read.
     async fn next_event(&mut self) -> Result<Option<Event>, Failure> {
         use bytes::Buf;
 
         if let Some(event) = self.pending.take() {
+            // yscope-linter: allow(errors-doc-opaque): holds `LineParser::handle_line`'s failure
             return event.map(Some);
         }
         loop {
@@ -292,6 +297,7 @@ impl EventReader {
             if let Some(event) = event {
                 self.num_bytes_scanned = 0;
                 let Some(results) = self.parser.take_results() else {
+                    // yscope-linter: allow(errors-doc-opaque): `LineParser::handle_line`'s result
                     return event.map(Some);
                 };
                 self.pending = Some(event);
@@ -347,12 +353,16 @@ impl LineParser {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Returned directly
     ///
     /// * [`Failure::ApiServer`] if:
     ///   * The line isn't an `event:` or `data:` line, a comment, or a blank line.
     ///   * The line is the data of an event with an unknown name.
-    ///   * The data of a `job`, `end` or `error` event doesn't deserialize.
+    ///
+    /// ## Forwarded from calls
+    ///
+    /// * [`serde_json::from_slice`]'s errors, as [`Failure::ApiServer`], if the data of a `job`,
+    ///   `end` or `error` event doesn't deserialize.
     fn handle_line(&mut self, line: &[u8]) -> Result<Option<Event>, Failure> {
         let line = line.strip_suffix(b"\r").unwrap_or(line);
         if line.is_empty() || line.starts_with(b":") {
@@ -460,13 +470,16 @@ fn main() -> ExitCode {
 ///
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Forwarded from calls
 ///
-/// * Forwards [`resolve_config_path`]'s return values as [`Failure::Local`] on failure.
-/// * Forwards [`read_stream_query_url`]'s return values as [`Failure::Local`] on failure.
-/// * Forwards [`reqwest::ClientBuilder::build`]'s return values as [`Failure::Local`] on failure.
-/// * Forwards [`run_on_runtime`]'s return values as [`Failure::Local`] on failure.
-/// * Forwards [`search`]'s return values on failure.
+/// * [`resolve_config_path`]'s errors, as [`SearchFailure`], in a [`Failure::Local`].
+/// * [`read_stream_query_url`]'s errors, as [`SearchFailure`], in a [`Failure::Local`].
+/// * [`reqwest::ClientBuilder::build`]'s errors, as [`SearchFailure`], in a [`Failure::Local`].
+/// * [`run_on_runtime`]'s errors, as [`SearchFailure`], in a [`Failure::Local`].
+///
+/// ## Forwarded from values
+///
+/// * The runtime's output's errors, which are [`search`]'s errors.
 fn run(
     host_config_path: Option<PathBuf>,
     streaming_query_config: &StreamingQueryConfig,
@@ -480,6 +493,7 @@ fn run(
         .build()
         .context("failed to build the HTTP client")
         .map_err(SearchFailure::local)?;
+    // yscope-linter: allow(errors-doc-opaque): the runtime's output is `search`'s result
     let outcome = run_on_runtime(search(
         &http_client,
         stream_query_url,
@@ -501,11 +515,14 @@ fn run(
 ///
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Returned directly
 ///
 /// * [`anyhow::Error`] if the config disables the API server.
-/// * Forwards [`clp_rust_utils::serde::yaml::from_path`]'s return values on failure.
-/// * Forwards [`Url::parse`]'s return values on failure.
+///
+/// ## Forwarded from calls
+///
+/// * [`clp_rust_utils::serde::yaml::from_path`]'s errors.
+/// * [`Url::parse`]'s errors.
 fn read_stream_query_url(config_path: &Path) -> anyhow::Result<Url> {
     let config: Option<PackageConfig> = clp_rust_utils::serde::yaml::from_path(config_path)
         .with_context(|| format!("failed to read {}", config_path.display()))?;
@@ -529,12 +546,15 @@ fn read_stream_query_url(config_path: &Path) -> anyhow::Result<Url> {
 ///
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Returned directly
 ///
 /// * [`SearchFailure`] if:
 ///   * [`submit`] fails, with its failure and without a query job ID.
 ///   * [`stream_results`] fails, with its failure and the query job's ID.
-/// * Forwards [`TerminationSignals::listen`]'s return values as [`Failure::Local`] on failure.
+///
+/// ## Forwarded from calls
+///
+/// * [`TerminationSignals::listen`]'s errors, as [`SearchFailure`], in a [`Failure::Local`].
 async fn search(
     http_client: &reqwest::Client,
     stream_query_url: Url,
@@ -588,16 +608,18 @@ async fn search(
 ///
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Returned directly
 ///
 /// * [`Failure::ApiServer`] if:
 ///   * The API server responds with an unsuccessful status.
 ///   * The response's first event is an `error` event, or another event than `job`.
 ///   * The response body ends before any event.
-/// * Forwards [`reqwest::RequestBuilder::send`]'s return values as [`Failure::ApiServer`] on
-///   failure.
-/// * Forwards [`reqwest::Response::text`]'s return values as [`Failure::ApiServer`] on failure.
-/// * Forwards [`EventReader::next_event`]'s return values on failure.
+///
+/// ## Forwarded from calls
+///
+/// * [`EventReader::next_event`]'s errors.
+/// * [`reqwest::RequestBuilder::send`]'s errors, as [`Failure::ApiServer`].
+/// * [`reqwest::Response::text`]'s errors, as [`Failure::ApiServer`].
 ///
 /// # Cancel safety
 ///
@@ -654,11 +676,14 @@ async fn submit(
 ///
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Returned directly
 ///
-/// * [`Failure::Local`] if the writer of the results panics.
-/// * Forwards [`read_results`]'s return values on failure.
-/// * Forwards [`write_batches`]'s return values as [`Failure::Local`] on failure.
+/// * [`tokio::task::JoinError`], as [`Failure::Local`], if the writer of the results panics.
+/// * [`Failure::Local`] if [`write_batches`] fails with an error other than a broken pipe.
+///
+/// ## Forwarded from calls
+///
+/// * [`read_results`]'s errors, if the writer of the results neither panics nor fails.
 ///
 /// # Cancel safety
 ///
@@ -690,10 +715,10 @@ async fn stream_results(events: EventReader) -> Result<(), Failure> {
 ///
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Forwarded from calls
 ///
-/// * Forwards [`std::io::Write::write_all`]'s return values on failure.
-/// * Forwards [`std::io::Write::flush`]'s return values on failure.
+/// * [`std::io::Write::write_all`]'s errors.
+/// * [`std::io::Write::flush`]'s errors.
 fn write_batches(mut batch_receiver: tokio::sync::mpsc::Receiver<Vec<u8>>) -> std::io::Result<()> {
     use std::io::Write;
 
@@ -713,13 +738,16 @@ fn write_batches(mut batch_receiver: tokio::sync::mpsc::Receiver<Vec<u8>>) -> st
 ///
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Returned directly
 ///
 /// * [`Failure::QueryJob`] if the `end` event's status isn't [`QueryJobStatus::Succeeded`].
 /// * [`Failure::ApiServer`] if:
 ///   * The API server sends an `error` event, or another `job` event.
 ///   * The response body ends before an `end` or `error` event.
-/// * Forwards [`EventReader::next_event`]'s return values on failure.
+///
+/// ## Forwarded from calls
+///
+/// * [`EventReader::next_event`]'s errors.
 async fn read_results(
     mut events: EventReader,
     batch_sender: tokio::sync::mpsc::Sender<Vec<u8>>,

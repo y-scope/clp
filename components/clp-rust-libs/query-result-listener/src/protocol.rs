@@ -35,6 +35,9 @@ pub struct Handshake {
 }
 
 impl Handshake {
+    // yscope-linter: allow-item(errors-doc): `decode_frame` and the decoding helpers are private,
+    // and `decode_frame` turns their errors for a buffer that ends early into `None`, so this lists
+    // the errors callers receive
     /// Decodes a handshake from the front of `buffer`, consuming its bytes.
     ///
     /// # Returns
@@ -46,7 +49,7 @@ impl Handshake {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Returned directly
     ///
     /// * [`ProtocolError::UnsupportedVersion`] if the handshake's version isn't
     ///   [`PROTOCOL_VERSION`].
@@ -94,6 +97,9 @@ pub enum Frame {
 }
 
 impl Frame {
+    // yscope-linter: allow-item(errors-doc): `decode_frame` and the decoding helpers are private,
+    // and `decode_frame` turns their errors for a buffer that ends early into `None`, so this lists
+    // the errors callers receive
     /// Decodes a frame from the front of `buffer`, consuming its bytes. The number of fields of the
     /// frame's array tells a result from a trailer.
     ///
@@ -106,7 +112,7 @@ impl Frame {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Returned directly
     ///
     /// * [`ProtocolError::MalformedFrame`] if the bytes don't form a result frame or trailer.
     pub fn decode(buffer: &mut BytesMut) -> Result<Option<Self>, ProtocolError> {
@@ -247,9 +253,9 @@ impl From<NumValueReadError<BytesReadError>> for DecodeError {
 ///
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Forwarded from values
 ///
-/// * Forwards the [`ProtocolError`] of an invalid frame from `decode`.
+/// * The [`ProtocolError`] of `decode`'s [`DecodeError::Invalid`] errors, if the frame is invalid.
 fn decode_frame<FrameType>(
     buffer: &mut BytesMut,
     decode: impl FnOnce(&mut Bytes<'_>) -> Result<FrameType, DecodeError>,
@@ -262,13 +268,15 @@ fn decode_frame<FrameType>(
             Ok(Some(frame))
         }
         Err(DecodeError::Incomplete) => Ok(None),
+        // yscope-linter: allow(errors-doc-opaque): `error` is the `ProtocolError` that `decode`'s
+        // `DecodeError::Invalid` carries
         Err(DecodeError::Invalid(error)) => Err(error),
     }
 }
 
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Returned directly
 ///
 /// * [`DecodeError::Invalid`] if `num_fields` isn't `expected`.
 fn check_num_fields(num_fields: u32, expected: u32) -> Result<(), DecodeError> {
@@ -295,13 +303,18 @@ fn check_num_fields(num_fields: u32, expected: u32) -> Result<(), DecodeError> {
 ///
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Returned directly
 ///
-/// * [`DecodeError::Incomplete`] if the reader ends before the string does.
-/// * [`DecodeError::Invalid`] if:
-///   * The next value isn't a string.
-///   * The string's length doesn't fit in `usize`.
-///   * The string is longer than `max_len` bytes.
+/// * [`DecodeError::Incomplete`] if the reader ends before the string's bytes do.
+/// * [`DecodeError::Invalid`] if the string is longer than `max_len` bytes.
+///
+/// ## Forwarded from calls
+///
+/// * [`rmp::decode::read_str_len`]'s errors, which become [`DecodeError::Incomplete`] if the reader
+///   ends before the string's length does, or [`DecodeError::Invalid`] if the next value isn't a
+///   string.
+/// * [`usize::try_from`]'s errors, as [`ProtocolError::MalformedFrame`], wrapped in
+///   [`DecodeError::Invalid`], if the string's length doesn't fit in `usize`.
 fn read_str<'buffer>(
     reader: &mut Bytes<'buffer>,
     max_len: usize,

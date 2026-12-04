@@ -36,10 +36,13 @@ impl AwsConfig {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * `CLP_LOG_INGESTOR_S3_BUCKET` environment variable is not set, or set to an empty string.
-    /// * `CLP_LOG_INGESTOR_SQS_QUEUE` environment variable is not set, or set to an empty string.
+    /// * [`std::env::var`]'s errors, replaced by a new error, if the `CLP_LOG_INGESTOR_S3_BUCKET`
+    ///   or `CLP_LOG_INGESTOR_SQS_QUEUE` environment variable is not set or isn't valid Unicode.
+    /// * [`NonEmptyString::new`]'s errors, replaced by a new error, if the
+    ///   `CLP_LOG_INGESTOR_S3_BUCKET`, `CLP_LOG_INGESTOR_SQS_QUEUE`, `AWS_ENDPOINT_URL` or
+    ///   `AWS_REGION` environment variable is set to an empty string.
     pub fn from_env() -> Result<Self> {
         let endpoint = std::env::var("AWS_ENDPOINT_URL")
             .unwrap_or_else(|_| DEFAULT_AWS_ENDPOINT_URL.to_string());

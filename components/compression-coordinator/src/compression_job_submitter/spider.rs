@@ -30,10 +30,10 @@ use crate::error::Error;
 impl CompressionJobSubmitter for SpiderClient {
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * Forwards [`build_compression_task_graph`]'s return values on failure.
-    /// * Forwards [`SpiderClient::submit_job`]'s return values on failure.
+    /// * [`build_compression_task_graph`]'s errors.
+    /// * [`SpiderClient::submit_job`]'s errors.
     async fn submit_compression_job<ManifestType: CompressionManifest>(
         &self,
         compression_job_id: CompressionJobId,
@@ -64,11 +64,12 @@ impl CompressionJobSubmitter for SpiderClient {
 
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * Forwards [`SpiderClient::start_job`]'s return values on failure, except
-    ///   [`ClientError::InvalidJobState`], which indicates the job has already been started.
-    /// * Forwards [`SpiderClient::get_job_state`]'s return values on failure.
+    /// * [`SpiderClient::get_job_state`]'s errors.
+    /// * [`SpiderClient::start_job`]'s errors, as [`Error::SpiderClient`], except
+    ///   [`ClientError::InvalidJobState`], which indicates the job is not in a state that allows
+    ///   starting (e.g., it has already been started).
     async fn run_compression_job_to_completion(
         &self,
         spider_job_id: JobId,
@@ -117,18 +118,21 @@ impl CompressionJobSubmitter for SpiderClient {
 ///
 /// # Returns
 ///
-/// The task graph and its external inputs on success.
+/// A tuple on success, containing:
+///
+/// * The task graph.
+/// * The task graph's external inputs, positionally ordered.
 ///
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Forwarded from calls
 ///
-/// * Forwards [`TaskGraph::new`]'s return values on failure.
-/// * Forwards [`ValueTypeDescriptor::struct_from_name`]'s return values on failure.
-/// * Forwards [`TaskGraph::insert_task`]'s return values on failure.
-/// * Forwards [`TaskGraphInputBuilder::create_shared_input_payload`]'s return values on failure.
-/// * Forwards [`TaskGraphInputBuilder::append_shared_task_input`]'s return values on failure.
-/// * Forwards [`TaskGraphInputBuilder::append_task_input`]'s return values on failure.
+/// * [`TaskGraph::new`]'s errors.
+/// * [`ValueTypeDescriptor::struct_from_name`]'s errors.
+/// * [`TaskGraph::insert_task`]'s errors.
+/// * [`TaskGraphInputBuilder::create_shared_input_payload`]'s errors.
+/// * [`TaskGraphInputBuilder::append_shared_task_input`]'s errors.
+/// * [`TaskGraphInputBuilder::append_task_input`]'s errors.
 fn build_compression_task_graph<ManifestType: CompressionManifest>(
     clp_s_option: &ClpSCompressionOption,
     dataset: &DatasetName,
@@ -202,11 +206,11 @@ mod tests {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * Forwards [`build_compression_task_graph`]'s return values on failure.
-    /// * Forwards [`ValueTypeDescriptor::struct_from_name`]'s return values on failure.
-    /// * Forwards [`rmp_serde::from_slice`]'s return values on failure.
+    /// * [`build_compression_task_graph`]'s errors.
+    /// * [`ValueTypeDescriptor::struct_from_name`]'s errors.
+    /// * [`rmp_serde::from_slice`]'s errors.
     ///
     /// # Panics
     ///

@@ -120,10 +120,10 @@ impl<EncodingType: ResultEncoding> Connection<EncodingType> {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * [`ConnectionError::Encoding`] if the connection's encoder can't be created, which fails
-    ///   the session.
+    /// * [`ResultEncoder::new`]'s errors, as [`ConnectionError::Encoding`], if the connection's
+    ///   encoder can't be created, which fails the session.
     pub fn new(
         session_state: Arc<State<EncodingType>>,
         cursor: Arc<TaskCursor>,
@@ -151,19 +151,25 @@ impl<EncodingType: ResultEncoding> Connection<EncodingType> {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Returned directly
     ///
     /// * [`ConnectionError::MissingTrailer`] if the connection closes between two frames before
     ///   sending its trailer.
     /// * [`ConnectionError::TruncatedFrame`] if the connection closes in the middle of a frame.
-    /// * [`ConnectionError::SessionEnded`] if the session is dropped while the connection waits for
-    ///   more bytes or for EOF.
-    /// * [`ConnectionError::SessionFailed`] if the session fails while the connection waits for
-    ///   more bytes or for EOF.
-    /// * Forwards [`Connection::decode_buffered_frames`]'s return values on failure.
-    /// * Forwards [`read_more`]'s return values on failure.
-    /// * Forwards [`check_eof`]'s return values on failure.
-    /// * Forwards [`AsyncWriteExt::write_all`]'s return values on failure.
+    ///
+    /// ## Forwarded from calls
+    ///
+    /// * [`Self::decode_buffered_frames`]'s errors.
+    /// * [`AsyncWriteExt::write_all`]'s errors.
+    ///
+    /// ## Forwarded from values
+    ///
+    /// * The session's end, which [`State::ended`] returns, if the session ends while the
+    ///   connection waits for more bytes or for EOF:
+    ///   * [`ConnectionError::SessionEnded`] if the session is dropped.
+    ///   * [`ConnectionError::SessionFailed`] if the session fails.
+    /// * [`read_more`]'s errors, while the connection waits for more bytes.
+    /// * [`check_eof`]'s errors, while the connection waits for EOF.
     pub async fn run<StreamType: AsyncRead + AsyncWrite + Unpin>(
         &mut self,
         input_stream: &mut StreamType,
@@ -184,7 +190,11 @@ impl<EncodingType: ResultEncoding> Connection<EncodingType> {
                     // Stop reading once the session ends.
                     let num_bytes_read = tokio::select! {
                         biased;
+                        // yscope-linter: allow(errors-doc-opaque): `end` is the `SessionEnd` of
+                        // `State::ended`, which converts into `SessionEnded` or `SessionFailed`
                         end = self.session_state.ended() => return Err(end.into()),
+                        // yscope-linter: allow(errors-doc-opaque): `read_result` is the output of
+                        // the arm's `read_more(..)`
                         read_result = read_more(input_stream, &mut buffer) => read_result?,
                     };
                     if 0 == num_bytes_read {
@@ -203,7 +213,11 @@ impl<EncodingType: ResultEncoding> Connection<EncodingType> {
         // connection of a failed session isn't acknowledged, even if its EOF is already ready.
         tokio::select! {
             biased;
+            // yscope-linter: allow(errors-doc-opaque): `end` is the `SessionEnd` of `State::ended`,
+            // which converts into `SessionEnded` or `SessionFailed`
             end = self.session_state.ended() => return Err(end.into()),
+            // yscope-linter: allow(errors-doc-opaque): `result` is the output of the arm's
+            // `check_eof(..)`
             result = check_eof(input_stream, &mut buffer) => result?,
         }
 
@@ -231,12 +245,15 @@ impl<EncodingType: ResultEncoding> Connection<EncodingType> {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Returned directly
     ///
-    /// * [`ConnectionError::Protocol`] wrapping [`ProtocolError::ResultCountMismatch`] if the
-    ///   trailer doesn't count the results the connection streamed.
-    /// * Forwards [`Frame::decode`]'s return values on failure.
-    /// * Forwards [`Connection::claim`]'s return values on failure.
+    /// * [`ProtocolError::ResultCountMismatch`], as [`ConnectionError::Protocol`], if the trailer
+    ///   doesn't count the results the connection streamed.
+    ///
+    /// ## Forwarded from calls
+    ///
+    /// * [`Frame::decode`]'s errors.
+    /// * [`Self::claim`]'s errors.
     fn decode_buffered_frames(
         &mut self,
         buffer: &mut BytesMut,
@@ -264,11 +281,15 @@ impl<EncodingType: ResultEncoding> Connection<EncodingType> {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Returned directly
     ///
-    /// * [`ConnectionError::Protocol`] wrapping [`ProtocolError::UnexpectedResultIndex`] if
-    ///   `result` isn't the connection's next result.
-    /// * [`ConnectionError::Encoding`] if `result` can't be encoded, which fails the session.
+    /// * [`ProtocolError::UnexpectedResultIndex`], as [`ConnectionError::Protocol`], if `result`
+    ///   isn't the connection's next result.
+    ///
+    /// ## Forwarded from calls
+    ///
+    /// * [`ResultEncoder::encode`]'s errors, as [`ConnectionError::Encoding`], if `result` can't be
+    ///   encoded, which fails the session.
     fn claim(&mut self, result: &ResultFrame) -> Result<(), ConnectionError> {
         if result.result_index != self.num_results {
             return Err(ProtocolError::UnexpectedResultIndex {

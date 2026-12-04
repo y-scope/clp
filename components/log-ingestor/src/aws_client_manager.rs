@@ -27,9 +27,9 @@ pub trait AwsClientManagerType<Client: AwsClientType>: Send + Sync + Clone + 'st
     ///
     /// A [`Client`] instance ready for use on success.
     ///
-    /// # Errors:
+    /// # Errors
     ///
-    /// Returns an [`anyhow::Error`] on failure.
+    /// Implementations document their errors.
     async fn get(&self) -> Result<Client>;
 }
 

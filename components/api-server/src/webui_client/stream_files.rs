@@ -72,18 +72,22 @@ impl WebuiClient {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Returned directly
     ///
-    /// * [`ClientError::InvalidInput`] if:
-    ///   * The package's storage engine isn't clp-s.
-    ///   * The log event index exceeds [`i64::MAX`].
-    /// * [`ClientError::StreamExtractionTimeout`] if the configured timeout expires while
-    ///   submitting the extraction job or waiting for it to finish.
+    /// * [`ClientError::InvalidInput`] if the package's storage engine isn't clp-s.
     /// * [`ClientError::LogEventNotFound`] if the extraction job succeeds but the results cache has
     ///   no stream file containing the log event.
-    /// * Forwards [`mongodb::Collection::find_one`]'s return values on failure.
-    /// * Forwards [`Self::submit_and_wait_for_extraction_job`]'s return values on failure.
-    /// * Forwards [`StreamFileStorage::resolve_path`]'s return values on failure.
+    ///
+    /// ## Forwarded from calls
+    ///
+    /// * [`mongodb::Collection::find_one`]'s errors.
+    /// * [`Self::submit_and_wait_for_extraction_job`]'s errors.
+    /// * [`StreamFileStorage::resolve_path`]'s errors.
+    /// * [`i64::try_from`]'s errors, as [`ClientError::InvalidInput`], if the log event index
+    ///   exceeds [`i64::MAX`].
+    /// * [`tokio::time::timeout`]'s errors, as [`ClientError::StreamExtractionTimeout`], if the
+    ///   configured timeout expires while submitting the extraction job or waiting for it to
+    ///   finish.
     pub async fn extract_stream_file(
         &self,
         extraction: StreamFileExtraction,
@@ -145,11 +149,15 @@ impl WebuiClient {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * Forwards [`rmp_serde::to_vec_named`]'s return values on failure.
-    /// * Forwards [`sqlx::query::Query::execute`]'s return values on failure.
-    /// * Forwards [`job_polling::wait_for_status`]'s return values on failure.
+    /// * [`rmp_serde::to_vec_named`]'s errors.
+    /// * [`sqlx::query::Query::execute`]'s errors.
+    /// * [`job_polling::wait_for_status`]'s errors, including
+    ///   [`ClientError::ExtractionJobNotFound`] if the extraction job isn't in the query jobs
+    ///   table.
+    /// * [`query_job::get_status`]'s errors.
+    /// * [`extraction_poll_result`]'s errors.
     async fn submit_and_wait_for_extraction_job(
         &self,
         job_config: &ExtractJsonJobConfig,
@@ -241,9 +249,9 @@ impl StreamFileStorage {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * Forwards [`GetObjectFluentBuilder::presigned`]'s return values on failure.
+    /// * [`GetObjectFluentBuilder::presigned`]'s errors.
     ///
     /// [`GetObjectFluentBuilder::presigned`]:
     ///   aws_sdk_s3::operation::get_object::builders::GetObjectFluentBuilder::presigned
@@ -278,7 +286,7 @@ impl StreamFileStorage {
 ///
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Returned directly
 ///
 /// * [`ClientError::ExtractionJobFailed`] if the extraction job fails, is killed, or is cancelled.
 ///   The error is returned as [`Err`] inside [`ControlFlow::Break`].

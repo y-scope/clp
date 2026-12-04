@@ -117,9 +117,10 @@ impl FromStr for ArchiveUuid {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * [`ParseArchiveUuidError`] if `value` is not a valid UUID.
+    /// * [`uuid::Uuid::parse_str`]'s errors, as [`ParseArchiveUuidError`], if `value` is not a
+    ///   valid UUID.
     fn from_str(value: &str) -> Result<Self, Self::Err> {
         let uuid = uuid::Uuid::parse_str(value).map_err(|source| ParseArchiveUuidError {
             value: value.to_owned(),

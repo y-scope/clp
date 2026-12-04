@@ -79,9 +79,9 @@ impl<SubmitterType: SpiderJobSubmitter> CancellationMonitor<SubmitterType> {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * Forwards [`sqlx::query::QueryScalar::fetch_all`]'s return values on failure.
+    /// * [`sqlx::query::QueryScalar::fetch_all`]'s errors.
     pub async fn sweep_unsubmitted_jobs(&self) -> Result<(), Error> {
         const QUERY: &str = formatcp!(
             "SELECT `id` FROM `{QUERY_JOBS_TABLE_NAME}` WHERE `type` = ? AND `status` = ? AND \
@@ -120,10 +120,10 @@ impl<SubmitterType: SpiderJobSubmitter> CancellationMonitor<SubmitterType> {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * Forwards [`Self::fetch_next_cancel_requested_job`]'s return values on failure.
-    /// * Forwards [`Self::cancel`]'s return values on failure.
+    /// * [`Self::fetch_next_cancel_requested_job`]'s errors.
+    /// * [`Self::cancel`]'s errors.
     async fn process_next_cancellation_request(&self) -> Result<bool, Error> {
         let Some(job) = self.fetch_next_cancel_requested_job().await? else {
             return Ok(false);
@@ -140,9 +140,9 @@ impl<SubmitterType: SpiderJobSubmitter> CancellationMonitor<SubmitterType> {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * Forwards [`sqlx::query::QueryAs::fetch_optional`]'s return values on failure.
+    /// * [`sqlx::query::QueryAs::fetch_optional`]'s errors.
     async fn fetch_next_cancel_requested_job(
         &self,
     ) -> Result<Option<CancelRequestedJobRowProjection>, Error> {
@@ -162,10 +162,10 @@ impl<SubmitterType: SpiderJobSubmitter> CancellationMonitor<SubmitterType> {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * Forwards [`Self::cancel_unsubmitted_job`]'s return values on failure.
-    /// * Forwards [`Self::relay_cancellation_to_spider`]'s return values on failure.
+    /// * [`Self::cancel_unsubmitted_job`]'s errors.
+    /// * [`Self::relay_cancellation_to_spider`]'s errors.
     async fn cancel(&self, job: CancelRequestedJobRowProjection) -> Result<(), Error> {
         let Some(spider_job_id) = job.spider_job_id else {
             return self.cancel_unsubmitted_job(job.id).await;
@@ -180,12 +180,12 @@ impl<SubmitterType: SpiderJobSubmitter> CancellationMonitor<SubmitterType> {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * Forwards [`SpiderJobSubmitter::cancel_job`]'s return values on failure, except
-    ///   [`Error::SpiderClient`] with [`ClientError::JobNotFound`], which indicates the Spider job
-    ///   doesn't exist and fails the query job instead.
-    /// * Forwards [`Self::transition_from_cancel_requested`]'s return values on failure.
+    /// * [`SpiderJobSubmitter::cancel_job`]'s errors, except [`Error::SpiderClient`] with
+    ///   [`ClientError::JobNotFound`], which indicates the Spider job doesn't exist and fails the
+    ///   query job instead.
+    /// * [`Self::transition_from_cancel_requested`]'s errors.
     async fn relay_cancellation_to_spider(
         &self,
         query_job_id: QueryJobId,
@@ -226,9 +226,9 @@ impl<SubmitterType: SpiderJobSubmitter> CancellationMonitor<SubmitterType> {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * Forwards [`Self::transition_from_cancel_requested`]'s return values on failure.
+    /// * [`Self::transition_from_cancel_requested`]'s errors.
     async fn cancel_unsubmitted_job(&self, query_job_id: QueryJobId) -> Result<(), Error> {
         const CANCELLED_MESSAGE: &str = "The query job was cancelled before it was submitted.";
 
@@ -247,13 +247,16 @@ impl<SubmitterType: SpiderJobSubmitter> CancellationMonitor<SubmitterType> {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Returned directly
     ///
     /// * [`Error::JobMetadataCorrupted`] if the query job's row no longer exists.
-    /// * Forwards [`sqlx::Pool::begin`]'s return values on failure.
-    /// * Forwards [`sqlx::query::QueryScalar::fetch_optional`]'s return values on failure.
-    /// * Forwards [`sqlx::query::Query::execute`]'s return values on failure.
-    /// * Forwards [`sqlx::Transaction::commit`]'s return values on failure.
+    ///
+    /// ## Forwarded from calls
+    ///
+    /// * [`sqlx::Pool::begin`]'s errors.
+    /// * [`sqlx::query::QueryScalar::fetch_optional`]'s errors.
+    /// * [`sqlx::query::Query::execute`]'s errors.
+    /// * [`sqlx::Transaction::commit`]'s errors.
     async fn transition_from_cancel_requested(
         &self,
         query_job_id: QueryJobId,
