@@ -1,7 +1,6 @@
 #ifndef CLP_S_FILTER_BITMAPVIEW_HPP
 #define CLP_S_FILTER_BITMAPVIEW_HPP
 
-#include <algorithm>
 #include <bit>
 #include <concepts>
 #include <cstddef>
@@ -117,51 +116,96 @@ public:
      * @param value The value to set every bit to.
      */
     auto set_all_bits(bool value) -> void {
-        std::ranges::fill(m_bitmap_span, value ? cAllBitsSet : BitmapComponentType{});
-        auto const last_component_idx{m_bitmap_span.size() - 1};
-        m_bitmap_span[last_component_idx] &= get_last_component_valid_bits_mask();
+        auto const components{m_bitmap_span};
+        auto const num_components{m_bitmap_span.size()};
+        auto const fill_value{value ? cAllBitsSet : BitmapComponentType{}};
+        for (size_t component_idx{}; component_idx < num_components; ++component_idx) {
+            components[component_idx] = fill_value;
+        }
+        components[num_components - 1] &= get_last_component_valid_bits_mask();
     }
 
     /**
      * Flips every bit in the bitmap.
      */
     auto invert() -> void {
-        std::ranges::transform(m_bitmap_span, m_bitmap_span.begin(), [](auto component) {
-            return static_cast<BitmapComponentType>(~component);
-        });
-        auto const last_component_idx{m_bitmap_span.size() - 1};
-        m_bitmap_span[last_component_idx] &= get_last_component_valid_bits_mask();
+        auto const components{m_bitmap_span};
+        auto const num_components{m_bitmap_span.size()};
+        for (size_t component_idx{}; component_idx < num_components; ++component_idx) {
+            components[component_idx]
+                    = static_cast<BitmapComponentType>(~components[component_idx]);
+        }
+        components[num_components - 1] &= get_last_component_valid_bits_mask();
     }
 
     /**
      * @return Whether every bit in the bitmap is set.
      */
     [[nodiscard]] auto are_all_bits_set() const -> bool {
+        auto const components{m_bitmap_span};
         auto const last_component_idx{m_bitmap_span.size() - 1};
         auto const last_component_valid_bits_mask{get_last_component_valid_bits_mask()};
-        auto const are_non_last_components_set{
-                std::ranges::all_of(m_bitmap_span.first(last_component_idx), [](auto component) {
-                    return cAllBitsSet == component;
-                })
-        };
-        return are_non_last_components_set
-               && last_component_valid_bits_mask
-                          == (m_bitmap_span[last_component_idx] & last_component_valid_bits_mask);
+
+        // Check the first component on its own since most bitmaps can be rejected immediately.
+        if (0 != last_component_idx && cAllBitsSet != components[0]) {
+            return false;
+        }
+
+        size_t component_idx{};
+        for (; component_idx + cNumComponentsPerBlock <= last_component_idx;
+             component_idx += cNumComponentsPerBlock)
+        {
+            auto block{cAllBitsSet};
+            for (size_t i{}; i < cNumComponentsPerBlock; ++i) {
+                block &= components[component_idx + i];
+            }
+            if (cAllBitsSet != block) {
+                return false;
+            }
+        }
+
+        auto remainder{static_cast<BitmapComponentType>(
+                components[last_component_idx] | ~last_component_valid_bits_mask
+        )};
+        for (; component_idx < last_component_idx; ++component_idx) {
+            remainder &= components[component_idx];
+        }
+        return cAllBitsSet == remainder;
     }
 
     /**
      * @return Whether every bit in the bitmap is unset.
      */
     [[nodiscard]] auto are_all_bits_unset() const -> bool {
+        auto const components{m_bitmap_span};
         auto const last_component_idx{m_bitmap_span.size() - 1};
         auto const last_component_valid_bits_mask{get_last_component_valid_bits_mask()};
-        auto const are_non_last_components_unset{
-                std::ranges::all_of(m_bitmap_span.first(last_component_idx), [](auto component) {
-                    return BitmapComponentType{} == component;
-                })
-        };
-        return are_non_last_components_unset
-               && 0 == (m_bitmap_span[last_component_idx] & last_component_valid_bits_mask);
+
+        // Check the first component on its own since most bitmaps can be rejected immediately.
+        if (0 != last_component_idx && BitmapComponentType{} != components[0]) {
+            return false;
+        }
+
+        size_t component_idx{};
+        for (; component_idx + cNumComponentsPerBlock <= last_component_idx;
+             component_idx += cNumComponentsPerBlock)
+        {
+            BitmapComponentType block{};
+            for (size_t i{}; i < cNumComponentsPerBlock; ++i) {
+                block |= components[component_idx + i];
+            }
+            if (BitmapComponentType{} != block) {
+                return false;
+            }
+        }
+
+        auto remainder{static_cast<BitmapComponentType>(
+                components[last_component_idx] & last_component_valid_bits_mask
+        )};
+        for (; component_idx < last_component_idx; ++component_idx) {
+            remainder |= components[component_idx];
+        }
+        return BitmapComponentType{} == remainder;
     }
 
     /**
@@ -177,12 +221,12 @@ public:
         if (other.get_num_bits() != get_num_bits()) {
             return std::errc::invalid_argument;
         }
-        std::ranges::transform(
-                m_bitmap_span,
-                other.m_bitmap_span,
-                m_bitmap_span.begin(),
-                [](auto lhs, auto rhs) { return static_cast<BitmapComponentType>(lhs & rhs); }
-        );
+        auto const components{m_bitmap_span};
+        std::span<BitmapComponentType const> const other_components{other.m_bitmap_span};
+        auto const num_components{m_bitmap_span.size()};
+        for (size_t component_idx{}; component_idx < num_components; ++component_idx) {
+            components[component_idx] &= other_components[component_idx];
+        }
         return ystdlib::error_handling::success();
     }
 
@@ -199,12 +243,12 @@ public:
         if (other.get_num_bits() != get_num_bits()) {
             return std::errc::invalid_argument;
         }
-        std::ranges::transform(
-                m_bitmap_span,
-                other.m_bitmap_span,
-                m_bitmap_span.begin(),
-                [](auto lhs, auto rhs) { return static_cast<BitmapComponentType>(lhs | rhs); }
-        );
+        auto const components{m_bitmap_span};
+        std::span<BitmapComponentType const> const other_components{other.m_bitmap_span};
+        auto const num_components{m_bitmap_span.size()};
+        for (size_t component_idx{}; component_idx < num_components; ++component_idx) {
+            components[component_idx] |= other_components[component_idx];
+        }
         return ystdlib::error_handling::success();
     }
 
@@ -253,6 +297,10 @@ private:
     static constexpr BitmapComponentType cAllBitsSet{
             std::numeric_limits<BitmapComponentType>::max()
     };
+    // Number of components reduced together before checking for an early exit in the
+    // `are_all_bits_*` scans. Checking once per block (rather than once per component) lets the
+    // inner reduction be vectorized while bounding the amount of work past the first mismatch.
+    static constexpr size_t cNumComponentsPerBlock{64 / sizeof(BitmapComponentType)};
 
     // Constructors
     BitmapView(std::span<BitmapComponentType> bitmap_span, size_t num_bits)
@@ -272,36 +320,72 @@ private:
     template <bool visit_set>
     [[nodiscard]] auto visit_bits(BitVisitorReq auto bit_visitor)
             -> ystdlib::error_handling::Result<void> {
+        auto const components{m_bitmap_span};
         auto const last_component_idx{m_bitmap_span.size() - 1};
-        auto const last_component_valid_bits_mask{get_last_component_valid_bits_mask()};
-        for (size_t component_idx{}; component_idx < m_bitmap_span.size(); ++component_idx) {
-            auto const component{m_bitmap_span[component_idx]};
-            auto const valid_bits_mask{
-                    last_component_idx == component_idx ? last_component_valid_bits_mask
-                                                        : cAllBitsSet
-            };
-            auto const candidates{static_cast<BitmapComponentType>(
-                    (visit_set ? component : static_cast<BitmapComponentType>(~component))
-                    & valid_bits_mask
-            )};
-            if (BitmapComponentType{} == candidates) {
-                continue;
-            }
-
-            auto new_component{visit_set ? BitmapComponentType{} : component};
-            for (auto remaining{candidates}; 0 != remaining;
-                 remaining = static_cast<BitmapComponentType>(remaining & (remaining - 1)))
-            {
-                auto const bit_offset{static_cast<size_t>(std::countr_zero(remaining))};
-                auto const bit_idx{(component_idx * cNumBitsPerComponent) + bit_offset};
-                if (YSTDLIB_ERROR_HANDLING_TRYX(bit_visitor(bit_idx))) {
-                    new_component |= static_cast<BitmapComponentType>(
-                            BitmapComponentType{1} << bit_offset
-                    );
-                }
-            }
-            m_bitmap_span[component_idx] = new_component;
+        for (size_t component_idx{}; component_idx < last_component_idx; ++component_idx) {
+            YSTDLIB_ERROR_HANDLING_TRYV(
+                    visit_component_bits<visit_set>(
+                            components[component_idx],
+                            component_idx,
+                            cAllBitsSet,
+                            bit_visitor
+                    )
+            );
         }
+        return visit_component_bits<visit_set>(
+                components[last_component_idx],
+                last_component_idx,
+                get_last_component_valid_bits_mask(),
+                bit_visitor
+        );
+    }
+
+    /**
+     * Visits the bits selected by `visit_set` within a single component in ascending index order,
+     * setting each visited bit to the value returned by the visitor.
+     *
+     * @tparam visit_set Whether to visit set bits (`true`) or unset bits (`false`).
+     * @param component The component to visit. Only written if every visit succeeds.
+     * @param component_idx The index of `component` in the bitmap.
+     * @param valid_bits_mask The bitmask of the bits in `component` that are within the bitmap.
+     * @param bit_visitor
+     * @return A void result on success, or an error code indicating the failure:
+     * - Forwards `bit_visitor`'s return values on failure.
+     */
+    template <bool visit_set>
+    [[nodiscard]] static auto visit_component_bits(
+            BitmapComponentType& component,
+            size_t component_idx,
+            BitmapComponentType valid_bits_mask,
+            BitVisitorReq auto& bit_visitor
+    ) -> ystdlib::error_handling::Result<void> {
+        auto const old_component{component};
+        auto const candidates{static_cast<BitmapComponentType>(
+                (visit_set ? old_component : static_cast<BitmapComponentType>(~old_component))
+                & valid_bits_mask
+        )};
+        if (BitmapComponentType{} == candidates) {
+            return ystdlib::error_handling::success();
+        }
+
+        auto const first_bit_idx{component_idx * cNumBitsPerComponent};
+        auto new_component{visit_set ? BitmapComponentType{} : old_component};
+        for (auto remaining{candidates}; 0 != remaining;
+             remaining = static_cast<BitmapComponentType>(remaining & (remaining - 1)))
+        {
+            auto const bit_offset{static_cast<size_t>(std::countr_zero(remaining))};
+            auto const bit_mask{static_cast<BitmapComponentType>(
+                    remaining & (BitmapComponentType{} - remaining)
+            )};
+            bool const new_value{
+                    YSTDLIB_ERROR_HANDLING_TRYX(bit_visitor(first_bit_idx + bit_offset))
+            };
+            // Merge the visitor's result without branching on it, since it is often unpredictable.
+            new_component |= static_cast<BitmapComponentType>(
+                    bit_mask & (BitmapComponentType{} - static_cast<BitmapComponentType>(new_value))
+            );
+        }
+        component = new_component;
         return ystdlib::error_handling::success();
     }
 
