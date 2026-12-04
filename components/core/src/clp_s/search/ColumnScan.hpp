@@ -6,19 +6,32 @@
 #include <optional>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
+
+#include <ystdlib/containers/Array.hpp>
 
 #include <clp/Query.hpp>
 #include <clp_s/ColumnReader.hpp>
 #include <clp_s/Defs.hpp>
+#include <clp_s/ErrorCode.hpp>
+#include <clp_s/filter/BitmapView.hpp>
 #include <clp_s/SchemaReader.hpp>
 #include <clp_s/search/ast/Expression.hpp>
 #include <clp_s/search/ast/FilterExpr.hpp>
+#include <clp_s/TraceableException.hpp>
 
 namespace clp_s::search {
 class ColumnScan : public FilterClass {
 public:
-    using Bitmap = std::vector<uint8_t>;
+    // Types
+    class OperationFailed : public TraceableException {
+    public:
+        // Constructors
+        OperationFailed(ErrorCode error_code, char const* const filename, int line_number)
+                : TraceableException(error_code, filename, line_number) {}
+    };
+
     using BasicReaderMap = std::unordered_map<int32_t, std::vector<BaseColumnReader*>>;
     using ClpStringReaderMap = std::unordered_map<int32_t, std::vector<ClpStringColumnReader*>>;
     using VarStringReaderMap
@@ -38,8 +51,10 @@ public:
         std::unordered_map<ast::FilterExpr*, std::vector<VariableStringColumnReader*>> var_string;
     };
 
+    // Factory methods
     /**
      * Attempts to build a column scan for the given expression over the given ERT.
+     *
      * @param expression
      * @param basic_readers A map of relevant primitive type readers for the given ERT.
      * @param clp_string_readers A map of relevant clp string readers for the given ERT.
@@ -51,8 +66,11 @@ public:
      * @param clp_queries A map of precomputed clp string searches.
      * @param var_matches A map of precomputed variable string searches.
      * @param num_messages The number of messages in the given ERT.
-     * @return A ColumnScan with a precomputed bitmap recording every matching result on success,
-     * or std::nullopt when ColumnScan does not support the query given by `expression`.
+     * @return A ColumnScan with a precomputed bitmap recording every matching result on success.
+     * @return std::nullopt when ColumnScan does not support the query given by `expression`, or
+     * when `num_messages` is zero.
+     * @throws OperationFailed if an internal bitmap operation fails.
+     * @throws Forwards `ast::ColumnDescriptor::get_bound_node_id`'s exceptions.
      */
     [[nodiscard]] static auto try_create(
             std::shared_ptr<ast::Expression> const& expression,
@@ -67,7 +85,9 @@ public:
             uint64_t num_messages
     ) -> std::optional<ColumnScan>;
 
-    // Default move constructor
+    // Constructors
+    // Default move constructor. Moving the storage transfers its heap buffer without relocating
+    // it, so the `BitmapView` moved alongside it keeps pointing at the same buffer.
     ColumnScan(ColumnScan&&) = default;
 
     // Delete copy constructor
@@ -80,24 +100,18 @@ public:
     // Destructor
     virtual ~ColumnScan() = default;
 
+    // Methods
     auto init(SchemaReader*, std::vector<BaseColumnReader*> const&) -> void override {}
 
+    /**
+     * @param cur_message
+     * @return Whether `cur_message` matches the query.
+     * @throws OperationFailed if `cur_message` is out of range.
+     */
     [[nodiscard]] auto filter(uint64_t cur_message) -> bool override;
 
 private:
-    ColumnScan(
-            ast::Expression* expression,
-            BasicReaderMap const& basic_readers,
-            ClpStringReaderMap const& clp_string_readers,
-            VarStringReaderMap const& var_string_readers,
-            TimestampReaderMap const& timestamp_readers,
-            PositionalReaderMaps const& positional_readers,
-            DeprecatedDateStringColumnReader* deprecated_datestring_reader,
-            ClpQueryMap const& clp_queries,
-            VarMatchMap const& var_matches,
-            uint64_t num_messages
-    );
-
+    // Methods
     /**
      * Checks whether an expression can be evaluated by ColumnScan.
      * @param expr
@@ -133,61 +147,16 @@ private:
             VarMatchMap const& var_matches
     ) -> bool;
 
-    /**
-     * Builds a bitmap for an expression tree using the supplied reader/query maps.
-     * @param expr
-     * @param basic_readers
-     * @param clp_string_readers
-     * @param var_string_readers
-     * @param timestamp_readers
-     * @param positional_readers
-     * @param deprecated_datestring_reader
-     * @param clp_queries
-     * @param var_matches
-     * @return A bitmap indexed by message number, with nonzero entries for matching messages.
-     */
-    [[nodiscard]] auto build_node(
-            ast::Expression* expr,
-            BasicReaderMap const& basic_readers,
-            ClpStringReaderMap const& clp_string_readers,
-            VarStringReaderMap const& var_string_readers,
-            TimestampReaderMap const& timestamp_readers,
-            PositionalReaderMaps const& positional_readers,
-            DeprecatedDateStringColumnReader* deprecated_datestring_reader,
-            ClpQueryMap const& clp_queries,
-            VarMatchMap const& var_matches
-    ) const -> Bitmap;
+    // Constructor
+    ColumnScan(ystdlib::containers::Array<uint64_t> storage, filter::BitmapView<uint64_t> matches)
+            : m_storage{std::move(storage)},
+              m_matches{matches} {}
 
-    /**
-     * Builds a bitmap for a single filter using the supplied reader/query maps.
-     * @pre can_build_filter has returned true for filter with the same query and variable-match
-     * maps.
-     * @param filter
-     * @param basic_readers
-     * @param clp_string_readers
-     * @param var_string_readers
-     * @param timestamp_readers
-     * @param positional_readers
-     * @param deprecated_datestring_reader
-     * @param clp_queries
-     * @param var_matches
-     * @return A bitmap indexed by message number, with nonzero entries for matching messages.
-     * @throws Forwards `ast::ColumnDescriptor::get_bound_node_id`'s exceptions.
-     */
-    [[nodiscard]] auto build_filter(
-            ast::FilterExpr* filter,
-            BasicReaderMap const& basic_readers,
-            ClpStringReaderMap const& clp_string_readers,
-            VarStringReaderMap const& var_string_readers,
-            TimestampReaderMap const& timestamp_readers,
-            PositionalReaderMaps const& positional_readers,
-            DeprecatedDateStringColumnReader* deprecated_datestring_reader,
-            ClpQueryMap const& clp_queries,
-            VarMatchMap const& var_matches
-    ) const -> Bitmap;
-
-    uint64_t m_num_messages{};
-    Bitmap m_matches;
+    // Variables
+    // The storage is kept alive alongside a `BitmapView` over it, and must be declared first so
+    // that it outlives the view.
+    ystdlib::containers::Array<uint64_t> m_storage;
+    filter::BitmapView<uint64_t> m_matches;
 };
 }  // namespace clp_s::search
 
