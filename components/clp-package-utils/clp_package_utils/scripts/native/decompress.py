@@ -66,8 +66,8 @@ def extract_json(
             archive_id,
             target_chunk_size,
         )
-    except (http.client.HTTPException, OSError, ValueError, yaml.YAMLError) as e:
-        logger.exception("JSON extraction failed: %s", e, exc_info=logger.isEnabledFor(logging.DEBUG))
+    except (http.client.HTTPException, OSError, ValueError, yaml.YAMLError):
+        logger.exception("JSON extraction failed", exc_info=logger.isEnabledFor(logging.DEBUG))
         return -1
     except KeyboardInterrupt:
         logger.info("Stopped waiting for JSON extraction.")
