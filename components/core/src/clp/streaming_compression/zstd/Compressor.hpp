@@ -91,6 +91,8 @@ public:
     auto flush_without_ending_frame() -> void;
 
 private:
+    friend struct CompressorTestAccess;
+
     // Variables
     WriterInterface* m_compressed_stream_writer{nullptr};
 
