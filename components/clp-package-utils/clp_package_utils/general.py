@@ -111,7 +111,6 @@ class DockerMountType(enum.IntEnum):
 class JobType(KebabCaseStrEnum):
     COMPRESSION = auto()
     FILE_EXTRACTION = auto()
-    JSON_EXTRACTION = auto()
     SEARCH = auto()
 
 
@@ -177,7 +176,7 @@ def http_request(
     method: str = "GET",
     max_attempts: int = 2,
     retry_delay: float = 1.0,
-    timeout: float = 5.0,
+    timeout: float | None = 5.0,
 ) -> http.client.HTTPResponse:
     """
     Sends an HTTP request with retry logic.
@@ -188,7 +187,7 @@ def http_request(
     :param method: HTTP method.
     :param max_attempts: Number of attempts before giving up. Must be >= 1.
     :param retry_delay: Seconds to wait between retries.
-    :param timeout: Seconds to wait for a response per attempt.
+    :param timeout: Seconds to wait for a response per attempt, or None for no timeout.
     :return: The HTTP response.
     :raise ValueError: If max_attempts < 1.
     :raise urllib.error.URLError: If all attempts fail due to a network-level error.

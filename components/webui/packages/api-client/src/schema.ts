@@ -21,6 +21,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/extract": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Extracts an archive's ordered JSON stream to the configured stream output and waits for the extraction job to finish. Only the clp-s storage engine is supported. A client disconnect does not cancel a submitted job. */
+        post: operations["extract_archive"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/health": {
         parameters: {
             query?: never;
@@ -306,6 +323,39 @@ export interface components {
             /** @enum {string} */
             type: "count_by_time";
         };
+        /** @description Request body for the archive extraction endpoint. */
+        ArchiveExtraction: {
+            /**
+             * Format: uuid
+             * @description The UUID of the archive to extract.
+             */
+            archive_id: string;
+            /** @description The dataset containing the archive. */
+            dataset: string;
+            /**
+             * Format: int64
+             * @description The target uncompressed chunk size in bytes. Omit or set to `null` to extract one chunk.
+             */
+            target_chunk_size?: number | null;
+        };
+        /** @description The result of an unsuccessful archive extraction. */
+        ArchiveExtractionFailure: {
+            /**
+             * Format: int64
+             * @description The ID of the unsuccessful extraction job.
+             */
+            job_id: number;
+            /** @description The terminal status of the extraction job. */
+            status: components["schemas"]["ExtractionFailureStatus"];
+        };
+        /** @description The result of a successful archive extraction. */
+        ArchiveExtractionResult: {
+            /**
+             * Format: int64
+             * @description The ID of the successful extraction job.
+             */
+            job_id: number;
+        };
         /** @description Response body of the compression-job submission endpoint. */
         CompressionJob: {
             /**
@@ -506,6 +556,11 @@ export interface components {
             /** @description The logs-input path of the directory that contains the entry. */
             parent_path: string;
         };
+        /**
+         * @description Unsuccessful terminal statuses of an extraction job.
+         * @enum {string}
+         */
+        ExtractionFailureStatus: "failed" | "killed" | "cancelled";
         /** @description Ingestion details statistics. */
         IngestionDetails: {
             /**
@@ -778,6 +833,83 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    extract_archive: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ArchiveExtraction"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArchiveExtractionResult"];
+                };
+            };
+            /** @description The request body isn't valid JSON or couldn't be read, or the storage engine isn't clp-s. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            /** @description The extraction job was cancelled. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArchiveExtractionFailure"];
+                };
+            };
+            /** @description The request body exceeds the configured size limit. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            /** @description The Content-Type header is missing or isn't a JSON media type. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            /** @description The JSON body has missing or unknown fields, or invalid values such as an invalid dataset name, a non-UUID archive ID, or a non-positive chunk size. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            /** @description The extraction job failed or was killed. If submission or polling failed, the response body is empty. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArchiveExtractionFailure"];
+                };
             };
         };
     };

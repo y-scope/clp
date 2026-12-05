@@ -9,7 +9,6 @@ from clp_py_utils.clp_config import (
     CLP_DB_PASS_ENV_VAR_NAME,
     CLP_DB_USER_ENV_VAR_NAME,
     CLP_DEFAULT_CONFIG_FILE_RELATIVE_PATH,
-    CLP_DEFAULT_DATASET_NAME,
     ClpConfig,
     ClpDbUserType,
     StorageEngine,
@@ -31,9 +30,9 @@ from clp_package_utils.general import (
     JobType,
     load_config_file,
     validate_and_load_db_credentials_file,
-    validate_dataset_name,
     validate_path_could_be_dir,
 )
+from clp_package_utils.scripts.native.decompress import extract_json
 
 logger = logging.getLogger(__file__)
 
@@ -171,81 +170,24 @@ def handle_extract_file_cmd(
     return ret_code
 
 
-def handle_extract_json_cmd(
-    parsed_args: argparse.Namespace,
-    clp_home: pathlib.Path,
-    default_config_file_path: pathlib.Path,
-) -> int:
+def handle_extract_json_cmd(parsed_args: argparse.Namespace) -> int:
     """
     Handles the JSON extraction command.
     :param parsed_args:
-    :param clp_home:
-    :param default_config_file_path:
     :return: exit code of extraction command, or -1 if an error is encountered.
     """
-    # Validate and load config file
-    clp_config = validate_and_load_config(
-        clp_home, pathlib.Path(parsed_args.config), default_config_file_path
-    )
-    if clp_config is None:
-        return -1
-
-    storage_engine = clp_config.package.storage_engine
-    if StorageEngine.CLP_S != storage_engine:
-        logger.error(f"JSON extraction is not supported for storage engine `{storage_engine}`.")
-        return -1
-
-    dataset = CLP_DEFAULT_DATASET_NAME if parsed_args.dataset is None else parsed_args.dataset
     try:
-        clp_db_connection_params = clp_config.database.get_clp_connection_params_and_type(True)
-        validate_dataset_name(clp_db_connection_params["table_prefix"], dataset)
-    except Exception as e:
-        logger.error(e)
+        config_file_path = resolve_host_path_in_container(pathlib.Path(parsed_args.config))
+    except (OSError, ValueError):
+        logger.exception("Failed to resolve config file path.")
         return -1
 
-    container_name = generate_container_name(str(JobType.JSON_EXTRACTION))
-    container_clp_config, mounts = generate_container_config(clp_config, clp_home)
-    generated_config_path_on_container, generated_config_path_on_host = dump_container_config(
-        container_clp_config, clp_config, get_container_config_filename(container_name)
+    return extract_json(
+        config_file_path,
+        parsed_args.dataset,
+        parsed_args.archive_id,
+        parsed_args.target_chunk_size,
     )
-    necessary_mounts = [mounts.logs_dir]
-    credentials = clp_config.database.credentials
-    extra_env_vars = {
-        CLP_DB_PASS_ENV_VAR_NAME: credentials[ClpDbUserType.CLP].password,
-        CLP_DB_USER_ENV_VAR_NAME: credentials[ClpDbUserType.CLP].username,
-    }
-    container_start_cmd = generate_container_start_cmd(
-        container_name, necessary_mounts, clp_config.container_image_ref, extra_env_vars
-    )
-
-    # fmt: off
-    extract_cmd = [
-        "python3",
-        "-m", "clp_package_utils.scripts.native.decompress",
-        "--config", str(generated_config_path_on_container),
-    ]
-    # fmt: on
-    if parsed_args.verbose:
-        extract_cmd.append("--verbose")
-    extract_cmd.extend((EXTRACT_JSON_CMD, parsed_args.archive_id, "--dataset", dataset))
-    if parsed_args.target_chunk_size is not None:
-        extract_cmd.extend(("--target-chunk-size", str(parsed_args.target_chunk_size)))
-
-    cmd = container_start_cmd + extract_cmd
-
-    proc = subprocess.run(cmd, check=False)
-    ret_code = proc.returncode
-    if 0 != ret_code:
-        logger.error("JSON extraction failed.")
-        logger.debug(f"Docker command failed: {shlex.join(cmd)}")
-
-    # Remove generated files
-    resolved_generated_config_path_on_host = resolve_host_path_in_container(
-        generated_config_path_on_host
-    )
-    resolved_generated_config_path_on_host.unlink()
-
-    return ret_code
 
 
 def main(argv: list[str]) -> int:
@@ -308,7 +250,8 @@ def main(argv: list[str]) -> int:
     if EXTRACT_FILE_CMD == command:
         return handle_extract_file_cmd(parsed_args, clp_home, default_config_file_path)
     if EXTRACT_JSON_CMD == command:
-        return handle_extract_json_cmd(parsed_args, clp_home, default_config_file_path)
+        logging.basicConfig(level=logger.level)
+        return handle_extract_json_cmd(parsed_args)
     logger.exception(f"Unexpected command: {command}")
     return -1
 

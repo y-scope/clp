@@ -1,4 +1,4 @@
-//! A client for the API server's query and compression operations.
+//! A client for the API server's query, extraction, and compression operations.
 
 mod compression;
 mod query;

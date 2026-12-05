@@ -1,19 +1,13 @@
 //! Extraction of stream files for the `WebUI`'s log viewer.
 
-use std::ops::ControlFlow;
 use std::time::Duration;
 
 use aws_sdk_s3::presigning::PresigningConfig;
 use clp_rust_utils::aws::AWS_DEFAULT_REGION;
 use clp_rust_utils::clp_config::package::config::ApiServer;
-use clp_rust_utils::clp_config::package::config::StorageEngine;
 use clp_rust_utils::clp_config::package::config::StreamOutputStorage;
-use clp_rust_utils::database::mysql::query_job;
 use clp_rust_utils::dataset::DatasetName;
-use clp_rust_utils::job_config::ExtractJsonJobConfig;
-use clp_rust_utils::job_config::QUERY_JOBS_TABLE_NAME;
-use clp_rust_utils::job_config::QueryJobStatus;
-use clp_rust_utils::job_config::QueryJobType;
+use clp_rust_utils::job_config::ExtractJobConfig;
 use clp_rust_utils::types::ArchiveUuid;
 use mongodb::bson::doc;
 use non_empty_string::NonEmptyString;
@@ -22,7 +16,7 @@ use serde::Serialize;
 use utoipa::ToSchema;
 
 use crate::error::ClientError;
-use crate::job_polling;
+use crate::extraction_job;
 use crate::webui_client::WebuiClient;
 
 /// Request body for the stream-file extraction endpoint.
@@ -74,14 +68,15 @@ impl WebuiClient {
     ///
     /// ## Returned directly
     ///
-    /// * [`ClientError::InvalidInput`] if the package's storage engine isn't clp-s.
+    /// * [`ClientError::ExtractionJobFailed`] if the extraction job finishes unsuccessfully.
     /// * [`ClientError::LogEventNotFound`] if the extraction job succeeds but the results cache has
     ///   no stream file containing the log event.
     ///
     /// ## Forwarded from calls
     ///
     /// * [`mongodb::Collection::find_one`]'s errors.
-    /// * [`Self::submit_and_wait_for_extraction_job`]'s errors.
+    /// * [`extraction_job::validate_storage_engine`]'s errors.
+    /// * [`extraction_job::submit_and_wait`]'s errors.
     /// * [`StreamFileStorage::resolve_path`]'s errors.
     /// * [`i64::try_from`]'s errors, as [`ClientError::InvalidInput`], if the log event index
     ///   exceeds [`i64::MAX`].
@@ -92,11 +87,7 @@ impl WebuiClient {
         &self,
         extraction: StreamFileExtraction,
     ) -> Result<StreamFileMetadata, ClientError> {
-        if self.config.package.storage_engine != StorageEngine::ClpS {
-            return Err(ClientError::InvalidInput(
-                "stream extraction requires the clp-s storage engine".to_owned(),
-            ));
-        }
+        extraction_job::validate_storage_engine(&self.config.package.storage_engine)?;
         let log_event_idx = i64::try_from(extraction.log_event_idx).map_err(|_| {
             ClientError::InvalidInput("log_event_idx must not exceed i64::MAX".to_owned())
         })?;
@@ -113,21 +104,29 @@ impl WebuiClient {
         let mut metadata = if let Some(metadata) = stream_files.find_one(filter.clone()).await? {
             metadata
         } else {
-            let timeout_secs = self
-                .get_api_server_config()
-                .stream_file_extraction_timeout_secs
-                .get();
-            let job_config = ExtractJsonJobConfig {
+            let api_config = self.get_api_server_config();
+            let timeout_secs = api_config.stream_file_extraction_timeout_secs.get();
+            let job_config = ExtractJobConfig {
                 dataset: extraction.dataset,
-                archive_id: extraction.archive_id,
-                target_chunk_size: Some(self.config.stream_output.target_uncompressed_size.get()),
+                archive_uuid: extraction.archive_id,
+                target_chunk_size: Some(self.config.stream_output.target_uncompressed_size),
             };
-            tokio::time::timeout(
+            let outcome = tokio::time::timeout(
                 Duration::from_secs(timeout_secs),
-                self.submit_and_wait_for_extraction_job(&job_config),
+                extraction_job::submit_and_wait(
+                    &self.sql_pool,
+                    &api_config.query_job_polling,
+                    job_config,
+                ),
             )
             .await
             .map_err(|_| ClientError::StreamExtractionTimeout(timeout_secs))??;
+            if let extraction_job::Outcome::Unsuccessful { job_id, status } = outcome {
+                return Err(ClientError::ExtractionJobFailed {
+                    job_id,
+                    status: status.into(),
+                });
+            }
             stream_files
                 .find_one(filter)
                 .await?
@@ -142,44 +141,6 @@ impl WebuiClient {
             .resolve_path(&metadata.path)
             .await?;
         Ok(metadata)
-    }
-
-    /// Submits a JSON extraction job to the query jobs table, and polls its status until it
-    /// finishes.
-    ///
-    /// # Errors
-    ///
-    /// ## Forwarded from calls
-    ///
-    /// * [`rmp_serde::to_vec_named`]'s errors.
-    /// * [`sqlx::query::Query::execute`]'s errors.
-    /// * [`job_polling::wait_for_status`]'s errors, including
-    ///   [`ClientError::ExtractionJobNotFound`] if the extraction job isn't in the query jobs
-    ///   table.
-    /// * [`query_job::get_status`]'s errors.
-    /// * [`extraction_poll_result`]'s errors.
-    async fn submit_and_wait_for_extraction_job(
-        &self,
-        job_config: &ExtractJsonJobConfig,
-    ) -> Result<(), ClientError> {
-        let job_id = sqlx::query(&format!(
-            "INSERT INTO `{QUERY_JOBS_TABLE_NAME}` (`job_config`, `type`) VALUES (?, ?)"
-        ))
-        .bind(rmp_serde::to_vec_named(job_config)?)
-        .bind(QueryJobType::ExtractJson)
-        .execute(&self.sql_pool)
-        .await?
-        .last_insert_id();
-
-        let sql_pool = self.sql_pool.clone();
-        job_polling::wait_for_status(
-            &self.get_api_server_config().query_job_polling,
-            async move || query_job::get_status(&sql_pool, job_id).await,
-            || ClientError::ExtractionJobNotFound(job_id),
-            |status| extraction_poll_result(job_id, status),
-        )
-        .await
-        .map(|_| ())
     }
 
     /// # Returns
@@ -279,37 +240,8 @@ impl StreamFileStorage {
     }
 }
 
-/// # Returns
-///
-/// [`ControlFlow::Break`] with `Ok(())` on success, or [`ControlFlow::Continue`] if the extraction
-/// job has not reached a terminal status.
-///
-/// # Errors
-///
-/// ## Returned directly
-///
-/// * [`ClientError::ExtractionJobFailed`] if the extraction job fails, is killed, or is cancelled.
-///   The error is returned as [`Err`] inside [`ControlFlow::Break`].
-const fn extraction_poll_result(
-    job_id: u64,
-    status: QueryJobStatus,
-) -> ControlFlow<Result<(), ClientError>> {
-    match status {
-        QueryJobStatus::Succeeded => ControlFlow::Break(Ok(())),
-        QueryJobStatus::Pending
-        | QueryJobStatus::Running
-        | QueryJobStatus::CancelRequested
-        | QueryJobStatus::Cancelling => ControlFlow::Continue(()),
-        QueryJobStatus::Failed | QueryJobStatus::Killed | QueryJobStatus::Cancelled => {
-            ControlFlow::Break(Err(ClientError::ExtractionJobFailed { job_id, status }))
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use std::ops::ControlFlow;
-
     use clp_rust_utils::aws::AWS_DEFAULT_REGION;
     use clp_rust_utils::clp_config::AwsAuthentication;
     use clp_rust_utils::clp_config::AwsCredentials;
@@ -320,49 +252,12 @@ mod tests {
     use clp_rust_utils::clp_config::package::config::StreamOutput;
     use clp_rust_utils::clp_config::package::config::StreamOutputStorage;
     use clp_rust_utils::dataset::DatasetName;
-    use clp_rust_utils::job_config::QueryJobStatus as Status;
     use clp_rust_utils::types::non_empty_string::ExpectedNonEmpty;
     use non_empty_string::NonEmptyString;
 
     use super::StreamFileExtraction;
     use super::StreamFileStorage;
-    use super::extraction_poll_result;
-    use crate::error::ClientError;
     use crate::webui_client::WebuiClient;
-
-    #[test]
-    fn extraction_poll_result_maps_every_status() {
-        const JOB_ID: u64 = 42;
-
-        for (status, expected) in [
-            (Status::Pending, ControlFlow::Continue(())),
-            (Status::Running, ControlFlow::Continue(())),
-            (Status::Succeeded, ControlFlow::Break(Ok(()))),
-            (Status::Failed, ControlFlow::Break(Err(Status::Failed))),
-            (Status::CancelRequested, ControlFlow::Continue(())),
-            (Status::Cancelling, ControlFlow::Continue(())),
-            (
-                Status::Cancelled,
-                ControlFlow::Break(Err(Status::Cancelled)),
-            ),
-            (Status::Killed, ControlFlow::Break(Err(Status::Killed))),
-        ] {
-            let result = extraction_poll_result(JOB_ID, status).map_break(|result| {
-                result.map_err(|error| {
-                    let ClientError::ExtractionJobFailed {
-                        job_id,
-                        status: failed_status,
-                    } = error
-                    else {
-                        panic!("status {status:?} returned {error:?}");
-                    };
-                    assert_eq!(job_id, JOB_ID, "status: {status:?}");
-                    failed_status
-                })
-            });
-            assert_eq!(result, expected, "status: {status:?}");
-        }
-    }
 
     #[tokio::test]
     async fn extraction_is_rejected_under_the_clp_storage_engine() -> anyhow::Result<()> {
