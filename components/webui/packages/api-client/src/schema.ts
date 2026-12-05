@@ -338,11 +338,21 @@ export interface components {
              */
             target_chunk_size?: number | null;
         };
-        /** @description The result of a completed archive extraction. */
+        /** @description The result of an unsuccessful archive extraction. */
+        ArchiveExtractionFailure: {
+            /**
+             * Format: int64
+             * @description The ID of the unsuccessful extraction job.
+             */
+            job_id: number;
+            /** @description The terminal status of the extraction job. */
+            status: components["schemas"]["ExtractionFailureStatus"];
+        };
+        /** @description The result of a successful archive extraction. */
         ArchiveExtractionResult: {
             /**
              * Format: int64
-             * @description The ID of the completed extraction job.
+             * @description The ID of the successful extraction job.
              */
             job_id: number;
         };
@@ -546,6 +556,11 @@ export interface components {
             /** @description The logs-input path of the directory that contains the entry. */
             parent_path: string;
         };
+        /**
+         * @description Unsuccessful terminal statuses of an extraction job.
+         * @enum {string}
+         */
+        ExtractionFailureStatus: "failed" | "killed" | "cancelled";
         /** @description Ingestion details statistics. */
         IngestionDetails: {
             /**
@@ -851,6 +866,15 @@ export interface operations {
                     "text/plain": string;
                 };
             };
+            /** @description The extraction job was cancelled. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArchiveExtractionFailure"];
+                };
+            };
             /** @description The request body exceeds the configured size limit. */
             413: {
                 headers: {
@@ -878,12 +902,14 @@ export interface operations {
                     "text/plain": string;
                 };
             };
-            /** @description Submitting the job, running the extraction, or waiting for completion failed, or the job was cancelled. */
+            /** @description The extraction job failed or was killed. If submission or polling failed, the response body is empty. */
             500: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["ArchiveExtractionFailure"];
+                };
             };
         };
     };

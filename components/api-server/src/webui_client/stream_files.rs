@@ -68,6 +68,7 @@ impl WebuiClient {
     ///
     /// ## Returned directly
     ///
+    /// * [`ClientError::ExtractionJobFailed`] if the extraction job finishes unsuccessfully.
     /// * [`ClientError::LogEventNotFound`] if the extraction job succeeds but the results cache has
     ///   no stream file containing the log event.
     ///
@@ -110,7 +111,7 @@ impl WebuiClient {
                 archive_uuid: extraction.archive_id,
                 target_chunk_size: Some(self.config.stream_output.target_uncompressed_size),
             };
-            tokio::time::timeout(
+            let outcome = tokio::time::timeout(
                 Duration::from_secs(timeout_secs),
                 extraction_job::submit_and_wait(
                     &self.sql_pool,
@@ -120,6 +121,12 @@ impl WebuiClient {
             )
             .await
             .map_err(|_| ClientError::StreamExtractionTimeout(timeout_secs))??;
+            if let extraction_job::Outcome::Unsuccessful { job_id, status } = outcome {
+                return Err(ClientError::ExtractionJobFailed {
+                    job_id,
+                    status: status.into(),
+                });
+            }
             stream_files
                 .find_one(filter)
                 .await?

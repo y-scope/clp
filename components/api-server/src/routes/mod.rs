@@ -10,6 +10,7 @@ use axum::extract::Query;
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
+use axum::response::Response;
 use axum::response::Sse;
 use axum::response::sse::Event;
 use axum::response::sse::KeepAlive;
@@ -42,6 +43,8 @@ use crate::client::CompressionUsage;
 use crate::client::CompressionUsageParams;
 use crate::client::QueryConfig;
 use crate::client::ValidatedCompressionUsageParams;
+use crate::extraction_job;
+use crate::extraction_job::ExtractionFailureStatus;
 pub use crate::sse::SseEncoding;
 use crate::sse::SseResponse;
 use crate::webui_client::WebuiClient;
@@ -180,11 +183,52 @@ struct ArchiveExtraction {
     target_chunk_size: Option<NonZeroU64>,
 }
 
-/// The result of a completed archive extraction.
+impl From<ArchiveExtraction> for ExtractJobConfig {
+    fn from(extraction: ArchiveExtraction) -> Self {
+        Self {
+            dataset: extraction.dataset,
+            archive_uuid: extraction.archive_id,
+            target_chunk_size: extraction.target_chunk_size,
+        }
+    }
+}
+
+/// The result of a successful archive extraction.
 #[derive(Serialize, ToSchema)]
 struct ArchiveExtractionResult {
-    /// The ID of the completed extraction job.
+    /// The ID of the successful extraction job.
     job_id: u64,
+}
+
+/// The result of an unsuccessful archive extraction.
+#[derive(Serialize, ToSchema)]
+struct ArchiveExtractionFailure {
+    /// The ID of the unsuccessful extraction job.
+    job_id: u64,
+
+    /// The terminal status of the extraction job.
+    status: ExtractionFailureStatus,
+}
+
+impl IntoResponse for extraction_job::Outcome {
+    fn into_response(self) -> Response {
+        match self {
+            Self::Succeeded { job_id } => Json(ArchiveExtractionResult { job_id }).into_response(),
+            Self::Unsuccessful { job_id, status } => {
+                let status_code = match status {
+                    ExtractionFailureStatus::Cancelled => StatusCode::CONFLICT,
+                    ExtractionFailureStatus::Failed | ExtractionFailureStatus::Killed => {
+                        StatusCode::INTERNAL_SERVER_ERROR
+                    }
+                };
+                (
+                    status_code,
+                    Json(ArchiveExtractionFailure { job_id, status }),
+                )
+                    .into_response()
+            }
+        }
+    }
 }
 
 /// Query parameters for the query results endpoint.
@@ -360,6 +404,8 @@ async fn query(
         (status = BAD_REQUEST, body = String, content_type = "text/plain",
             description = "The request body isn't valid JSON or couldn't be read, or the storage \
                 engine isn't clp-s."),
+        (status = CONFLICT, body = ArchiveExtractionFailure,
+            description = "The extraction job was cancelled."),
         (status = PAYLOAD_TOO_LARGE, body = String, content_type = "text/plain",
             description = "The request body exceeds the configured size limit."),
         (status = UNSUPPORTED_MEDIA_TYPE, body = String, content_type = "text/plain",
@@ -367,30 +413,27 @@ async fn query(
         (status = UNPROCESSABLE_ENTITY, body = String, content_type = "text/plain",
             description = "The JSON body has missing or unknown fields, or invalid values such as \
                 an invalid dataset name, a non-UUID archive ID, or a non-positive chunk size."),
-        (status = INTERNAL_SERVER_ERROR,
-            description = "Submitting the job, running the extraction, or waiting for completion \
-                failed, or the job was cancelled."),
+        (status = INTERNAL_SERVER_ERROR, body = ArchiveExtractionFailure,
+            description = "The extraction job failed or was killed. If submission or polling \
+                failed, the response body is empty."),
     )
 )]
 async fn extract_archive(
     State(client): State<Client>,
     Json(extraction): Json<ArchiveExtraction>,
-) -> Result<Json<ArchiveExtractionResult>, HandlerError> {
-    let job_id = client
-        .extract_archive(ExtractJobConfig {
-            dataset: extraction.dataset,
-            archive_uuid: extraction.archive_id,
-            target_chunk_size: extraction.target_chunk_size,
-        })
+) -> Result<Response, HandlerError> {
+    let archive_uuid = extraction.archive_id;
+    let outcome = client
+        .extract_archive(extraction.into())
         .await
         .inspect_err(|error| {
             tracing::error!(
-                archive_uuid = % extraction.archive_id,
+                archive_uuid = % archive_uuid,
                 error = % error,
                 "Archive extraction failed."
             );
         })?;
-    Ok(Json(ArchiveExtractionResult { job_id }))
+    Ok(outcome.into_response())
 }
 
 /// Deserializes a dataset name without accepting the default from a `null` value.
@@ -803,6 +846,74 @@ mod tests {
                 "{response_body}"
             );
         }
+        Ok(())
+    }
+
+    #[test]
+    fn archive_extraction_converts_to_job_config() -> anyhow::Result<()> {
+        let dataset: DatasetName = "logs".parse()?;
+        let archive_id: ArchiveUuid = "3f1c1a5e-5b6e-4a43-9d6b-0f2b2f5a8c11".parse()?;
+
+        for target_chunk_size in [None, NonZeroU64::new(256)] {
+            let config = ExtractJobConfig::from(ArchiveExtraction {
+                dataset: dataset.clone(),
+                archive_id,
+                target_chunk_size,
+            });
+            assert_eq!(config.dataset, dataset);
+            assert_eq!(config.archive_uuid, archive_id);
+            assert_eq!(config.target_chunk_size, target_chunk_size);
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn archive_extraction_reports_terminal_outcomes_distinct_from_service_errors()
+    -> anyhow::Result<()> {
+        const JOB_ID: u64 = 42;
+
+        let response = extraction_job::Outcome::Succeeded { job_id: JOB_ID }.into_response();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()[CONTENT_TYPE], "application/json");
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&get_body(response).await)?,
+            serde_json::json!({"job_id": JOB_ID}),
+        );
+
+        for (status, status_code, status_name) in [
+            (
+                ExtractionFailureStatus::Cancelled,
+                StatusCode::CONFLICT,
+                "cancelled",
+            ),
+            (
+                ExtractionFailureStatus::Failed,
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "failed",
+            ),
+            (
+                ExtractionFailureStatus::Killed,
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "killed",
+            ),
+        ] {
+            let response = extraction_job::Outcome::Unsuccessful {
+                job_id: JOB_ID,
+                status,
+            }
+            .into_response();
+            assert_eq!(response.status(), status_code);
+            assert_eq!(response.headers()[CONTENT_TYPE], "application/json");
+            assert_eq!(
+                serde_json::from_str::<serde_json::Value>(&get_body(response).await)?,
+                serde_json::json!({"job_id": JOB_ID, "status": status_name}),
+            );
+        }
+
+        let response =
+            HandlerError::from(ClientError::ExtractionJobNotFound(JOB_ID)).into_response();
+        assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(get_body(response).await, "");
         Ok(())
     }
 

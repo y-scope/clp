@@ -99,7 +99,7 @@ impl Client {
     ///
     /// # Returns
     ///
-    /// The ID of the completed extraction job on success.
+    /// The ID and terminal outcome of the completed extraction job on success.
     ///
     /// # Errors
     ///
@@ -107,7 +107,10 @@ impl Client {
     ///
     /// * [`extraction_job::validate_storage_engine`]'s errors.
     /// * [`extraction_job::submit_and_wait`]'s errors.
-    pub async fn extract_archive(&self, job_config: ExtractJobConfig) -> Result<u64, ClientError> {
+    pub async fn extract_archive(
+        &self,
+        job_config: ExtractJobConfig,
+    ) -> Result<extraction_job::Outcome, ClientError> {
         extraction_job::validate_storage_engine(&self.config.package.storage_engine)?;
         extraction_job::submit_and_wait(
             &self.sql_pool,

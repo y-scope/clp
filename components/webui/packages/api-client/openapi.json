@@ -91,6 +91,16 @@
               }
             }
           },
+          "409": {
+            "description": "The extraction job was cancelled.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArchiveExtractionFailure"
+                }
+              }
+            }
+          },
           "413": {
             "description": "The request body exceeds the configured size limit.",
             "content": {
@@ -122,7 +132,14 @@
             }
           },
           "500": {
-            "description": "Submitting the job, running the extraction, or waiting for completion failed, or the job was cancelled."
+            "description": "The extraction job failed or was killed. If submission or polling failed, the response body is empty.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArchiveExtractionFailure"
+                }
+              }
+            }
           }
         }
       }
@@ -943,9 +960,29 @@
         },
         "additionalProperties": false
       },
+      "ArchiveExtractionFailure": {
+        "type": "object",
+        "description": "The result of an unsuccessful archive extraction.",
+        "required": [
+          "job_id",
+          "status"
+        ],
+        "properties": {
+          "job_id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The ID of the unsuccessful extraction job.",
+            "minimum": 0
+          },
+          "status": {
+            "$ref": "#/components/schemas/ExtractionFailureStatus",
+            "description": "The terminal status of the extraction job."
+          }
+        }
+      },
       "ArchiveExtractionResult": {
         "type": "object",
-        "description": "The result of a completed archive extraction.",
+        "description": "The result of a successful archive extraction.",
         "required": [
           "job_id"
         ],
@@ -953,7 +990,7 @@
           "job_id": {
             "type": "integer",
             "format": "int64",
-            "description": "The ID of the completed extraction job.",
+            "description": "The ID of the successful extraction job.",
             "minimum": 0
           }
         }
@@ -1302,6 +1339,15 @@
             "description": "The logs-input path of the directory that contains the entry."
           }
         }
+      },
+      "ExtractionFailureStatus": {
+        "type": "string",
+        "description": "Unsuccessful terminal statuses of an extraction job.",
+        "enum": [
+          "failed",
+          "killed",
+          "cancelled"
+        ]
       },
       "IngestionDetails": {
         "type": "object",
