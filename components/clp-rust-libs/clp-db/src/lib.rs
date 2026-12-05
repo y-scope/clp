@@ -8,10 +8,6 @@ extern crate self as clp_db;
 
 mod client;
 mod error;
-#[expect(
-    dead_code,
-    reason = "the operation implementations that use `MAX_SPAN_MILLISECS` have not landed yet"
-)]
 mod operations;
 mod schema;
 mod select_list;
