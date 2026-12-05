@@ -9,6 +9,7 @@ path = "src/lib.rs"
 
 [dependencies]
 async-trait = { workspace = true }
+clp-db-macros = { workspace = true }
 clp-rust-utils = { workspace = true }
 sqlx = { workspace = true }
 thiserror = { workspace = true }
