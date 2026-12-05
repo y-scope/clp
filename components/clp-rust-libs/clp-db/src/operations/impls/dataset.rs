@@ -130,9 +130,9 @@ struct ZeroRetentionPeriodError;
 ///
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Forwarded from calls
 ///
-/// * [`Error::CorruptedDbState`] if [`DatasetName::try_from`] rejects the name.
+/// * [`DatasetName::try_from`]'s errors, as [`Error::CorruptedDbState`].
 fn dataset_name(stored: String) -> Result<DatasetName, Error> {
     DatasetName::try_from(stored).map_err(|e| Error::CorruptedDbState(Box::new(e)))
 }
@@ -145,7 +145,7 @@ fn dataset_name(stored: String) -> Result<DatasetName, Error> {
 ///
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Returned directly
 ///
 /// * [`Error::CorruptedDbState`] if the retention period is zero.
 fn retention_period_minutes(stored: Option<u32>) -> Result<Option<NonZeroU32>, Error> {
