@@ -284,18 +284,15 @@ impl Coordinator {
         Ok(())
     }
 
-    /// Marks a job as [`QueryJobStatus::Failed`] only if it is still pending and has no Spider ID.
+    /// Marks a job with an unreadable config as [`QueryJobStatus::Failed`] only if it is still
+    /// pending and has no Spider ID.
     ///
     /// # Errors
     ///
     /// ## Forwarded from calls
     ///
     /// * [`sqlx::query::Query::execute`]'s errors.
-    async fn mark_pending_job_failed(
-        &self,
-        job_id: QueryJobId,
-        status_msg: &str,
-    ) -> Result<(), Error> {
+    async fn fail_pending_job_with_invalid_config(&self, job_id: QueryJobId) -> Result<(), Error> {
         const QUERY: &str = formatcp!(
             "UPDATE `{table}` SET `status` = ?, `status_msg` = ? WHERE `id` = ? AND `status` = ? \
              AND `spider_id` IS NULL;",
@@ -303,7 +300,7 @@ impl Coordinator {
         );
         let result = sqlx::query(QUERY)
             .bind(QueryJobStatus::Failed)
-            .bind(status_msg)
+            .bind("Failed to deserialize query job config")
             .bind(job_id)
             .bind(QueryJobStatus::Pending)
             .execute(&self.db_pool)
@@ -334,7 +331,7 @@ impl Coordinator {
     /// ## Forwarded from calls
     ///
     /// * [`Self::fetch_new_job_rows`]'s errors.
-    /// * [`Self::mark_pending_job_failed`]'s errors.
+    /// * [`Self::fail_pending_job_with_invalid_config`]'s errors.
     /// * [`Semaphore::acquire_owned`]'s errors, as [`Error::Semaphore`], if `job_handler_sem` has
     ///   been closed.
     async fn schedule_new_jobs(&mut self) -> Result<Vec<QueryJobId>, Error> {
@@ -361,11 +358,7 @@ impl Coordinator {
                         error = % error,
                         "Failed to deserialize query job config. Skipping."
                     );
-                    self.mark_pending_job_failed(
-                        job_id,
-                        &format!("Failed to deserialize query job config: {error}"),
-                    )
-                    .await?;
+                    self.fail_pending_job_with_invalid_config(job_id).await?;
                     continue;
                 }
             };
