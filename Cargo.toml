@@ -6,6 +6,7 @@ members = [
     "components/api-server",
     "components/clp-package-cli",
     "components/clp-rust-libs/clp-db",
+    "components/clp-rust-libs/clp-db-macros",
     "components/clp-rust-libs/clp-rust-utils",
     "components/clp-rust-libs/query-result-listener",
     "components/clp-tdl-package",
@@ -30,6 +31,7 @@ axum = { version = "0.8.9", features = ["json"] }
 bytes = "1.11.1"
 chrono = { version = "0.4.45", features = ["serde"] }
 clap = { version = "4.6.6", features = ["derive"] }
+clp-db-macros = { path = "components/clp-rust-libs/clp-db-macros" }
 clp-rust-utils = { path = "components/clp-rust-libs/clp-rust-utils" }
 const_format = "0.2.36"
 dashmap = "6.2.1"
@@ -43,7 +45,9 @@ opentelemetry-otlp = { version = "0.32.0", default-features = false, features = 
 opentelemetry_sdk = { version = "0.32.1", features = ["metrics", "rt-tokio"] }
 paste = "1.0.15"
 pin-project-lite = "0.2.17"
+proc-macro2 = "1.0.107"
 query-result-listener = { path = "components/clp-rust-libs/query-result-listener" }
+quote = "1.0.47"
 regex = "1.13.1"
 reqwest = { version = "0.13.4", default-features = false, features = ["json"] }
 rmp = "0.8.15"
@@ -60,6 +64,7 @@ sqlx = { version = "0.8.6", features = ["runtime-tokio", "mysql"] }
 strsim = "0.11.1"
 strum = "0.28.0"
 strum_macros = "0.28.0"
+syn = { version = "2.0.119", default-features = false, features = ["derive", "parsing", "printing", "proc-macro"] }
 tempfile = "3.27.0"
 thiserror = "2.0.20"
 tokio = { version = "1.53.1", features = ["rt-multi-thread", "time"] }
@@ -77,3 +82,7 @@ uuid = { version = "1.26.1", features = ["v4", "serde"] }
 walkdir = "2.5.0"
 yaml_serde = "0.10.4"
 zstd = "0.13.3"
+
+[workspace.metadata.yscope-linter]
+width = 100
+skip-tests = false
