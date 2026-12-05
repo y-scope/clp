@@ -24,8 +24,9 @@ use syn::token::Paren;
 ///
 /// ## Returned directly
 ///
-/// * [`syn::Error`] returned from [`syn::Error::new_spanned`] if the input isn't a struct with
-///   named fields.
+/// * [`syn::Error`] returned from [`syn::Error::new_spanned`] if:
+///   * the input isn't a struct with named fields; or
+///   * the struct has no fields.
 ///
 /// ## Forwarded from calls
 ///
@@ -42,6 +43,12 @@ pub fn expand(input: &DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
             "`SelectList` can only be derived for structs with named fields",
         ));
     };
+    if named.is_empty() {
+        return Err(syn::Error::new_spanned(
+            &input.ident,
+            "`SelectList` needs at least one field",
+        ));
+    }
 
     reject_unsupported_struct_attributes(&input.attrs)?;
     let select_list = named

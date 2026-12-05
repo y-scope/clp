@@ -13,8 +13,12 @@ use syn::parse_macro_input;
 /// of its `#[sqlx(rename = "...")]`, or else its identifier, without the `r#` prefix of a raw
 /// identifier.
 ///
+/// A struct without fields fails to compile, since its `SELECT` list would be empty.
+///
 /// The `sqlx` attributes that don't change which columns `sqlx::FromRow` decodes, such as
 /// `#[sqlx(try_from = "...")]`, `#[sqlx(default)]` and `#[sqlx(json)]`, are ignored.
+///
+/// # Limitations
 ///
 /// The derive fails to compile on:
 ///
