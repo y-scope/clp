@@ -8,6 +8,7 @@ use clp_rust_utils::dataset::DatasetId;
 use clp_rust_utils::dataset::DatasetName;
 use sqlx::MySql;
 
+use crate::SelectList;
 use crate::client::ClpDbHandle;
 use crate::client::ClpDbHandleParts;
 use crate::error::Error;
@@ -19,7 +20,8 @@ impl<HandleType: ClpDbHandle> DatasetLookup for HandleType {
     async fn get_datasets(&mut self) -> Result<Vec<Dataset>, Error> {
         let ClpDbHandleParts { tables, connection } = self.parts();
         let query = format!(
-            "SELECT {DATASET_COLUMNS} FROM `{}` WHERE `is_deleted` = FALSE ORDER BY `name`",
+            "SELECT {} FROM `{}` WHERE `is_deleted` = FALSE ORDER BY `name`",
+            Row::SELECT_LIST,
             tables.datasets()
         );
         Ok(sqlx::query_as::<_, Row>(&query)
@@ -33,7 +35,8 @@ impl<HandleType: ClpDbHandle> DatasetLookup for HandleType {
     async fn get_dataset_by_name(&mut self, name: &DatasetName) -> Result<Option<Dataset>, Error> {
         let ClpDbHandleParts { tables, connection } = self.parts();
         let query = format!(
-            "SELECT {DATASET_COLUMNS} FROM `{}` WHERE `name` = ? AND `is_deleted` = FALSE",
+            "SELECT {} FROM `{}` WHERE `name` = ? AND `is_deleted` = FALSE",
+            Row::SELECT_LIST,
             tables.datasets()
         );
         Ok(sqlx::query_as::<_, Row>(&query)
@@ -56,7 +59,8 @@ impl<HandleType: ClpDbHandle> DatasetLookup for HandleType {
         let mut ids = HashMap::new();
         for batch in names.chunks(MAX_BATCH_SIZE) {
             let mut query_builder = QueryBuilder::<MySql>::new(format!(
-                "SELECT `id`, `name` FROM `{}` WHERE `is_deleted` = FALSE AND `name` IN (",
+                "SELECT {} FROM `{}` WHERE `is_deleted` = FALSE AND `name` IN (",
+                IdRow::SELECT_LIST,
                 tables.datasets()
             ));
             let mut separated_names = query_builder.separated(", ");
@@ -76,13 +80,8 @@ impl<HandleType: ClpDbHandle> DatasetLookup for HandleType {
     }
 }
 
-/// The columns that [`Row`] projects, in a `SELECT` list.
-// TODO: Generate the `SELECT` lists of `Row` and `IdRow` with a `SelectList` derive, which will be
-// added in its own PR, and remove this constant.
-const DATASET_COLUMNS: &str = "`id`, `name`, `archive_storage_path`, `retention_period_minutes`";
-
 /// The columns of a `clp_datasets` row that describe a dataset.
-#[derive(sqlx::FromRow)]
+#[derive(sqlx::FromRow, SelectList)]
 struct Row {
     id: DatasetId,
     #[sqlx(try_from = "Vec<u8>")]
@@ -110,7 +109,7 @@ impl TryFrom<Row> for Dataset {
 }
 
 /// The ID and name columns of a `clp_datasets` row.
-#[derive(sqlx::FromRow)]
+#[derive(sqlx::FromRow, SelectList)]
 struct IdRow {
     id: DatasetId,
     #[sqlx(try_from = "Vec<u8>")]
