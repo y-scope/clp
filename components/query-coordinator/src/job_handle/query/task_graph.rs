@@ -36,14 +36,14 @@ use crate::job_handle::ArchiveMetadata;
 ///
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Forwarded from calls
 ///
-/// * Forwards [`TaskGraph::new`]'s return values on failure.
-/// * Forwards [`ValueTypeDescriptor::struct_from_name`]'s return values on failure.
-/// * Forwards [`TaskGraph::insert_task`]'s return values on failure.
-/// * Forwards [`TaskGraphInputBuilder::create_shared_input_payload`]'s return values on failure.
-/// * Forwards [`TaskGraphInputBuilder::append_shared_task_input`]'s return values on failure.
-/// * Forwards [`TaskGraphInputBuilder::append_task_input`]'s return values on failure.
+/// * [`TaskGraph::new`]'s errors.
+/// * [`ValueTypeDescriptor::struct_from_name`]'s errors.
+/// * [`TaskGraph::insert_task`]'s errors.
+/// * [`TaskGraphInputBuilder::create_shared_input_payload`]'s errors.
+/// * [`TaskGraphInputBuilder::append_shared_task_input`]'s errors.
+/// * [`TaskGraphInputBuilder::append_task_input`]'s errors.
 pub(super) fn build_query_task_graph(
     query_job_id: QueryJobId,
     query: &SearchQuery,

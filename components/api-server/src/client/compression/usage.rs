@@ -157,9 +157,9 @@ impl Client {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * Forwards [`sqlx::query::QueryAs::fetch_all`]'s return values on failure.
+    /// * [`sqlx::query::QueryAs::fetch_all`]'s errors, as [`ClientError::Sql`].
     pub async fn get_compression_usage(
         &self,
         params: &ValidatedCompressionUsageParams,

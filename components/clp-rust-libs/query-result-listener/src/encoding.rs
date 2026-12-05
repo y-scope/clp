@@ -38,7 +38,7 @@ pub trait ResultEncoder: Send + Sized + 'static {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Returned directly
     ///
     /// * [`Self::Error`] if the encoder can't be created for the archive.
     fn new(archive_uuid: ArchiveUuid) -> Result<Self, Self::Error>;
@@ -52,7 +52,7 @@ pub trait ResultEncoder: Send + Sized + 'static {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Returned directly
     ///
     /// * [`Self::Error`] if the query result can't be encoded.
     fn encode(&mut self, timestamp_millisecs: i64, message: &str) -> Result<(), Self::Error>;

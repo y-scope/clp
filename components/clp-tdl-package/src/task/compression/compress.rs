@@ -48,10 +48,14 @@ pub(super) trait Source {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Returned directly
     ///
-    /// * [`anyhow::Error`] if the source has no inputs, entries are invalid or cannot be read, or
-    ///   S3 credentials cannot be resolved.
+    /// * [`anyhow::Error`] if:
+    ///   * the source has no inputs;
+    ///   * entries are invalid or cannot be read;
+    ///   * the logs-input mount point cannot be resolved;
+    ///   * the S3 endpoint URL is not supported; or
+    ///   * S3 credentials cannot be resolved.
     fn prepare(self) -> anyhow::Result<PreparedSource>;
 }
 
@@ -64,11 +68,14 @@ pub(super) struct PreparedSource {
 impl Source for S3InputSource {
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Returned directly
     ///
     /// * [`anyhow::Error`] if the source has no object keys.
-    /// * Forwards [`build_s3_logs_list`]'s return values on failure.
-    /// * Forwards [`s3_credential_env`]'s return values on failure.
+    ///
+    /// ## Forwarded from calls
+    ///
+    /// * [`build_s3_logs_list`]'s errors.
+    /// * [`s3_credential_env`]'s errors.
     fn prepare(self) -> anyhow::Result<PreparedSource> {
         if self.object_keys.is_empty() {
             anyhow::bail!("compression source must contain at least one input");
@@ -89,11 +96,14 @@ impl Source for S3InputSource {
 impl Source for FsInputSource {
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Returned directly
     ///
     /// * [`anyhow::Error`] if the source has no file paths.
-    /// * Forwards [`LogsInputMountPoint::resolve`]'s return values on failure.
-    /// * Forwards [`build_fs_logs_list`]'s return values on failure.
+    ///
+    /// ## Forwarded from calls
+    ///
+    /// * [`LogsInputMountPoint::resolve`]'s errors.
+    /// * [`build_fs_logs_list`]'s errors.
     fn prepare(self) -> anyhow::Result<PreparedSource> {
         if self.file_paths.is_empty() {
             anyhow::bail!("compression source must contain at least one input");
@@ -121,15 +131,18 @@ impl Source for FsInputSource {
 ///
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Returned directly
 ///
 /// * [`anyhow::Error`] if the configured storage engine is not CLP-S.
-/// * Forwards [`Source::prepare`]'s return values on failure.
-/// * Forwards [`InputList::new`]'s return values on failure.
-/// * Forwards [`std::fs::create_dir_all`]'s return values on failure.
-/// * Forwards [`std::fs::create_dir`]'s return values on failure.
-/// * Forwards [`ClpSInput::new`]'s return values on failure.
-/// * Forwards [`run_compression`]'s return values on failure.
+///
+/// ## Forwarded from calls
+///
+/// * [`Source::prepare`]'s errors.
+/// * [`InputList::new`]'s errors.
+/// * [`std::fs::create_dir_all`]'s errors.
+/// * [`std::fs::create_dir`]'s errors.
+/// * [`ClpSInput::new`]'s errors.
+/// * [`run_compression`]'s errors.
 pub(super) fn compress<SourceType: Source>(
     ctx: &spider_tdl::TaskContext,
     config: &SpiderTaskExecutorConfig,
@@ -263,9 +276,9 @@ impl InputList {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * Forwards [`std::fs::write`]'s return values on failure.
+    /// * [`std::fs::write`]'s errors.
     fn new(
         path: PathBuf,
         prepared_source: PreparedSource,
@@ -308,10 +321,10 @@ impl ClpSInput {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * Forwards [`std::fs::create_dir`]'s return values on failure.
-    /// * Forwards [`run_log_converter`]'s return values on failure.
+    /// * [`std::fs::create_dir`]'s errors.
+    /// * [`run_log_converter`]'s errors.
     fn new(
         ctx: &spider_tdl::TaskContext,
         clp_home: &Path,
@@ -370,12 +383,16 @@ impl Destination {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * [`tokio::task::JoinError`] if the indexing task panics or is cancelled.
-    /// * Forwards [`run_indexer`]'s return values on failure.
-    /// * Forwards [`tokio::fs::rename`]'s return values on failure.
-    /// * Forwards [`upload_file_to_s3`]'s return values on failure.
+    /// * [`tokio::fs::rename`]'s errors.
+    ///
+    /// ## Forwarded from values
+    ///
+    /// * `indexing_task`'s join error, a [`tokio::task::JoinError`], if the indexing task panics or
+    ///   is cancelled.
+    /// * `indexing_task`'s errors, which are those of [`run_indexer`].
+    /// * The S3 upload's errors, which are those of [`upload_file_to_s3`].
     async fn finish(
         self,
         local_path: &Path,
@@ -385,6 +402,7 @@ impl Destination {
     ) -> anyhow::Result<()> {
         match self {
             Self::Fs { directory } => {
+                // yscope-linter: allow(errors-doc-opaque): `indexing_task`'s join error and errors
                 indexing_task
                     .await
                     .context("failed to join indexing task")??;
@@ -402,7 +420,9 @@ impl Destination {
                     upload_file_to_s3(&client, &bucket, key.as_str(), local_path),
                     indexing_task
                 );
+                // yscope-linter: allow(errors-doc-opaque): the S3 upload's errors
                 publication_result?;
+                // yscope-linter: allow(errors-doc-opaque): `indexing_task`'s join error and errors
                 indexing_result.context("failed to join indexing task")??;
             }
         }
@@ -424,9 +444,9 @@ impl ArchiveFinisher {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * Forwards [`Destination::finish`]'s return values on failure.
+    /// * [`Destination::finish`]'s errors.
     async fn finish(self, local_path: PathBuf, archive_uuid: ArchiveUuid) -> anyhow::Result<()> {
         let index_path = local_path.clone();
         let dataset = self.dataset.clone();
@@ -455,12 +475,20 @@ impl ArchiveFinisher {
 ///
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Forwarded from calls
 ///
-/// * Forwards [`tokio::task::JoinSet::join_next`]'s task-join errors on failure.
-/// * Forwards [`ArchiveFinisher::finish`]'s return values on failure.
-/// * Forwards [`run_clp_s`]'s return values on failure.
-/// * Forwards [`drain_finishers`]'s collected error, if any.
+/// * [`run_clp_s`]'s errors.
+///
+/// ## Forwarded from values
+///
+/// * The join error of the next archive finisher to complete, which
+///   [`tokio::task::JoinSet::join_next`] waits for when the finisher set is full, if that finisher
+///   panics or is cancelled.
+/// * That finisher's errors, which are those of [`ArchiveFinisher::finish`].
+/// * The first error that [`drain_finishers`] collects from the remaining finishers, if
+///   [`run_clp_s`] succeeds.
+///
+/// The first two leave only through [`run_clp_s`]'s error, as `on_archive`'s errors.
 ///
 /// # Panics
 ///
@@ -478,6 +506,7 @@ fn run_compression(
     let mut finishers = tokio::task::JoinSet::new();
     let archive_callback = |archive: ArchiveMetadata| {
         if finishers.len() >= MAX_FINISHERS {
+            // yscope-linter: allow(errors-doc-opaque): the joined finisher's join error and errors
             runtime
                 .block_on(finishers.join_next())
                 .expect("a full finisher set must contain a task")
@@ -502,6 +531,7 @@ fn run_compression(
     let finish_error = drain_finishers(runtime, finishers);
     clp_s_result?;
     if let Some(error) = finish_error {
+        // yscope-linter: allow(errors-doc-opaque): the first error `drain_finishers` collects
         return Err(error);
     }
     Ok(archives)
@@ -515,10 +545,11 @@ fn run_compression(
 ///
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Forwarded from calls
 ///
-/// * [`anyhow::Error`] if an object key in `input_source` is empty.
-/// * Forwards [`generate_s3_url`]'s return values on failure.
+/// * [`NonEmptyString::try_from`]'s errors, replaced by a new error, if an object key in
+///   `input_source` is empty.
+/// * [`generate_s3_url`]'s errors.
 fn build_s3_logs_list(input_source: &S3InputSource) -> anyhow::Result<String> {
     let endpoint = input_source
         .endpoint_url
@@ -552,10 +583,13 @@ fn build_s3_logs_list(input_source: &S3InputSource) -> anyhow::Result<String> {
 ///
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Returned directly
 ///
 /// * [`anyhow::Error`] if a file entry is not a regular file.
-/// * Forwards [`LogsInputMountPoint::to_container_path`]'s return values on failure.
+///
+/// ## Forwarded from calls
+///
+/// * [`LogsInputMountPoint::to_container_path`]'s errors.
 fn build_fs_logs_list(
     source: &FsInputSource,
     mount_point: &LogsInputMountPoint,
@@ -654,14 +688,20 @@ fn build_clp_s_args(
 ///
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Returned directly
 ///
 /// * [`anyhow::Error`] if clp-s exits with a non-zero status.
-/// * Forwards [`std::io::Lines::next`]'s line-reading errors on failure.
-/// * Forwards `on_archive`'s return values on failure.
-/// * Forwards [`Command::spawn`]'s return values on failure.
-/// * Forwards [`parse_archive_stats`]'s return values on failure.
-/// * Forwards [`std::process::Child::wait`]'s return values on failure.
+///
+/// ## Forwarded from calls
+///
+/// * `on_archive`'s errors.
+/// * [`Command::spawn`]'s errors.
+/// * [`parse_archive_stats`]'s errors.
+/// * [`std::process::Child::wait`]'s errors.
+///
+/// ## Forwarded from values
+///
+/// * The line-reading errors of [`std::io::Lines::next`] on clp-s's stdout.
 ///
 /// # Panics
 ///
@@ -709,6 +749,7 @@ fn run_clp_s(
                     stderr = % stderr,
                     "Failed to read a line from clp-s stdout."
                 );
+                // yscope-linter: allow(errors-doc-opaque): `e` is a line-reading error of stdout
                 return Err(e.context("clp-s output processing failed"));
             }
         };
@@ -786,9 +827,9 @@ fn kill_clp_s_and_read_stderr(
 ///
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Forwarded from calls
 ///
-/// * Forwards [`serde_json::from_str`]'s return values on failure.
+/// * [`serde_json::from_str`]'s errors.
 fn parse_archive_stats(line: &str) -> anyhow::Result<ArchiveMetadata> {
     serde_json::from_str(line)
         .with_context(|| format!("failed to parse clp-s archive stats: {line}"))
@@ -817,11 +858,14 @@ fn build_log_converter_args(output_dir: &Path, input_list: &InputList) -> Vec<Os
 ///
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Returned directly
 ///
 /// * [`anyhow::Error`] if log-converter exits with a non-zero status.
-/// * Forwards [`Command::spawn`]'s return values on failure.
-/// * Forwards [`std::process::Child::wait`]'s return values on failure.
+///
+/// ## Forwarded from calls
+///
+/// * [`Command::spawn`]'s errors.
+/// * [`std::process::Child::wait`]'s errors.
 ///
 /// # Panics
 ///
@@ -917,10 +961,13 @@ fn build_indexer_args(
 ///
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Returned directly
 ///
 /// * [`anyhow::Error`] if the indexer exits with a non-zero status.
-/// * Forwards [`Command::status`]'s return values on failure.
+///
+/// ## Forwarded from calls
+///
+/// * [`Command::status`]'s errors.
 fn run_indexer(
     indexer_bin: &Path,
     database: &Database,

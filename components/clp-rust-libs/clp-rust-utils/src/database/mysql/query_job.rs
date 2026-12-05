@@ -16,10 +16,10 @@ use crate::job_config::QueryJobType;
 ///
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Forwarded from calls
 ///
-/// * Forwards [`rmp_serde::to_vec_named`]'s return values on failure.
-/// * Forwards [`sqlx::query::Query::execute`]'s return values on failure.
+/// * [`rmp_serde::to_vec_named`]'s errors.
+/// * [`sqlx::query::Query::execute`]'s errors.
 pub async fn submit(
     db_pool: &sqlx::MySqlPool,
     query_job_config: &QueryJobConfig,
@@ -45,12 +45,12 @@ pub async fn submit(
 ///
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Forwarded from calls
 ///
-/// * Forwards [`sqlx::Pool::begin`]'s return values on failure.
-/// * Forwards [`sqlx::query::QueryScalar::fetch_optional`]'s return values on failure.
-/// * Forwards [`sqlx::query::Query::execute`]'s return values on failure.
-/// * Forwards [`sqlx::Transaction::commit`]'s return values on failure.
+/// * [`sqlx::Pool::begin`]'s errors.
+/// * [`sqlx::query::QueryScalar::fetch_optional`]'s errors.
+/// * [`sqlx::query::Query::execute`]'s errors.
+/// * [`sqlx::Transaction::commit`]'s errors.
 pub async fn request_cancellation(
     db_pool: &sqlx::MySqlPool,
     query_job_id: u64,
@@ -89,9 +89,9 @@ pub async fn request_cancellation(
 ///
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Forwarded from calls
 ///
-/// * Forwards [`sqlx::query::QueryScalar::fetch_optional`]'s return values on failure.
+/// * [`sqlx::query::QueryScalar::fetch_optional`]'s errors.
 pub async fn get_status(
     db_pool: &sqlx::MySqlPool,
     query_job_id: u64,

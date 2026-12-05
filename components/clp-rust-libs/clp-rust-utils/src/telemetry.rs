@@ -55,9 +55,9 @@ impl From<Option<SdkMeterProvider>> for TelemetryGuard {
 ///
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Forwarded from calls
 ///
-/// * Forwards [`opentelemetry_otlp::MetricExporterBuilder::build`]'s return values on failure.
+/// * [`opentelemetry_otlp::MetricExporterBuilder::build`]'s errors.
 pub fn init_telemetry(telemetry_config: &Telemetry) -> Result<TelemetryGuard, Error> {
     if telemetry_config.disable
         || env::var("CLP_DISABLE_TELEMETRY")

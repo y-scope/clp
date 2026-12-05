@@ -160,13 +160,16 @@ impl<SqsClientManager: AwsClientManagerType<Client>, State: IngestionJobState + 
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * Forwards [`AwsClientManagerType::get`]'s return values on failure.
-    /// * Forwards [`Self::process_sqs_response`]'s return values on failure.
-    /// * Forwards
+    /// * [`AwsClientManagerType::get`]'s errors.
+    /// * [`Self::process_sqs_response`]'s errors.
+    ///
+    /// ## Forwarded from values
+    ///
+    /// * The SQS receive-message response's errors, which are
     ///   [`aws_sdk_sqs::operation::receive_message::builders::ReceiveMessageFluentBuilder::send`]'s
-    ///   return values on failure.
+    ///   errors.
     pub async fn run(self, cancel_token: CancellationToken) -> Result<()> {
         const MAX_NUM_MESSAGES_TO_FETCH: i32 = 10;
         const MAX_WAIT_TIME_SEC: u16 = 20;
@@ -186,6 +189,8 @@ impl<SqsClientManager: AwsClientManagerType<Client>, State: IngestionJobState + 
                     .queue_url(config.queue_url.as_str())
                     .max_number_of_messages(MAX_NUM_MESSAGES_TO_FETCH)
                     .wait_time_seconds(wait_time_sec).send() => {
+                    // yscope-linter: allow(errors-doc-opaque): `result` is the output of the arm's
+                    // `ReceiveMessageFluentBuilder::send` future, whose errors are documented
                     self.process_sqs_response(result?).await?;
                 }
             }
@@ -205,14 +210,13 @@ impl<SqsClientManager: AwsClientManagerType<Client>, State: IngestionJobState + 
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * Forwards [`AwsClientManagerType::get`]'s return values on failure.
-    /// * Forwards the following `aws_sdk_sqs` methods' return values on failure:
-    ///   * [`DeleteMessageBatchFluentBuilder::send`]
-    ///   * [`DeleteMessageBatchRequestEntryBuilder::build`]
-    /// * Forwards [`Self::extract_object_metadata`]'s return values on failure.
-    /// * Forwards [`SqsListenerState::ingest`]'s return values on failure.
+    /// * [`aws_sdk_sqs::types::builders::DeleteMessageBatchRequestEntryBuilder::build`]'s errors,
+    ///   which don't occur here since both required fields are set.
+    /// * [`SqsListenerState::ingest`]'s errors.
+    /// * [`AwsClientManagerType::get`]'s errors.
+    /// * [`DeleteMessageBatchFluentBuilder::send`]'s errors.
     async fn process_sqs_response(&self, response: ReceiveMessageOutput) -> Result<bool> {
         let Some(messages) = response.messages else {
             return Ok(false);

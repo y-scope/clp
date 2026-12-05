@@ -40,10 +40,10 @@ impl ArchiveDescriptor {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * Forwards [`generate_s3_url`]'s return values on failure.
-    /// * Forwards [`s3_credential_env`]'s return values on failure.
+    /// * [`generate_s3_url`]'s errors.
+    /// * [`s3_credential_env`]'s errors.
     pub(super) fn resolve(
         runtime: &tokio::runtime::Handle,
         clp_home: &Path,
