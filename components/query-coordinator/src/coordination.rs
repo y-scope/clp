@@ -254,8 +254,6 @@ impl Coordinator {
     /// Spawns a detached handle to drive each query job that a previous coordinator instance had
     /// already submitted to Spider.
     ///
-    /// A job whose config cannot be deserialized is marked [`QueryJobStatus::Failed`] and skipped.
-    ///
     /// # Errors
     ///
     /// ## Forwarded from calls
@@ -266,18 +264,10 @@ impl Coordinator {
         // since they were already submitted to Spider. See #2472.
         for SubmittedJob {
             id: job_id,
-            serialized_job_config,
             spider_job_id,
             status,
         } in self.fetch_submitted_jobs().await?
         {
-            if self
-                .decode_job_config(job_id, &serialized_job_config)
-                .await
-                .is_none()
-            {
-                continue;
-            }
             tracing::info!(
                 job_id = % job_id,
                 spider_job_id = % spider_job_id,
@@ -546,8 +536,8 @@ impl Coordinator {
     /// * [`sqlx::query::QueryAs::fetch_all`]'s errors.
     async fn fetch_submitted_jobs(&self) -> Result<Vec<SubmittedJob>, Error> {
         const QUERY: &str = formatcp!(
-            "SELECT `id`, `job_config`, `spider_id`, `status` FROM `{table}` WHERE `status` IN \
-             (?, ?, ?) AND `spider_id` IS NOT NULL;",
+            "SELECT `id`, `spider_id`, `status` FROM `{table}` WHERE `status` IN (?, ?, ?) AND \
+             `spider_id` IS NOT NULL;",
             table = QUERY_JOBS_TABLE_NAME,
         );
 
@@ -569,8 +559,6 @@ const MILLISECS_PER_MINUTE: NonZeroU64 =
 #[derive(sqlx::FromRow)]
 struct SubmittedJob {
     id: QueryJobId,
-    #[sqlx(rename = "job_config")]
-    serialized_job_config: Vec<u8>,
     #[sqlx(rename = "spider_id")]
     spider_job_id: SpiderJobId,
     status: QueryJobStatus,
