@@ -16,7 +16,7 @@ use crate::error::ClientError;
 use crate::job_polling;
 
 /// The terminal outcome of a submitted extraction job.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub enum Outcome {
     Succeeded {
         job_id: u64,
@@ -47,7 +47,7 @@ impl Outcome {
 }
 
 /// Unsuccessful terminal statuses of an extraction job.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, ToSchema)]
+#[derive(Debug, Eq, PartialEq, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ExtractionFailureStatus {
     Failed,
