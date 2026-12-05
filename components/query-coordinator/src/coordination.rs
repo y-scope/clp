@@ -28,11 +28,10 @@ use clp_rust_utils::clp_config::package::config::ArchiveOutput as ArchiveOutputC
 use clp_rust_utils::clp_config::package::config::Database as DatabaseConfig;
 use clp_rust_utils::clp_config::package::config::QueryCoordinator as CoordinatorConfig;
 use clp_rust_utils::clp_config::package::config::Spider as SpiderConfig;
+use clp_rust_utils::job_config::JobConfig;
 use clp_rust_utils::job_config::QUERY_JOBS_TABLE_NAME;
-use clp_rust_utils::job_config::QueryJobConfig;
 use clp_rust_utils::job_config::QueryJobId;
 use clp_rust_utils::job_config::QueryJobStatus;
-use clp_rust_utils::job_config::QueryJobType;
 use const_format::formatcp;
 use spider_client::SpiderClient;
 use spider_core::types::id::JobId as SpiderJobId;
@@ -52,6 +51,7 @@ use crate::job_handle::ArchiveSelectionOptions;
 use crate::job_handle::JobHandle;
 use crate::job_handle::JobHandleContext;
 use crate::job_handle::SpiderOption;
+use crate::job_handle::extract;
 use crate::job_handle::query;
 
 /// Coordinator for fetching new query jobs and submitting them to Spider.
@@ -254,6 +254,8 @@ impl Coordinator {
     /// Spawns a detached handle to drive each query job that a previous coordinator instance had
     /// already submitted to Spider.
     ///
+    /// A job whose config cannot be deserialized is marked [`QueryJobStatus::Failed`] and skipped.
+    ///
     /// # Errors
     ///
     /// ## Forwarded from calls
@@ -264,10 +266,18 @@ impl Coordinator {
         // since they were already submitted to Spider. See #2472.
         for SubmittedJob {
             id: job_id,
+            serialized_job_config,
             spider_job_id,
             status,
         } in self.fetch_submitted_jobs().await?
         {
+            if self
+                .decode_job_config(job_id, &serialized_job_config)
+                .await
+                .is_none()
+            {
+                continue;
+            }
             tracing::info!(
                 job_id = % job_id,
                 spider_job_id = % spider_job_id,
@@ -282,6 +292,33 @@ impl Coordinator {
         }
 
         Ok(())
+    }
+
+    /// # Returns
+    ///
+    /// The decoded job configuration, or `None` after attempting to fail the job if the
+    /// configuration couldn't be decoded.
+    async fn decode_job_config(
+        &self,
+        job_id: QueryJobId,
+        serialized_job_config: &[u8],
+    ) -> Option<JobConfig> {
+        match rmp_serde::from_slice(serialized_job_config) {
+            Ok(job_config) => Some(job_config),
+            Err(e) => {
+                tracing::error!(
+                    error = % e,
+                    job_id = % job_id,
+                    "Failed to deserialize query job config. Skipping."
+                );
+                self.mark_job_failed(
+                    job_id,
+                    &format!("Failed to deserialize query job config: {e}"),
+                )
+                .await;
+                None
+            }
+        }
     }
 
     /// Marks the query job identified by `job_id` as [`QueryJobStatus::Failed`].
@@ -335,25 +372,16 @@ impl Coordinator {
         })?;
 
         let dispatched_job_ids: Vec<QueryJobId> = new_job_rows.iter().map(|row| row.id).collect();
-        for job_row in new_job_rows {
-            let job_id = job_row.id;
-            let query_job_config: QueryJobConfig =
-                match rmp_serde::from_slice(&job_row.serialized_query_job_config) {
-                    Ok(query_job_config) => query_job_config,
-                    Err(e) => {
-                        tracing::error!(
-                            error = % e,
-                            job_id = % job_id,
-                            "Failed to deserialize query job config. Skipping."
-                        );
-                        self.mark_job_failed(
-                            job_id,
-                            &format!("Failed to deserialize query job config: {e}"),
-                        )
-                        .await;
-                        continue;
-                    }
-                };
+        for PendingJobRowProjection {
+            id: job_id,
+            serialized_job_config,
+            job_creation_timestamp_millisecs,
+        } in new_job_rows
+        {
+            let Some(job_config) = self.decode_job_config(job_id, &serialized_job_config).await
+            else {
+                continue;
+            };
             tracing::info!(job_id = % job_id, "Scheduling new job.");
             let permit = self
                 .job_handler_sem
@@ -365,12 +393,18 @@ impl Coordinator {
                 })?;
 
             let job_handle = self.create_job_handle(job_id);
-            let plan = query::plan(
-                self.job_handle_context.clone(),
-                job_id,
-                query_job_config,
-                job_row.job_creation_timestamp_millisecs,
-            );
+            let context = self.job_handle_context.clone();
+            let plan = async move {
+                match job_config {
+                    JobConfig::Query(config) => {
+                        query::plan(context, job_id, config, job_creation_timestamp_millisecs).await
+                    }
+                    JobConfig::Extract(config) => {
+                        extract::plan(job_id, config, context.spider_option.query_task_max_retry)
+                            .map(Some)
+                    }
+                }
+            };
             Self::spawn_job(permit, job_handle.run(plan));
         }
         Ok(dispatched_job_ids)
@@ -468,25 +502,23 @@ impl Coordinator {
     async fn fetch_new_job_rows(&mut self) -> Result<Vec<PendingJobRowProjection>, Error> {
         const FIRST_FETCH_QUERY: &str = formatcp!(
             "SELECT `id`, `job_config`, CAST(UNIX_TIMESTAMP(`creation_time`) * 1000 AS SIGNED) AS \
-             `job_creation_timestamp_millisecs` FROM `{table}` WHERE `type` = ? AND `status` = ? \
-             AND `dispatch_time` IS NOT NULL ORDER BY `id` ASC;",
+             `job_creation_timestamp_millisecs` FROM `{table}` WHERE `status` = ? AND \
+             `dispatch_time` IS NOT NULL ORDER BY `id` ASC;",
             table = QUERY_JOBS_TABLE_NAME,
         );
         const SUBSEQUENT_FETCH_QUERY: &str = formatcp!(
             "SELECT `id`, `job_config`, CAST(UNIX_TIMESTAMP(`creation_time`) * 1000 AS SIGNED) AS \
-             `job_creation_timestamp_millisecs` FROM `{table}` WHERE `type` = ? AND `status` = ? \
-             AND `dispatch_time` IS NULL ORDER BY `id` ASC LIMIT ?;",
+             `job_creation_timestamp_millisecs` FROM `{table}` WHERE `status` = ? AND \
+             `dispatch_time` IS NULL ORDER BY `id` ASC LIMIT ?;",
             table = QUERY_JOBS_TABLE_NAME,
         );
 
         let query = if self.is_first_fetch {
             self.is_first_fetch = false;
             sqlx::query_as::<_, PendingJobRowProjection>(FIRST_FETCH_QUERY)
-                .bind(QueryJobType::SearchOrAggregation)
                 .bind(QueryJobStatus::Pending)
         } else {
             sqlx::query_as::<_, PendingJobRowProjection>(SUBSEQUENT_FETCH_QUERY)
-                .bind(QueryJobType::SearchOrAggregation)
                 .bind(QueryJobStatus::Pending)
                 .bind(
                     i64::try_from(self.job_handler_sem.available_permits())
@@ -514,13 +546,12 @@ impl Coordinator {
     /// * [`sqlx::query::QueryAs::fetch_all`]'s errors.
     async fn fetch_submitted_jobs(&self) -> Result<Vec<SubmittedJob>, Error> {
         const QUERY: &str = formatcp!(
-            "SELECT `id`, `spider_id`, `status` FROM `{table}` WHERE `type` = ? AND `status` IN \
+            "SELECT `id`, `job_config`, `spider_id`, `status` FROM `{table}` WHERE `status` IN \
              (?, ?, ?) AND `spider_id` IS NOT NULL;",
             table = QUERY_JOBS_TABLE_NAME,
         );
 
         let jobs = sqlx::query_as::<_, SubmittedJob>(QUERY)
-            .bind(QueryJobType::SearchOrAggregation)
             .bind(QueryJobStatus::Running)
             .bind(QueryJobStatus::CancelRequested)
             .bind(QueryJobStatus::Cancelling)
@@ -538,6 +569,8 @@ const MILLISECS_PER_MINUTE: NonZeroU64 =
 #[derive(sqlx::FromRow)]
 struct SubmittedJob {
     id: QueryJobId,
+    #[sqlx(rename = "job_config")]
+    serialized_job_config: Vec<u8>,
     #[sqlx(rename = "spider_id")]
     spider_job_id: SpiderJobId,
     status: QueryJobStatus,
@@ -548,6 +581,6 @@ struct SubmittedJob {
 struct PendingJobRowProjection {
     id: QueryJobId,
     #[sqlx(rename = "job_config")]
-    serialized_query_job_config: Vec<u8>,
+    serialized_job_config: Vec<u8>,
     job_creation_timestamp_millisecs: i64,
 }
