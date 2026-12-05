@@ -6,16 +6,11 @@
 // Lets the `::clp_db` paths that the derives of `clp-db-macros` generate resolve inside this crate.
 extern crate self as clp_db;
 
-#[expect(
-    dead_code,
-    reason = "the operation impls that use `ClpDbHandle` have not landed yet"
-)]
 mod client;
 mod error;
 #[expect(
     dead_code,
-    reason = "the operation implementations that use `MAX_BATCH_SIZE` and `MAX_SPAN_MILLISECS` \
-              have not landed yet"
+    reason = "the operation implementations that use `MAX_SPAN_MILLISECS` have not landed yet"
 )]
 mod operations;
 mod schema;

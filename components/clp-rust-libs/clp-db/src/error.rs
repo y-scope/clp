@@ -24,6 +24,10 @@ pub enum Error {
     #[error("more than one archive has the UUID {uuid}")]
     AmbiguousArchiveUuid { uuid: ArchiveUuid },
 
+    /// A stored row breaks an invariant that the library's writes keep.
+    #[error("the stored data is corrupted: {0}")]
+    CorruptedDbState(#[source] Box<dyn std::error::Error + Send + Sync>),
+
     /// Uncategorized sqlx errors.
     #[error("uncategorized sqlx error: {0}")]
     Sqlx(#[from] sqlx::Error),
