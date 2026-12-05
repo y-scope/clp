@@ -6,7 +6,7 @@
 //! | `status`             | `spider_id` | `dispatch_time` | Description                     |
 //! |----------------------|-------------|-----------------|---------------------------------|
 //! | `PENDING`            | NULL        | NULL            | New jobs awaiting dispatch.     |
-//! | `PENDING`            | NULL        | NOT NULL        | Dispatched, not yet submitted.  |
+//! | `PENDING`            | NULL        | NOT NULL        | Dispatched or deferred.         |
 //! | `RUNNING`            | NOT NULL    | NOT NULL        | Submitted to Spider.            |
 //! | `CANCEL_REQUESTED`   | ANY         | ANY             | Requested to cancel.            |
 //! | `CANCELLING`         | NOT NULL    | NOT NULL        | Cancellation relayed to Spider. |
@@ -14,8 +14,8 @@
 //! NOTE:
 //!
 //! * These are the only legal states for a job that hasn't terminated.
-//! * A non-NULL `dispatch_time` indicates that the coordinator has picked up the job and granted it
-//!   permission to run under the concurrency limit.
+//! * A non-NULL `dispatch_time` means the coordinator admitted the job or deferred it until restart
+//!   because it couldn't persist a failure for an unreadable config.
 //! * `CANCEL_REQUESTED` is non-terminal and is reachable from both `PENDING` and `RUNNING`.
 //! * `CANCELLING` is non-terminal and is reachable only from `CANCEL_REQUESTED`.
 
@@ -182,10 +182,10 @@ impl Coordinator {
 
     /// Runs the coordinator's poll loop until cancelled.
     ///
-    /// On each iteration, this method fetches the pending query jobs, spawns a detached handle to
-    /// drive each one, and then sleeps until the next poll or until the cancellation token is
-    /// triggered. The jobs dispatched in the iteration are marked once the sleep elapses, so their
-    /// update does not contend with concurrent job submissions during the poll interval.
+    /// On each iteration, this method fetches pending query jobs, spawns detached handles for the
+    /// jobs it schedules, and sleeps until the next poll or until the cancellation token is
+    /// triggered. Fetched jobs are marked once the sleep elapses so their update does not contend
+    /// with concurrent job submissions during the poll interval.
     ///
     /// # Errors
     ///
@@ -287,33 +287,28 @@ impl Coordinator {
     /// Marks a job with an unreadable config as [`QueryJobStatus::Failed`] only if it is still
     /// pending and has no Spider ID.
     ///
-    /// # Errors
-    ///
-    /// ## Forwarded from calls
-    ///
-    /// * [`sqlx::query::Query::execute`]'s errors.
-    async fn fail_pending_job_with_invalid_config(&self, job_id: QueryJobId) -> Result<(), Error> {
+    /// This is a best-effort update; if it fails, the error is logged and otherwise ignored.
+    async fn mark_job_failed(&self, job_id: QueryJobId) {
         const QUERY: &str = formatcp!(
             "UPDATE `{table}` SET `status` = ?, `status_msg` = ? WHERE `id` = ? AND `status` = ? \
              AND `spider_id` IS NULL;",
             table = QUERY_JOBS_TABLE_NAME,
         );
-        let result = sqlx::query(QUERY)
+        tracing::info!(job_id = % job_id, "Failing the query job.");
+        if let Err(e) = sqlx::query(QUERY)
             .bind(QueryJobStatus::Failed)
             .bind("Failed to deserialize query job config")
             .bind(job_id)
             .bind(QueryJobStatus::Pending)
             .execute(&self.db_pool)
-            .await?;
-        if result.rows_affected() == 0 {
-            tracing::debug!(
+            .await
+        {
+            tracing::error!(
+                error = % e,
                 job_id = % job_id,
-                "Skipped marking a query job that is no longer eligible for dispatch as failed."
+                "Failed to mark the query job as failed."
             );
-        } else {
-            tracing::info!(job_id = % job_id, "Marked the pending query job as failed.");
         }
-        Ok(())
     }
 
     /// Fetches pending query jobs and spawns a detached handle to drive each one as permitted by
@@ -324,14 +319,14 @@ impl Coordinator {
     ///
     /// # Returns
     ///
-    /// The IDs of the query jobs scheduled in this poll on success.
+    /// The IDs of all the query jobs fetched in this poll, including those that were skipped, so
+    /// that a skipped job isn't re-fetched on every subsequent poll.
     ///
     /// # Errors
     ///
     /// ## Forwarded from calls
     ///
     /// * [`Self::fetch_new_job_rows`]'s errors.
-    /// * [`Self::fail_pending_job_with_invalid_config`]'s errors.
     /// * [`Semaphore::acquire_owned`]'s errors, as [`Error::Semaphore`], if `job_handler_sem` has
     ///   been closed.
     async fn schedule_new_jobs(&mut self) -> Result<Vec<QueryJobId>, Error> {
@@ -343,22 +338,19 @@ impl Coordinator {
             tracing::error!(error = % e, "Failed to fetch new jobs from database.");
         })?;
 
-        let mut dispatched_job_ids = Vec::with_capacity(new_job_rows.len());
-        for PendingJobRowProjection {
-            id: job_id,
-            serialized_job_config,
-            job_creation_timestamp_millisecs,
-        } in new_job_rows
-        {
-            let job_config: JobConfig = match rmp_serde::from_slice(&serialized_job_config) {
+        let dispatched_job_ids: Vec<QueryJobId> = new_job_rows.iter().map(|row| row.id).collect();
+        for job_row in new_job_rows {
+            let job_id = job_row.id;
+            let job_config: JobConfig = match rmp_serde::from_slice(&job_row.serialized_job_config)
+            {
                 Ok(job_config) => job_config,
-                Err(error) => {
+                Err(e) => {
                     tracing::error!(
+                        error = % e,
                         job_id = % job_id,
-                        error = % error,
                         "Failed to deserialize query job config. Skipping."
                     );
-                    self.fail_pending_job_with_invalid_config(job_id).await?;
+                    self.mark_job_failed(job_id).await;
                     continue;
                 }
             };
@@ -377,7 +369,13 @@ impl Coordinator {
             let plan = async move {
                 match job_config {
                     JobConfig::Query(config) => {
-                        query::plan(context, job_id, config, job_creation_timestamp_millisecs).await
+                        query::plan(
+                            context,
+                            job_id,
+                            config,
+                            job_row.job_creation_timestamp_millisecs,
+                        )
+                        .await
                     }
                     JobConfig::Extract(config) => {
                         extract::plan(job_id, config, context.spider_option.query_task_max_retry)
@@ -385,7 +383,6 @@ impl Coordinator {
                     }
                 }
             };
-            dispatched_job_ids.push(job_id);
             Self::spawn_job(permit, job_handle.run(plan));
         }
         Ok(dispatched_job_ids)
@@ -458,12 +455,9 @@ impl Coordinator {
     /// Fetches pending query jobs eligible for dispatch.
     ///
     /// The first fetch after startup returns every [`QueryJobStatus::Pending`] job whose
-    /// `dispatch_time` is set, so that jobs dispatched but not started by the previous coordinator
-    /// instance can be re-dispatched. No explicit limit is imposed because:
-    ///
-    /// * This query runs only once, so limiting it could leave previously dispatched jobs
-    ///   unfetched.
-    /// * The recovery set is bounded by the previous coordinator's concurrency limit.
+    /// `dispatch_time` is set. This retries jobs that were scheduled but not started or deferred
+    /// because their failure update errored. This query runs only once, so limiting it could leave
+    /// pending jobs with a dispatch time unfetched.
     ///
     /// Every subsequent fetch returns only [`QueryJobStatus::Pending`] jobs whose dispatch time is
     /// not set. The available permit count determines how many rows are fetched, ensuring that the
