@@ -284,72 +284,57 @@ impl Coordinator {
         Ok(())
     }
 
-    /// # Returns
+    /// Marks a job as [`QueryJobStatus::Failed`] only if it is still pending and has no Spider ID.
     ///
-    /// The decoded job configuration, or `None` after attempting to fail the job if the
-    /// configuration couldn't be decoded.
-    async fn decode_job_config(
+    /// # Errors
+    ///
+    /// ## Forwarded from calls
+    ///
+    /// * [`sqlx::query::Query::execute`]'s errors.
+    async fn mark_pending_job_failed(
         &self,
         job_id: QueryJobId,
-        serialized_job_config: &[u8],
-    ) -> Option<JobConfig> {
-        match rmp_serde::from_slice(serialized_job_config) {
-            Ok(job_config) => Some(job_config),
-            Err(e) => {
-                tracing::error!(
-                    error = % e,
-                    job_id = % job_id,
-                    "Failed to deserialize query job config. Skipping."
-                );
-                self.mark_job_failed(
-                    job_id,
-                    &format!("Failed to deserialize query job config: {e}"),
-                )
-                .await;
-                None
-            }
-        }
-    }
-
-    /// Marks the query job identified by `job_id` as [`QueryJobStatus::Failed`].
-    ///
-    /// This is a best-effort update; if it fails, the error is logged and otherwise ignored.
-    async fn mark_job_failed(&self, job_id: QueryJobId, status_msg: &str) {
+        status_msg: &str,
+    ) -> Result<(), Error> {
         const QUERY: &str = formatcp!(
-            "UPDATE `{table}` SET `status` = ?, `status_msg` = ? WHERE `id` = ?;",
+            "UPDATE `{table}` SET `status` = ?, `status_msg` = ? WHERE `id` = ? AND `status` = ? \
+             AND `spider_id` IS NULL;",
             table = QUERY_JOBS_TABLE_NAME,
         );
-        tracing::info!(job_id = % job_id, "Failing the query job.");
-        if let Err(e) = sqlx::query(QUERY)
+        let result = sqlx::query(QUERY)
             .bind(QueryJobStatus::Failed)
             .bind(status_msg)
             .bind(job_id)
+            .bind(QueryJobStatus::Pending)
             .execute(&self.db_pool)
-            .await
-        {
-            tracing::error!(
-                error = % e,
+            .await?;
+        if result.rows_affected() == 0 {
+            tracing::debug!(
                 job_id = % job_id,
-                "Failed to mark the query job as failed."
+                "Skipped marking a query job that is no longer eligible for dispatch as failed."
             );
+        } else {
+            tracing::info!(job_id = % job_id, "Marked the pending query job as failed.");
         }
+        Ok(())
     }
 
     /// Fetches pending query jobs and spawns a detached handle to drive each one as permitted by
     /// the job-handler semaphore.
     ///
-    /// A job whose config cannot be deserialized is marked [`QueryJobStatus::Failed`] and skipped.
+    /// A job whose config cannot be deserialized is skipped and marked [`QueryJobStatus::Failed`]
+    /// if it is still pending and has no Spider ID.
     ///
     /// # Returns
     ///
-    /// The IDs of all the query jobs fetched in this poll, including those that were skipped, so
-    /// that a skipped job isn't re-fetched on every subsequent poll.
+    /// The IDs of the query jobs scheduled in this poll on success.
     ///
     /// # Errors
     ///
     /// ## Forwarded from calls
     ///
     /// * [`Self::fetch_new_job_rows`]'s errors.
+    /// * [`Self::mark_pending_job_failed`]'s errors.
     /// * [`Semaphore::acquire_owned`]'s errors, as [`Error::Semaphore`], if `job_handler_sem` has
     ///   been closed.
     async fn schedule_new_jobs(&mut self) -> Result<Vec<QueryJobId>, Error> {
@@ -361,16 +346,28 @@ impl Coordinator {
             tracing::error!(error = % e, "Failed to fetch new jobs from database.");
         })?;
 
-        let dispatched_job_ids: Vec<QueryJobId> = new_job_rows.iter().map(|row| row.id).collect();
+        let mut dispatched_job_ids = Vec::with_capacity(new_job_rows.len());
         for PendingJobRowProjection {
             id: job_id,
             serialized_job_config,
             job_creation_timestamp_millisecs,
         } in new_job_rows
         {
-            let Some(job_config) = self.decode_job_config(job_id, &serialized_job_config).await
-            else {
-                continue;
+            let job_config: JobConfig = match rmp_serde::from_slice(&serialized_job_config) {
+                Ok(job_config) => job_config,
+                Err(error) => {
+                    tracing::error!(
+                        job_id = % job_id,
+                        error = % error,
+                        "Failed to deserialize query job config. Skipping."
+                    );
+                    self.mark_pending_job_failed(
+                        job_id,
+                        &format!("Failed to deserialize query job config: {error}"),
+                    )
+                    .await?;
+                    continue;
+                }
             };
             tracing::info!(job_id = % job_id, "Scheduling new job.");
             let permit = self
@@ -395,6 +392,7 @@ impl Coordinator {
                     }
                 }
             };
+            dispatched_job_ids.push(job_id);
             Self::spawn_job(permit, job_handle.run(plan));
         }
         Ok(dispatched_job_ids)
