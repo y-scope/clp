@@ -1,17 +1,15 @@
 import argparse
-import http.client
-import json
+import asyncio
 import logging
 import os
 import pathlib
 import subprocess
 import sys
-import urllib.error
 import uuid
+from contextlib import closing
 
-import yaml
+import msgpack
 from clp_py_utils.clp_config import (
-    ApiServer,
     CLP_DB_PASS_ENV_VAR_NAME,
     CLP_DB_USER_ENV_VAR_NAME,
     CLP_DEFAULT_CONFIG_FILE_RELATIVE_PATH,
@@ -20,66 +18,113 @@ from clp_py_utils.clp_config import (
     ClpDbNameType,
     ClpDbUserType,
     Database,
+    QUERY_JOBS_TABLE_NAME,
     StorageEngine,
 )
+from clp_py_utils.sql_adapter import SqlAdapter
+from job_orchestration.scheduler.constants import QueryJobStatus
+from job_orchestration.scheduler.job_config import ExtractJsonJobConfig
 
 from clp_package_utils.general import (
     EXTRACT_FILE_CMD,
     EXTRACT_JSON_CMD,
     get_clp_home,
-    http_request,
     load_config_file,
+)
+from clp_package_utils.scripts.native.utils import (
+    run_function_in_process,
+    validate_datasets_exist,
+    wait_for_query_job,
 )
 
 logger = logging.getLogger(__file__)
 
 
-def extract_json(
-    config_file_path: pathlib.Path,
-    dataset: str | None,
-    archive_id: str,
-    target_chunk_size: int | None,
+def submit_and_monitor_extraction_job_in_db(
+    db_config: Database,
+    job_config: ExtractJsonJobConfig,
 ) -> int:
     """
-    Runs a JSON extraction job through the API server.
-    :param config_file_path:
-    :param dataset: The dataset containing the archive, or None to use the default dataset.
-    :param archive_id: The ID of the archive to extract.
-    :param target_chunk_size: The target chunk size in bytes, or None for one chunk.
+    Submits a JSON extraction job to the scheduler and waits until it finishes.
+    :param db_config:
+    :param job_config:
     :return: 0 on success, -1 otherwise.
     """
+    sql_adapter = SqlAdapter(db_config)
+    payload = msgpack.packb({"type": "extract", "config": job_config.model_dump()})
+    with (
+        closing(sql_adapter.create_connection(True)) as db_conn,
+        closing(db_conn.cursor(dictionary=True)) as db_cursor,
+    ):
+        db_cursor.execute(
+            f"INSERT INTO `{QUERY_JOBS_TABLE_NAME}` (`job_config`) VALUES (%s)",  # noqa: S608 (constant table name)
+            (payload,),
+        )
+        db_conn.commit()
+        job_id = db_cursor.lastrowid
+
+    job_status = wait_for_query_job(sql_adapter, job_id)
+
+    if QueryJobStatus.SUCCEEDED == job_status:
+        logger.info(f"Finished extraction job {job_id}.")
+        return 0
+
+    logger.error(f"Extraction job {job_id} finished with unexpected status: {job_status.to_str()}.")
+    return -1
+
+
+def handle_extract_json_cmd(
+    parsed_args: argparse.Namespace,
+    clp_home: pathlib.Path,
+    default_config_file_path: pathlib.Path,
+) -> int:
+    """
+    Handles the JSON extraction command.
+    :param parsed_args:
+    :param clp_home:
+    :param default_config_file_path:
+    :return: 0 on success, -1 otherwise.
+    """
+    target_chunk_size = parsed_args.target_chunk_size
+    if target_chunk_size is not None and not 1 <= target_chunk_size < 2**64:
+        logger.error("--target-chunk-size must be a positive 64-bit unsigned integer.")
+        return -1
+
+    # Validate and load config file
+    clp_config = validate_and_load_config_file(
+        clp_home, pathlib.Path(parsed_args.config), default_config_file_path
+    )
+    if clp_config is None:
+        return -1
+
+    storage_engine = clp_config.package.storage_engine
+    if StorageEngine.CLP_S != storage_engine:
+        logger.error("JSON extraction is not supported for storage engine `%s`.", storage_engine)
+        return -1
+
+    dataset = CLP_DEFAULT_DATASET_NAME if parsed_args.dataset is None else parsed_args.dataset
     try:
-        clp_config = load_config_file(config_file_path)
-        storage_engine = clp_config.package.storage_engine
-        if StorageEngine.CLP_S != storage_engine:
-            logger.error(
-                "JSON extraction is not supported for storage engine `%s`.", storage_engine
+        validate_datasets_exist(clp_config.database, [dataset])
+    except Exception as e:
+        logger.error(e)
+        return -1
+
+    job_config = ExtractJsonJobConfig(
+        dataset=dataset,
+        archive_id=str(parsed_args.archive_id),
+        target_chunk_size=target_chunk_size,
+    )
+    try:
+        return asyncio.run(
+            run_function_in_process(
+                submit_and_monitor_extraction_job_in_db,
+                clp_config.database,
+                job_config,
             )
-            return -1
-        if clp_config.api_server is None:
-            logger.error("JSON extraction requires a configured API server.")
-            return -1
-
-        job_id = _submit_extraction_request(
-            clp_config.api_server,
-            CLP_DEFAULT_DATASET_NAME if dataset is None else dataset,
-            archive_id,
-            target_chunk_size,
         )
-    except (http.client.HTTPException, OSError, ValueError, yaml.YAMLError) as error:
-        logger.log(
-            logging.ERROR,
-            "JSON extraction failed: %s",
-            error,
-            exc_info=logger.isEnabledFor(logging.DEBUG),
-        )
+    except asyncio.CancelledError:
+        logger.error("JSON extraction cancelled.")
         return -1
-    except KeyboardInterrupt:
-        logger.info("Stopped waiting for JSON extraction.")
-        return -1
-
-    logger.info("Finished extraction job %s.", job_id)
-    return 0
 
 
 def validate_and_load_config_file(
@@ -219,7 +264,7 @@ def main(argv: list[str]) -> int:
 
     # JSON extraction command parser
     json_extraction_parser = command_args_parser.add_parser(EXTRACT_JSON_CMD)
-    json_extraction_parser.add_argument("archive_id", type=str, help="Archive ID")
+    json_extraction_parser.add_argument("archive_id", type=uuid.UUID, help="Archive UUID")
     json_extraction_parser.add_argument(
         "--dataset",
         type=str,
@@ -242,61 +287,9 @@ def main(argv: list[str]) -> int:
     if EXTRACT_FILE_CMD == command:
         return handle_extract_file_cmd(parsed_args, clp_home, default_config_file_path)
     if EXTRACT_JSON_CMD == command:
-        logging.basicConfig(level=logger.level)
-        return extract_json(
-            pathlib.Path(parsed_args.config),
-            parsed_args.dataset,
-            parsed_args.archive_id,
-            parsed_args.target_chunk_size,
-        )
+        return handle_extract_json_cmd(parsed_args, clp_home, default_config_file_path)
     logger.exception(f"Unexpected command: {command}")
     return -1
-
-
-def _submit_extraction_request(
-    api_server: ApiServer,
-    dataset: str,
-    archive_id: str,
-    target_chunk_size: int | None,
-) -> int:
-    """
-    Sends an extraction request and waits for the API server to return the completed job's ID.
-    :param api_server:
-    :param dataset:
-    :param archive_id:
-    :param target_chunk_size:
-    :return: The completed extraction job's ID.
-    :raise ValueError: If the server returns an HTTP error or an invalid extraction job ID.
-    """
-    host = api_server.host
-    if ":" in host and not host.startswith("["):
-        host = f"[{host}]"
-    request_body = {
-        "dataset": dataset,
-        "archive_id": archive_id,
-        "target_chunk_size": target_chunk_size,
-    }
-    try:
-        with http_request(
-            f"http://{host}:{api_server.port}/extract",
-            data=json.dumps(request_body).encode(),
-            headers={"Content-Type": "application/json"},
-            method="POST",
-            max_attempts=1,
-            timeout=None,
-        ) as response:
-            result = json.load(response)
-    except urllib.error.HTTPError as e:
-        with e:
-            message = e.read().decode(errors="replace").strip() or e.reason
-        err_msg = f"API server returned HTTP {e.code}: {message}"
-        raise ValueError(err_msg) from e
-
-    job_id = result.get("job_id") if isinstance(result, dict) else None
-    if not isinstance(job_id, int) or isinstance(job_id, bool) or job_id <= 0:
-        err_msg = "The API server returned an invalid extraction job ID."
-        raise ValueError(err_msg)
-    return job_id
 
 
 if "__main__" == __name__:
