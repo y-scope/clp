@@ -87,10 +87,17 @@ impl ArchiveManagement for ClpDbTransaction<'_> {
                 separated_uuids.push_bind(*uuid);
             }
             query_builder.push(")");
-            let sources = query_builder
+            let mut sources = query_builder
                 .build_query_as::<LongSpanSource>()
                 .fetch_all(&mut *connection)
                 .await?;
+            sources.retain(|source| {
+                is_long_span(
+                    source
+                        .end_timestamp_millisecs
+                        .abs_diff(source.begin_timestamp_millisecs),
+                )
+            });
             if sources.is_empty() {
                 continue;
             }
