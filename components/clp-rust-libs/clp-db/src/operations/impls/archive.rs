@@ -2,6 +2,7 @@
 
 use async_trait::async_trait;
 use clp_rust_utils::archive::ArchiveId;
+use clp_rust_utils::archive::ArchiveUuid;
 use clp_rust_utils::dataset::DatasetId;
 use clp_rust_utils::job_config::CompressionJobId;
 use sqlx::MySql;
@@ -25,7 +26,6 @@ impl ArchiveManagement for ClpDbTransaction<'_> {
         archives: &[NewArchive],
     ) -> Result<(), Error> {
         use chrono::NaiveDateTime;
-        use clp_rust_utils::archive::ArchiveUuid;
 
         if archives.is_empty() {
             return Ok(());
@@ -64,15 +64,20 @@ impl ArchiveManagement for ClpDbTransaction<'_> {
             .filter(|archive| is_long_span(archive.timestamp_range.span_millisecs()))
             .map(|archive| archive.uuid)
             .collect();
+        // A plain SELECT then INSERT ... VALUES: INSERT ... SELECT would share-lock the gap after
+        // the job's newest UUID in `archive_uuid` and block concurrent archive inserts.
+        let select_prefix = format!(
+            "SELECT {} FROM `{}` WHERE `dataset_id` = ",
+            LongSpanSource::SELECT_LIST,
+            tables.archives()
+        );
+        let insert_prefix = format!(
+            "INSERT INTO `{}` (`dataset_id`, `begin_timestamp_millisecs`, \
+             `end_timestamp_millisecs`, `archive_id`, `uuid`, `num_uncompressed_bytes`) ",
+            tables.long_span_archives()
+        );
         for batch in long_span_uuids.chunks(MAX_BATCH_SIZE) {
-            let mut query_builder = QueryBuilder::<MySql>::new(format!(
-                "INSERT INTO `{}` (`dataset_id`, `begin_timestamp_millisecs`, \
-                 `end_timestamp_millisecs`, `archive_id`, `uuid`, `num_uncompressed_bytes`) \
-                 SELECT `dataset_id`, `begin_timestamp_millisecs`, `end_timestamp_millisecs`, \
-                 `id`, `uuid`, `num_uncompressed_bytes` FROM `{}` WHERE `dataset_id` = ",
-                tables.long_span_archives(),
-                tables.archives()
-            ));
+            let mut query_builder = QueryBuilder::<MySql>::new(&select_prefix);
             query_builder.push_bind(dataset_id);
             query_builder.push(" AND `compression_job_id` = ");
             query_builder.push_bind(compression_job_id);
@@ -82,6 +87,24 @@ impl ArchiveManagement for ClpDbTransaction<'_> {
                 separated_uuids.push_bind(*uuid);
             }
             query_builder.push(")");
+            let sources = query_builder
+                .build_query_as::<LongSpanSource>()
+                .fetch_all(&mut *connection)
+                .await?;
+            if sources.is_empty() {
+                continue;
+            }
+
+            let mut query_builder = QueryBuilder::<MySql>::new(&insert_prefix);
+            query_builder.push_values(sources, |mut separated_values, source| {
+                separated_values
+                    .push_bind(dataset_id)
+                    .push_bind(source.begin_timestamp_millisecs)
+                    .push_bind(source.end_timestamp_millisecs)
+                    .push_bind(source.id)
+                    .push_bind(source.uuid)
+                    .push_bind(source.num_uncompressed_bytes);
+            });
             query_builder.build().execute(&mut *connection).await?;
         }
         Ok(())
@@ -91,8 +114,22 @@ impl ArchiveManagement for ClpDbTransaction<'_> {
         use std::collections::HashSet;
 
         let ClpDbHandleParts { tables, connection } = self.parts();
-        let mut found_ids = HashSet::new();
+        // Index hints need the multi-table DELETE syntax. Forcing the primary key keeps each DELETE
+        // a point lookup, so it doesn't gap-lock through `auto_inc` or scan the table.
+        let delete_long_span_archive_statement = format!(
+            "DELETE `{0}` FROM `{0}` FORCE INDEX (PRIMARY) WHERE `dataset_id` = ? AND \
+             `end_timestamp_millisecs` = ? AND `archive_id` = ?",
+            tables.long_span_archives()
+        );
+        let delete_archive_statement = format!(
+            "DELETE `{0}` FROM `{0}` FORCE INDEX (PRIMARY) WHERE `dataset_id` = ? AND \
+             `begin_timestamp_millisecs` = ? AND `id` = ?",
+            tables.archives()
+        );
+        let mut deleted_ids = HashSet::new();
         for batch in ids.chunks(MAX_BATCH_SIZE) {
+            // No `FOR UPDATE`: it would next-key-lock the gap after each row in `auto_inc` and
+            // block concurrent inserts. The DELETEs below lock only the rows they remove.
             let mut query_builder = QueryBuilder::<MySql>::new(format!(
                 "SELECT {} FROM `{}` WHERE `id` IN (",
                 RowToDelete::SELECT_LIST,
@@ -102,57 +139,51 @@ impl ArchiveManagement for ClpDbTransaction<'_> {
             for id in batch {
                 separated_ids.push_bind(*id);
             }
-            query_builder.push(") FOR UPDATE");
+            query_builder.push(")");
             let rows = query_builder
                 .build_query_as::<RowToDelete>()
                 .fetch_all(&mut *connection)
                 .await?;
 
-            let long_span_rows: Vec<&RowToDelete> = rows
-                .iter()
-                .filter(|row| {
-                    is_long_span(
-                        row.end_timestamp_millisecs
-                            .abs_diff(row.begin_timestamp_millisecs),
-                    )
-                })
-                .collect();
-            if !long_span_rows.is_empty() {
-                let mut query_builder = QueryBuilder::<MySql>::new(format!(
-                    "DELETE FROM `{}` WHERE (`dataset_id`, `end_timestamp_millisecs`, \
-                     `archive_id`) IN",
-                    tables.long_span_archives()
-                ));
-                query_builder.push_tuples(long_span_rows, |mut separated_values, row| {
-                    separated_values
-                        .push_bind(row.dataset_id)
-                        .push_bind(row.end_timestamp_millisecs)
-                        .push_bind(row.id);
-                });
-                query_builder.build().execute(&mut *connection).await?;
+            for row in rows {
+                if is_long_span(
+                    row.end_timestamp_millisecs
+                        .abs_diff(row.begin_timestamp_millisecs),
+                ) {
+                    sqlx::query(&delete_long_span_archive_statement)
+                        .bind(row.dataset_id)
+                        .bind(row.end_timestamp_millisecs)
+                        .bind(row.id)
+                        .execute(&mut *connection)
+                        .await?;
+                }
+                let result = sqlx::query(&delete_archive_statement)
+                    .bind(row.dataset_id)
+                    .bind(row.begin_timestamp_millisecs)
+                    .bind(row.id)
+                    .execute(&mut *connection)
+                    .await?;
+                if result.rows_affected() > 0 {
+                    deleted_ids.insert(row.id);
+                }
             }
-
-            if !rows.is_empty() {
-                let mut query_builder = QueryBuilder::<MySql>::new(format!(
-                    "DELETE FROM `{}` WHERE (`dataset_id`, `begin_timestamp_millisecs`, `id`) IN",
-                    tables.archives()
-                ));
-                query_builder.push_tuples(&rows, |mut separated_values, row| {
-                    separated_values
-                        .push_bind(row.dataset_id)
-                        .push_bind(row.begin_timestamp_millisecs)
-                        .push_bind(row.id);
-                });
-                query_builder.build().execute(&mut *connection).await?;
-            }
-            found_ids.extend(rows.into_iter().map(|row| row.id));
         }
         Ok(ids
             .iter()
             .copied()
-            .filter(|id| !found_ids.contains(id))
+            .filter(|id| !deleted_ids.contains(id))
             .collect())
     }
+}
+
+/// The columns of a `clp_archives` row that its `clp_long_span_archives` row copies.
+#[derive(sqlx::FromRow, SelectList)]
+struct LongSpanSource {
+    id: ArchiveId,
+    uuid: ArchiveUuid,
+    begin_timestamp_millisecs: i64,
+    end_timestamp_millisecs: i64,
+    num_uncompressed_bytes: u64,
 }
 
 /// The columns of a `clp_archives` row to delete that locate it and its `clp_long_span_archives`
