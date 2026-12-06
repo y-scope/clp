@@ -6,7 +6,6 @@ use std::ops::ControlFlow;
 use clp_rust_utils::database::mysql::query_job;
 use clp_rust_utils::job_config::Aggregation;
 use clp_rust_utils::job_config::Cancellability;
-use clp_rust_utils::job_config::ExtractJobConfig;
 use clp_rust_utils::job_config::JobConfig;
 use clp_rust_utils::job_config::QUERY_JOBS_TABLE_NAME;
 use clp_rust_utils::job_config::QueryJobConfig;
@@ -21,7 +20,6 @@ use utoipa::ToSchema;
 
 use crate::client::Client;
 use crate::error::ClientError;
-use crate::extraction_job;
 use crate::job_polling;
 
 /// Defines the request configuration for submitting a query job.
@@ -93,31 +91,6 @@ impl Client {
     /// * [`query_job::submit`]'s errors.
     pub async fn submit_query(&self, query_job_config: QueryJobConfig) -> Result<u64, ClientError> {
         Ok(query_job::submit(&self.sql_pool, &JobConfig::Query(query_job_config)).await?)
-    }
-
-    /// Submits an archive extraction job and waits until it finishes.
-    ///
-    /// # Returns
-    ///
-    /// The ID and terminal outcome of the completed extraction job on success.
-    ///
-    /// # Errors
-    ///
-    /// ## Forwarded from calls
-    ///
-    /// * [`extraction_job::validate_storage_engine`]'s errors.
-    /// * [`extraction_job::submit_and_wait`]'s errors.
-    pub async fn extract_archive(
-        &self,
-        job_config: ExtractJobConfig,
-    ) -> Result<extraction_job::Outcome, ClientError> {
-        extraction_job::validate_storage_engine(&self.config.package.storage_engine)?;
-        extraction_job::submit_and_wait(
-            &self.sql_pool,
-            &self.get_api_server_config().query_job_polling,
-            job_config,
-        )
-        .await
     }
 
     /// Submits a cancellation request for a query job.
