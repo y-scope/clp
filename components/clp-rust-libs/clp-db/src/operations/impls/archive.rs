@@ -3,9 +3,11 @@
 use async_trait::async_trait;
 use clp_rust_utils::archive::ArchiveId;
 use clp_rust_utils::archive::ArchiveUuid;
+use clp_rust_utils::clp_config::package::config::MetadataTables;
 use clp_rust_utils::dataset::DatasetId;
 use clp_rust_utils::job_config::CompressionJobId;
 use sqlx::MySql;
+use sqlx::MySqlConnection;
 use sqlx::QueryBuilder;
 
 use crate::SelectList;
@@ -59,62 +61,8 @@ impl ArchiveManagement for ClpDbTransaction<'_> {
             query_builder.build().execute(&mut *connection).await?;
         }
 
-        let long_span_uuids: Vec<ArchiveUuid> = archives
-            .iter()
-            .filter(|archive| is_long_span(archive.timestamp_range.span_millisecs()))
-            .map(|archive| archive.uuid)
-            .collect();
-        // A plain SELECT then INSERT ... VALUES: INSERT ... SELECT would share-lock the gap after
-        // the job's newest UUID in `archive_uuid` and block concurrent archive inserts.
-        let select_prefix = format!(
-            "SELECT {} FROM `{}` WHERE `dataset_id` = ",
-            LongSpanSource::SELECT_LIST,
-            tables.archives()
-        );
-        let insert_prefix = format!(
-            "INSERT INTO `{}` (`dataset_id`, `begin_timestamp_millisecs`, \
-             `end_timestamp_millisecs`, `archive_id`, `uuid`, `num_uncompressed_bytes`) ",
-            tables.long_span_archives()
-        );
-        for batch in long_span_uuids.chunks(MAX_BATCH_SIZE) {
-            let mut query_builder = QueryBuilder::<MySql>::new(&select_prefix);
-            query_builder.push_bind(dataset_id);
-            query_builder.push(" AND `compression_job_id` = ");
-            query_builder.push_bind(compression_job_id);
-            query_builder.push(" AND `uuid` IN (");
-            let mut separated_uuids = query_builder.separated(", ");
-            for uuid in batch {
-                separated_uuids.push_bind(*uuid);
-            }
-            query_builder.push(")");
-            let mut sources = query_builder
-                .build_query_as::<LongSpanSource>()
-                .fetch_all(&mut *connection)
-                .await?;
-            sources.retain(|source| {
-                is_long_span(
-                    source
-                        .end_timestamp_millisecs
-                        .abs_diff(source.begin_timestamp_millisecs),
-                )
-            });
-            if sources.is_empty() {
-                continue;
-            }
-
-            let mut query_builder = QueryBuilder::<MySql>::new(&insert_prefix);
-            query_builder.push_values(sources, |mut separated_values, source| {
-                separated_values
-                    .push_bind(dataset_id)
-                    .push_bind(source.begin_timestamp_millisecs)
-                    .push_bind(source.end_timestamp_millisecs)
-                    .push_bind(source.id)
-                    .push_bind(source.uuid)
-                    .push_bind(source.num_uncompressed_bytes);
-            });
-            query_builder.build().execute(&mut *connection).await?;
-        }
-        Ok(())
+        insert_long_span_archives(tables, connection, dataset_id, compression_job_id, archives)
+            .await
     }
 
     async fn delete_archives(&mut self, ids: &[ArchiveId]) -> Result<Vec<ArchiveId>, Error> {
@@ -201,6 +149,79 @@ struct RowToDelete {
     dataset_id: DatasetId,
     begin_timestamp_millisecs: i64,
     end_timestamp_millisecs: i64,
+}
+
+/// Inserts the `clp_long_span_archives` rows of the given archives that are long-span.
+///
+/// # Errors
+///
+/// ## Forwarded from calls
+///
+/// * [`sqlx::query::QueryAs::fetch_all`]'s errors.
+/// * [`sqlx::query::Query::execute`]'s errors.
+async fn insert_long_span_archives(
+    tables: &MetadataTables,
+    connection: &mut MySqlConnection,
+    dataset_id: DatasetId,
+    compression_job_id: CompressionJobId,
+    archives: &[NewArchive],
+) -> Result<(), Error> {
+    let long_span_uuids: Vec<ArchiveUuid> = archives
+        .iter()
+        .filter(|archive| is_long_span(archive.timestamp_range.span_millisecs()))
+        .map(|archive| archive.uuid)
+        .collect();
+    // A plain SELECT then INSERT ... VALUES: INSERT ... SELECT would share-lock the gap after the
+    // job's newest UUID in `archive_uuid` and block concurrent archive inserts.
+    let select_prefix = format!(
+        "SELECT {} FROM `{}` WHERE `dataset_id` = ",
+        LongSpanSource::SELECT_LIST,
+        tables.archives()
+    );
+    let insert_prefix = format!(
+        "INSERT INTO `{}` (`dataset_id`, `begin_timestamp_millisecs`, `end_timestamp_millisecs`, \
+         `archive_id`, `uuid`, `num_uncompressed_bytes`) ",
+        tables.long_span_archives()
+    );
+    for batch in long_span_uuids.chunks(MAX_BATCH_SIZE) {
+        let mut query_builder = QueryBuilder::<MySql>::new(&select_prefix);
+        query_builder.push_bind(dataset_id);
+        query_builder.push(" AND `compression_job_id` = ");
+        query_builder.push_bind(compression_job_id);
+        query_builder.push(" AND `uuid` IN (");
+        let mut separated_uuids = query_builder.separated(", ");
+        for uuid in batch {
+            separated_uuids.push_bind(*uuid);
+        }
+        query_builder.push(")");
+        let mut sources = query_builder
+            .build_query_as::<LongSpanSource>()
+            .fetch_all(&mut *connection)
+            .await?;
+        sources.retain(|source| {
+            is_long_span(
+                source
+                    .end_timestamp_millisecs
+                    .abs_diff(source.begin_timestamp_millisecs),
+            )
+        });
+        if sources.is_empty() {
+            continue;
+        }
+
+        let mut query_builder = QueryBuilder::<MySql>::new(&insert_prefix);
+        query_builder.push_values(sources, |mut separated_values, source| {
+            separated_values
+                .push_bind(dataset_id)
+                .push_bind(source.begin_timestamp_millisecs)
+                .push_bind(source.end_timestamp_millisecs)
+                .push_bind(source.id)
+                .push_bind(source.uuid)
+                .push_bind(source.num_uncompressed_bytes);
+        });
+        query_builder.build().execute(&mut *connection).await?;
+    }
+    Ok(())
 }
 
 /// # Returns
