@@ -10,10 +10,9 @@ use clp_rust_utils::clp_config::package::config::StorageEngine;
 use clp_rust_utils::clp_config::package::config::StreamOutputStorage;
 use clp_rust_utils::database::mysql::query_job;
 use clp_rust_utils::dataset::DatasetName;
-use clp_rust_utils::job_config::ExtractJsonJobConfig;
-use clp_rust_utils::job_config::QUERY_JOBS_TABLE_NAME;
+use clp_rust_utils::job_config::ExtractJobConfig;
+use clp_rust_utils::job_config::JobConfig;
 use clp_rust_utils::job_config::QueryJobStatus;
-use clp_rust_utils::job_config::QueryJobType;
 use clp_rust_utils::types::ArchiveUuid;
 use mongodb::bson::doc;
 use non_empty_string::NonEmptyString;
@@ -117,14 +116,14 @@ impl WebuiClient {
                 .get_api_server_config()
                 .stream_file_extraction_timeout_secs
                 .get();
-            let job_config = ExtractJsonJobConfig {
+            let job_config = ExtractJobConfig {
                 dataset: extraction.dataset,
-                archive_id: extraction.archive_id,
-                target_chunk_size: Some(self.config.stream_output.target_uncompressed_size.get()),
+                archive_uuid: extraction.archive_id,
+                target_chunk_size: Some(self.config.stream_output.target_uncompressed_size),
             };
             tokio::time::timeout(
                 Duration::from_secs(timeout_secs),
-                self.submit_and_wait_for_extraction_job(&job_config),
+                self.submit_and_wait_for_extraction_job(job_config),
             )
             .await
             .map_err(|_| ClientError::StreamExtractionTimeout(timeout_secs))??;
@@ -151,8 +150,7 @@ impl WebuiClient {
     ///
     /// ## Forwarded from calls
     ///
-    /// * [`rmp_serde::to_vec_named`]'s errors.
-    /// * [`sqlx::query::Query::execute`]'s errors.
+    /// * [`query_job::submit`]'s errors.
     /// * [`job_polling::wait_for_status`]'s errors, including
     ///   [`ClientError::ExtractionJobNotFound`] if the extraction job isn't in the query jobs
     ///   table.
@@ -160,16 +158,9 @@ impl WebuiClient {
     /// * [`extraction_poll_result`]'s errors.
     async fn submit_and_wait_for_extraction_job(
         &self,
-        job_config: &ExtractJsonJobConfig,
+        job_config: ExtractJobConfig,
     ) -> Result<(), ClientError> {
-        let job_id = sqlx::query(&format!(
-            "INSERT INTO `{QUERY_JOBS_TABLE_NAME}` (`job_config`, `type`) VALUES (?, ?)"
-        ))
-        .bind(rmp_serde::to_vec_named(job_config)?)
-        .bind(QueryJobType::ExtractJson)
-        .execute(&self.sql_pool)
-        .await?
-        .last_insert_id();
+        let job_id = query_job::submit(&self.sql_pool, &JobConfig::Extract(job_config)).await?;
 
         let sql_pool = self.sql_pool.clone();
         job_polling::wait_for_status(
