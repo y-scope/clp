@@ -112,7 +112,6 @@ class JobType(KebabCaseStrEnum):
     COMPRESSION = auto()
     FILE_EXTRACTION = auto()
     JSON_EXTRACTION = auto()
-    SEARCH = auto()
 
 
 class DockerMount:
