@@ -112,8 +112,11 @@ impl Client {
     ///
     /// ## Forwarded from calls
     ///
+    /// * [`Self::get_job_config`]'s errors, including [`ClientError::QueryJobNotFound`] if the job
+    ///   doesn't exist or is an extraction job.
     /// * [`query_job::request_cancellation`]'s errors.
     pub async fn cancel_query_job(&self, query_job_id: u64) -> Result<(), ClientError> {
+        self.get_job_config(query_job_id).await?;
         match query_job::request_cancellation(&self.sql_pool, query_job_id).await? {
             None => Err(ClientError::QueryJobNotFound(query_job_id)),
             Some(Cancellability::Cancellable | Cancellability::CancellationRequested) => Ok(()),
