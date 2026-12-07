@@ -3,16 +3,15 @@
 use const_format::formatcp;
 
 use crate::job_config::Cancellability;
+use crate::job_config::JobConfig;
 use crate::job_config::QUERY_JOBS_TABLE_NAME;
-use crate::job_config::QueryJobConfig;
 use crate::job_config::QueryJobStatus;
-use crate::job_config::QueryJobType;
 
-/// Submits a query job by inserting it into the CLP DB's query jobs table.
+/// Submits a job by inserting its configuration into the CLP DB's query jobs table.
 ///
 /// # Returns
 ///
-/// The ID of the submitted query job on success.
+/// The ID of the submitted job on success.
 ///
 /// # Errors
 ///
@@ -22,14 +21,13 @@ use crate::job_config::QueryJobType;
 /// * [`sqlx::query::Query::execute`]'s errors.
 pub async fn submit(
     db_pool: &sqlx::MySqlPool,
-    query_job_config: &QueryJobConfig,
+    job_config: &JobConfig,
 ) -> Result<u64, crate::Error> {
     const QUERY: &str =
-        formatcp!("INSERT INTO `{QUERY_JOBS_TABLE_NAME}` (`job_config`, `type`) VALUES (?, ?)");
+        formatcp!("INSERT INTO `{QUERY_JOBS_TABLE_NAME}` (`job_config`) VALUES (?)");
 
     let query_result = sqlx::query(QUERY)
-        .bind(rmp_serde::to_vec_named(query_job_config)?)
-        .bind(QueryJobType::SearchOrAggregation)
+        .bind(rmp_serde::to_vec_named(job_config)?)
         .execute(db_pool)
         .await?;
 

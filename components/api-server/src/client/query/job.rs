@@ -6,6 +6,7 @@ use std::ops::ControlFlow;
 use clp_rust_utils::database::mysql::query_job;
 use clp_rust_utils::job_config::Aggregation;
 use clp_rust_utils::job_config::Cancellability;
+use clp_rust_utils::job_config::JobConfig;
 use clp_rust_utils::job_config::QUERY_JOBS_TABLE_NAME;
 use clp_rust_utils::job_config::QueryJobConfig;
 use clp_rust_utils::job_config::QueryJobStatus;
@@ -88,11 +89,8 @@ impl Client {
     /// ## Forwarded from calls
     ///
     /// * [`query_job::submit`]'s errors.
-    pub async fn submit_query(
-        &self,
-        query_job_config: &QueryJobConfig,
-    ) -> Result<u64, ClientError> {
-        Ok(query_job::submit(&self.sql_pool, query_job_config).await?)
+    pub async fn submit_query(&self, query_job_config: QueryJobConfig) -> Result<u64, ClientError> {
+        Ok(query_job::submit(&self.sql_pool, &JobConfig::Query(query_job_config)).await?)
     }
 
     /// Submits a cancellation request for a query job.
@@ -114,8 +112,11 @@ impl Client {
     ///
     /// ## Forwarded from calls
     ///
+    /// * [`Self::get_job_config`]'s errors, including [`ClientError::QueryJobNotFound`] if the job
+    ///   doesn't exist or is an extraction job.
     /// * [`query_job::request_cancellation`]'s errors.
     pub async fn cancel_query_job(&self, query_job_id: u64) -> Result<(), ClientError> {
+        self.get_job_config(query_job_id).await?;
         match query_job::request_cancellation(&self.sql_pool, query_job_id).await? {
             None => Err(ClientError::QueryJobNotFound(query_job_id)),
             Some(Cancellability::Cancellable | Cancellability::CancellationRequested) => Ok(()),
@@ -209,7 +210,7 @@ impl Client {
     ///
     /// ## Returned directly
     ///
-    /// * [`ClientError::QueryJobNotFound`] if the job doesn't exist.
+    /// * [`ClientError::QueryJobNotFound`] if the job doesn't exist or is an extraction job.
     ///
     /// ## Forwarded from calls
     ///
@@ -228,7 +229,10 @@ impl Client {
         .await?
         .ok_or(ClientError::QueryJobNotFound(query_job_id))?;
         let msgpack: &[u8] = row.try_get("job_config")?;
-        Ok(rmp_serde::from_slice(msgpack)?)
+        match rmp_serde::from_slice(msgpack)? {
+            JobConfig::Query(config) => Ok(config),
+            JobConfig::Extract(_) => Err(ClientError::QueryJobNotFound(query_job_id)),
+        }
     }
 
     /// # Returns
