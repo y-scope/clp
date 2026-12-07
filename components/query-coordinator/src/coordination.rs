@@ -288,7 +288,7 @@ impl Coordinator {
     /// pending and has no Spider ID.
     ///
     /// This is a best-effort update; if it fails, the error is logged and otherwise ignored.
-    async fn mark_job_failed(&self, job_id: QueryJobId) {
+    async fn mark_undecodable_job_failed(&self, job_id: QueryJobId) {
         const QUERY: &str = formatcp!(
             "UPDATE `{table}` SET `status` = ?, `status_msg` = ? WHERE `id` = ? AND `status` = ? \
              AND `spider_id` IS NULL;",
@@ -350,7 +350,7 @@ impl Coordinator {
                         job_id = % job_id,
                         "Failed to deserialize query job config. Skipping."
                     );
-                    self.mark_job_failed(job_id).await;
+                    self.mark_undecodable_job_failed(job_id).await;
                     continue;
                 }
             };
