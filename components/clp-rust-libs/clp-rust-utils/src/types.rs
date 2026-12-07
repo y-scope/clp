@@ -70,6 +70,17 @@ impl<Marker: IdMarker> Hash for Id<Marker> {
     }
 }
 
+impl<Marker: IdMarker<Raw: TryFrom<u64>>> TryFrom<u64> for Id<Marker> {
+    type Error = <Marker::Raw as TryFrom<u64>>::Error;
+
+    fn try_from(raw: u64) -> Result<Self, Self::Error> {
+        Ok(Self {
+            raw: Marker::Raw::try_from(raw)?,
+            _marker: PhantomData,
+        })
+    }
+}
+
 impl<Marker: IdMarker<Raw: sqlx::Type<MySql>>> sqlx::Type<MySql> for Id<Marker> {
     fn type_info() -> MySqlTypeInfo {
         <Marker::Raw as sqlx::Type<MySql>>::type_info()
@@ -387,6 +398,19 @@ mod tests {
         };
         assert_eq!(u64_id.to_string(), "1234567890123");
         assert_eq!(u16_id.to_string(), "42");
+    }
+
+    #[test]
+    fn id_converts_from_a_u64_only_if_it_fits_the_raw_type() -> anyhow::Result<()> {
+        assert_eq!(
+            U16Id::try_from(u64::from(u16::MAX))?,
+            U16Id {
+                raw: u16::MAX,
+                _marker: PhantomData,
+            }
+        );
+        assert!(U16Id::try_from(u64::from(u16::MAX) + 1).is_err());
+        Ok(())
     }
 
     #[test]
