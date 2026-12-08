@@ -786,12 +786,6 @@ class LogIngestor(BaseModel):
         self.port = self.DEFAULT_PORT
 
 
-class SpiderInboundQueue(BaseModel):
-    cleanup_capacity: PositiveInt | None = None
-    commit_capacity: PositiveInt | None = None
-    task_capacity: PositiveInt | None = None
-
-
 class SpiderJobCacheGc(BaseModel):
     gc_interval_sec: PositiveInt | None = None
     terminated_job_retention_sec: PositiveInt | None = None
@@ -806,7 +800,6 @@ class SpiderTaskInstancePool(BaseModel):
 class SpiderStorage(BaseModel):
     log_level: LoggingLevelRust | None = None
     db_max_connections: PositiveInt | None = None
-    inbound_queue: SpiderInboundQueue = SpiderInboundQueue()
     job_cache_gc: SpiderJobCacheGc = SpiderJobCacheGc()
     task_instance_pool: SpiderTaskInstancePool = SpiderTaskInstancePool()
 
