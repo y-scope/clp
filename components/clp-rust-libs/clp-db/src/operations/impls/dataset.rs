@@ -294,16 +294,19 @@ mod tests {
 
     #[test]
     fn into_matching_id_returns_the_id_if_the_settings_match() -> anyhow::Result<()> {
+        const ARCHIVE_STORAGE_PATH: &str = "/archives";
+        const RETENTION_PERIOD_MINUTES: Option<NonZeroU32> = NonZeroU32::new(60);
+
         let id = DatasetId::new(7);
         let existing = ExistingDataset {
             id,
-            archive_storage_path: "/archives".to_owned(),
-            retention_period_minutes: Some(60),
+            archive_storage_path: ARCHIVE_STORAGE_PATH.to_owned(),
+            retention_period_minutes: RETENTION_PERIOD_MINUTES.map(NonZeroU32::get),
             is_deleted: false,
         };
         let requested = DatasetConfig {
-            archive_storage_path: "/archives".to_owned(),
-            retention_period_minutes: NonZeroU32::new(60),
+            archive_storage_path: ARCHIVE_STORAGE_PATH.to_owned(),
+            retention_period_minutes: RETENTION_PERIOD_MINUTES,
         };
         assert_eq!(existing.into_matching_id(&requested)?, id);
         Ok(())
@@ -330,13 +333,17 @@ mod tests {
 
     #[test]
     fn into_matching_id_rejects_other_settings_with_the_existing_ones() {
-        for (requested_path, requested_retention_period_minutes) in
-            [("/other", None), ("/archives", NonZeroU32::new(60))]
-        {
+        const EXISTING_ARCHIVE_STORAGE_PATH: &str = "/archives";
+        const EXISTING_RETENTION_PERIOD_MINUTES: Option<NonZeroU32> = None;
+
+        for (requested_path, requested_retention_period_minutes) in [
+            ("/other", EXISTING_RETENTION_PERIOD_MINUTES),
+            (EXISTING_ARCHIVE_STORAGE_PATH, NonZeroU32::new(60)),
+        ] {
             let existing = ExistingDataset {
                 id: DatasetId::new(7),
-                archive_storage_path: "/archives".to_owned(),
-                retention_period_minutes: None,
+                archive_storage_path: EXISTING_ARCHIVE_STORAGE_PATH.to_owned(),
+                retention_period_minutes: EXISTING_RETENTION_PERIOD_MINUTES.map(NonZeroU32::get),
                 is_deleted: false,
             };
             let requested = DatasetConfig {
@@ -350,8 +357,8 @@ mod tests {
                     Err(Error::DatasetConfigMismatch { existing })
                         if *existing
                             == DatasetConfig {
-                                archive_storage_path: "/archives".to_owned(),
-                                retention_period_minutes: None,
+                                archive_storage_path: EXISTING_ARCHIVE_STORAGE_PATH.to_owned(),
+                                retention_period_minutes: EXISTING_RETENTION_PERIOD_MINUTES,
                             }
                 ),
                 "unexpected result: {result:?}"
