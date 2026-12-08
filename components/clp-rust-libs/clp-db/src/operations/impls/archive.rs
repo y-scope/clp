@@ -166,7 +166,10 @@ impl ArchiveManagement for ClpDbTransaction<'_> {
                 .rows_affected();
                 if num_deleted_long_span_rows != num_deleted_long_span_archives {
                     return Err(Error::CorruptedDbState(Box::new(
-                        MismatchedDeletedLongSpanArchiveRowsError,
+                        MismatchedDeletedLongSpanArchiveRowsError {
+                            num_deleted_long_span_rows,
+                            num_deleted_long_span_archives,
+                        },
                     )));
                 }
                 num_deleted_archives += num_deleted_long_span_archives;
@@ -193,8 +196,14 @@ struct MismatchedInsertedArchiveRowsError;
 /// An error returned when the `clp_long_span_archives` rows deleted for a batch of long-span
 /// archives don't match their deleted `clp_archives` rows in number.
 #[derive(Debug, thiserror::Error)]
-#[error("the deleted long-span archive rows don't match the deleted archive rows in number")]
-struct MismatchedDeletedLongSpanArchiveRowsError;
+#[error(
+    "the deleted long-span archive rows ({num_deleted_long_span_rows}) don't match the deleted \
+     archive rows ({num_deleted_long_span_archives}) in number"
+)]
+struct MismatchedDeletedLongSpanArchiveRowsError {
+    num_deleted_long_span_rows: u64,
+    num_deleted_long_span_archives: u64,
+}
 
 /// The columns of a `clp_archives` row to delete that locate it and its `clp_long_span_archives`
 /// row by primary key.
@@ -206,14 +215,22 @@ struct RowToDelete {
     end_timestamp_millisecs: i64,
 }
 
+/// The ID and UUID columns of a `clp_archives` row.
+#[derive(sqlx::FromRow, SelectList)]
+struct IdAndUuidRow {
+    id: ArchiveId,
+    uuid: clp_rust_utils::archive::ArchiveUuid,
+}
+
 /// Finds the IDs of a batch of archives that one multi-row INSERT into `clp_archives` has just
 /// inserted, given the ID of its first row.
 ///
 /// It assumes that the INSERT assigned increasing IDs to its rows in `VALUES` order, so the IDs are
 /// in batch order:
 ///
-/// * If the IDs are consecutive, they're `first_id + i`, which is confirmed by counting the batch's
-///   dataset and compression job rows in that range.
+/// * If the IDs are consecutive, they're `first_id + i`, which is confirmed by reading the batch's
+///   dataset and compression job rows in that range: they must be exactly the batch's rows, by ID
+///   and UUID, in batch order.
 /// * Otherwise, the IDs are read back by the batch's UUIDs, in ID order. `InnoDB` only documents
 ///   consecutive IDs for a multi-row INSERT with `innodb_autoinc_lock_mode` 0 or 1 (MariaDB's
 ///   default, while MySQL 8.0+ defaults to 2), and every server spaces IDs
@@ -236,7 +253,7 @@ struct RowToDelete {
 ///
 /// ## Forwarded from calls
 ///
-/// * [`sqlx::query::QueryScalar::fetch_one`]'s errors.
+/// * [`sqlx::query::QueryAs::fetch_all`]'s errors.
 /// * [`sqlx::query::QueryScalar::fetch_all`]'s errors.
 async fn find_inserted_archive_ids<'archive>(
     tables: &MetadataTables,
@@ -253,19 +270,20 @@ async fn find_inserted_archive_ids<'archive>(
     ) else {
         unreachable!("derived archive ID(s) must not be empty");
     };
-    let count_statement = format!(
-        "SELECT COUNT(*) FROM `{}` WHERE `dataset_id` = ? AND `compression_job_id` = ? AND `id` \
-         BETWEEN ? AND ?",
+    let range_statement = format!(
+        "SELECT {} FROM `{}` WHERE `dataset_id` = ? AND `compression_job_id` = ? AND `id` BETWEEN \
+         ? AND ? ORDER BY `id`",
+        IdAndUuidRow::SELECT_LIST,
         tables.archives()
     );
-    let num_rows_in_range = sqlx::query_scalar::<_, i64>(&count_statement)
+    let rows_in_range = sqlx::query_as::<_, IdAndUuidRow>(&range_statement)
         .bind(dataset_id)
         .bind(compression_job_id)
         .bind(*first_derived_id)
         .bind(*last_derived_id)
-        .fetch_one(&mut *connection)
+        .fetch_all(&mut *connection)
         .await?;
-    if usize::try_from(num_rows_in_range).is_ok_and(|num_rows| num_rows == batch.len()) {
+    if rows_match_derived_ids(&rows_in_range, &derived_archives_with_ids) {
         return Ok(derived_archives_with_ids);
     }
 
@@ -350,6 +368,22 @@ fn derive_archive_ids<'archive>(
 
 /// # Returns
 ///
+/// Whether `rows_in_range` are exactly the rows of `derived_archives_with_ids`, one to one and in
+/// order, by ID and UUID.
+fn rows_match_derived_ids(
+    rows_in_range: &[IdAndUuidRow],
+    derived_archives_with_ids: &[(ArchiveId, &NewArchive)],
+) -> bool {
+    rows_in_range
+        .iter()
+        .map(|row| (row.id, row.uuid))
+        .eq(derived_archives_with_ids
+            .iter()
+            .map(|(id, archive)| (*id, archive.uuid)))
+}
+
+/// # Returns
+///
 /// Whether an archive whose timestamp range spans `span_millisecs` has a `clp_long_span_archives`
 /// row.
 const fn is_long_span(span_millisecs: u64) -> bool {
@@ -359,15 +393,18 @@ const fn is_long_span(span_millisecs: u64) -> bool {
 #[cfg(test)]
 mod tests {
     use clp_rust_utils::archive::ArchiveId;
+    use clp_rust_utils::archive::ArchiveUuid;
 
+    use super::IdAndUuidRow;
     use super::derive_archive_ids;
     use super::is_long_span;
+    use super::rows_match_derived_ids;
     use crate::operations::MAX_SPAN_MILLISECS;
     use crate::types::ArchiveTimestampRange;
     use crate::types::NewArchive;
 
     const BASE_ARCHIVE: NewArchive = NewArchive {
-        uuid: clp_rust_utils::archive::ArchiveUuid::from_bytes([0xa; 16]),
+        uuid: ArchiveUuid::from_bytes([0xa; 16]),
         timestamp_range: ArchiveTimestampRange::WITHOUT_TIMESTAMPS,
         num_uncompressed_bytes: 0,
         num_compressed_bytes: 0,
@@ -427,5 +464,82 @@ mod tests {
                 (ArchiveId::new(12), 3)
             ]
         );
+    }
+
+    #[test]
+    fn rows_match_derived_ids_only_for_exactly_the_batch_rows_in_order() {
+        let archives = [
+            NewArchive {
+                uuid: ArchiveUuid::from_bytes([0x1; 16]),
+                ..BASE_ARCHIVE
+            },
+            NewArchive {
+                uuid: ArchiveUuid::from_bytes([0x2; 16]),
+                ..BASE_ARCHIVE
+            },
+            NewArchive {
+                uuid: ArchiveUuid::from_bytes([0x3; 16]),
+                ..BASE_ARCHIVE
+            },
+        ];
+        let batch: Vec<&NewArchive> = archives.iter().collect();
+        let derived_archives_with_ids = derive_archive_ids(&batch, 10);
+        let foreign_uuid = ArchiveUuid::from_bytes([0xf; 16]);
+        let row = |id: u64, uuid| IdAndUuidRow {
+            id: ArchiveId::new(id),
+            uuid,
+        };
+
+        let cases = [
+            (
+                "the batch's rows in order",
+                vec![
+                    row(10, archives[0].uuid),
+                    row(11, archives[1].uuid),
+                    row(12, archives[2].uuid),
+                ],
+                true,
+            ),
+            (
+                "a foreign UUID at a derived ID",
+                vec![
+                    row(10, archives[0].uuid),
+                    row(11, foreign_uuid),
+                    row(12, archives[2].uuid),
+                ],
+                false,
+            ),
+            (
+                "the batch's rows out of order",
+                vec![
+                    row(11, archives[1].uuid),
+                    row(10, archives[0].uuid),
+                    row(12, archives[2].uuid),
+                ],
+                false,
+            ),
+            (
+                "an extra row",
+                vec![
+                    row(10, archives[0].uuid),
+                    row(11, archives[1].uuid),
+                    row(12, archives[2].uuid),
+                    row(13, foreign_uuid),
+                ],
+                false,
+            ),
+            (
+                "a missing row",
+                vec![row(10, archives[0].uuid), row(11, archives[1].uuid)],
+                false,
+            ),
+        ];
+        for (description, rows_in_range, expected) in cases {
+            assert_eq!(
+                rows_match_derived_ids(&rows_in_range, &derived_archives_with_ids),
+                expected,
+                "{description}"
+            );
+        }
     }
 }
