@@ -132,6 +132,8 @@ pub trait ArchiveManagement {
     ///
     /// ## Returned directly
     ///
+    /// * [`Error::CorruptedDbState`] if `clp_archives` rows that this call didn't insert have the
+    ///   dataset, compression job and UUID of an inserted archive spanning more than 24 hours.
     /// * [`Error::Sqlx`] if a statement fails or a row can't be decoded.
     async fn insert_archives(
         &mut self,

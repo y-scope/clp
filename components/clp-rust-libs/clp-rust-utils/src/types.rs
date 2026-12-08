@@ -32,6 +32,21 @@ pub struct Id<Marker: IdMarker> {
     _marker: PhantomData<Marker>,
 }
 
+impl<Marker: IdMarker> Id<Marker> {
+    /// Factory function.
+    ///
+    /// # Returns
+    ///
+    /// The ID with the raw value `raw`.
+    #[must_use]
+    pub const fn new(raw: Marker::Raw) -> Self {
+        Self {
+            raw,
+            _marker: PhantomData,
+        }
+    }
+}
+
 impl<Marker: IdMarker> std::fmt::Debug for Id<Marker> {
     fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         formatter

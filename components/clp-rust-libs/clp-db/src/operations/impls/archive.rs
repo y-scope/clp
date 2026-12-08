@@ -2,7 +2,6 @@
 
 use async_trait::async_trait;
 use clp_rust_utils::archive::ArchiveId;
-use clp_rust_utils::archive::ArchiveUuid;
 use clp_rust_utils::clp_config::package::config::MetadataTables;
 use clp_rust_utils::dataset::DatasetId;
 use clp_rust_utils::job_config::CompressionJobId;
@@ -27,26 +26,25 @@ impl ArchiveManagement for ClpDbTransaction<'_> {
         compression_job_id: CompressionJobId,
         archives: &[NewArchive],
     ) -> Result<(), Error> {
-        use chrono::NaiveDateTime;
-
         if archives.is_empty() {
             return Ok(());
         }
         let ClpDbHandleParts { tables, connection } = self.parts();
         let creation_timestamp_millisecs =
-            sqlx::query_scalar::<_, NaiveDateTime>("SELECT UTC_TIMESTAMP(3)")
+            sqlx::query_scalar::<_, chrono::NaiveDateTime>("SELECT UTC_TIMESTAMP(3)")
                 .fetch_one(&mut *connection)
                 .await?
                 .and_utc()
                 .timestamp_millis();
 
-        for batch in archives.chunks(MAX_BATCH_SIZE) {
-            let mut query_builder = QueryBuilder::<MySql>::new(format!(
-                "INSERT INTO `{}` (`dataset_id`, `uuid`, `begin_timestamp_millisecs`, \
-                 `end_timestamp_millisecs`, `num_uncompressed_bytes`, `num_compressed_bytes`, \
-                 `creation_timestamp_millisecs`, `compression_job_id`) ",
-                tables.archives()
-            ));
+        let insert_prefix = format!(
+            "INSERT INTO `{}` (`dataset_id`, `uuid`, `begin_timestamp_millisecs`, \
+             `end_timestamp_millisecs`, `num_uncompressed_bytes`, `num_compressed_bytes`, \
+             `creation_timestamp_millisecs`, `compression_job_id`) ",
+            tables.archives()
+        );
+        let build_insert_query = |batch: &[&NewArchive]| {
+            let mut query_builder = QueryBuilder::<MySql>::new(&insert_prefix);
             query_builder.push_values(batch, |mut separated_values, archive| {
                 separated_values
                     .push_bind(dataset_id)
@@ -58,16 +56,47 @@ impl ArchiveManagement for ClpDbTransaction<'_> {
                     .push_bind(creation_timestamp_millisecs)
                     .push_bind(compression_job_id);
             });
-            query_builder.build().execute(&mut *connection).await?;
+            query_builder
+        };
+
+        let (long_span_archives, regular_archives): (Vec<&NewArchive>, Vec<&NewArchive>) = archives
+            .iter()
+            .partition(|archive| is_long_span(archive.timestamp_range.span_millisecs()));
+        for batch in regular_archives.chunks(MAX_BATCH_SIZE) {
+            build_insert_query(batch)
+                .build()
+                .execute(&mut *connection)
+                .await?;
+        }
+        if long_span_archives.is_empty() {
+            return Ok(());
         }
 
-        insert_long_span_archives(tables, connection, dataset_id, compression_job_id, archives)
+        let mut long_span_archives_with_ids = Vec::with_capacity(long_span_archives.len());
+        for batch in long_span_archives.chunks(MAX_BATCH_SIZE) {
+            let first_id = build_insert_query(batch)
+                .build()
+                .execute(&mut *connection)
+                .await?
+                .last_insert_id();
+            long_span_archives_with_ids.extend(
+                find_inserted_archive_ids(
+                    tables,
+                    connection,
+                    dataset_id,
+                    compression_job_id,
+                    batch,
+                    first_id,
+                )
+                .await?,
+            );
+        }
+
+        insert_long_span_archives(tables, connection, dataset_id, &long_span_archives_with_ids)
             .await
     }
 
     async fn delete_archives(&mut self, ids: &[ArchiveId]) -> Result<Vec<ArchiveId>, Error> {
-        use std::collections::HashSet;
-
         let ClpDbHandleParts { tables, connection } = self.parts();
         // Index hints need the multi-table DELETE syntax. Forcing the primary key keeps each DELETE
         // a point lookup, so it doesn't gap-lock through `auto_inc` or scan the table.
@@ -81,7 +110,7 @@ impl ArchiveManagement for ClpDbTransaction<'_> {
              `begin_timestamp_millisecs` = ? AND `id` = ?",
             tables.archives()
         );
-        let mut deleted_ids = HashSet::new();
+        let mut deleted_ids = std::collections::HashSet::new();
         for batch in ids.chunks(MAX_BATCH_SIZE) {
             // No `FOR UPDATE`: it would next-key-lock the gap after each row in `auto_inc` and
             // block concurrent inserts. The DELETEs below lock only the rows they remove.
@@ -131,15 +160,11 @@ impl ArchiveManagement for ClpDbTransaction<'_> {
     }
 }
 
-/// The columns of a `clp_archives` row that its `clp_long_span_archives` row copies.
-#[derive(sqlx::FromRow, SelectList)]
-struct LongSpanSource {
-    id: ArchiveId,
-    uuid: ArchiveUuid,
-    begin_timestamp_millisecs: i64,
-    end_timestamp_millisecs: i64,
-    num_uncompressed_bytes: u64,
-}
+/// An error returned when the stored `clp_archives` rows of a batch of inserted archives don't give
+/// each archive exactly one ID.
+#[derive(Debug, thiserror::Error)]
+#[error("the stored archive rows don't match the inserted archives one to one")]
+struct MismatchedInsertedArchiveRowsError;
 
 /// The columns of a `clp_archives` row to delete that locate it and its `clp_long_span_archives`
 /// row by primary key.
@@ -151,77 +176,146 @@ struct RowToDelete {
     end_timestamp_millisecs: i64,
 }
 
-/// Inserts the `clp_long_span_archives` rows of the given archives that are long-span.
+/// Finds the IDs of a batch of archives that one multi-row INSERT into `clp_archives` has just
+/// inserted, given the ID of its first row.
+///
+/// It assumes that the INSERT assigned increasing IDs to its rows in `VALUES` order, so the IDs are
+/// in batch order:
+///
+/// * If the IDs are consecutive, they're `first_id + i`, which is confirmed by counting the batch's
+///   dataset and compression job rows in that range.
+/// * Otherwise, the IDs are read back by the batch's UUIDs, in ID order. `InnoDB` only documents
+///   consecutive IDs for a multi-row INSERT with `innodb_autoinc_lock_mode` 0 or 1 (MariaDB's
+///   default, while MySQL 8.0+ defaults to 2), and every server spaces IDs
+///   `auto_increment_increment` apart when it's above 1 (e.g., in a Galera cluster).
+///
+/// # Type Parameters
+///
+/// * `'archive` - The lifetime of the batch's archives.
+///
+/// # Returns
+///
+/// The batch's archives paired with their IDs, in batch order, on success.
+///
+/// # Errors
+///
+/// ## Returned directly
+///
+/// * [`Error::CorruptedDbState`] if the stored rows don't give each archive of the batch exactly
+///   one ID.
+///
+/// ## Forwarded from calls
+///
+/// * [`sqlx::query::QueryScalar::fetch_one`]'s errors.
+/// * [`sqlx::query::QueryScalar::fetch_all`]'s errors.
+async fn find_inserted_archive_ids<'archive>(
+    tables: &MetadataTables,
+    connection: &mut MySqlConnection,
+    dataset_id: DatasetId,
+    compression_job_id: CompressionJobId,
+    batch: &[&'archive NewArchive],
+    first_id: u64,
+) -> Result<Vec<(ArchiveId, &'archive NewArchive)>, Error> {
+    let derived_archives_with_ids = derive_archive_ids(batch, first_id);
+    let (Some((first_derived_id, _)), Some((last_derived_id, _))) = (
+        derived_archives_with_ids.first(),
+        derived_archives_with_ids.last(),
+    ) else {
+        unreachable!("derived archive ID(s) must not be empty");
+    };
+    let count_statement = format!(
+        "SELECT COUNT(*) FROM `{}` WHERE `dataset_id` = ? AND `compression_job_id` = ? AND `id` \
+         BETWEEN ? AND ?",
+        tables.archives()
+    );
+    let num_rows_in_range = sqlx::query_scalar::<_, i64>(&count_statement)
+        .bind(dataset_id)
+        .bind(compression_job_id)
+        .bind(*first_derived_id)
+        .bind(*last_derived_id)
+        .fetch_one(&mut *connection)
+        .await?;
+    if usize::try_from(num_rows_in_range).is_ok_and(|num_rows| num_rows == batch.len()) {
+        return Ok(derived_archives_with_ids);
+    }
+
+    let mut query_builder = QueryBuilder::<MySql>::new(format!(
+        "SELECT `id` FROM `{}` WHERE `dataset_id` = ",
+        tables.archives()
+    ));
+    query_builder.push_bind(dataset_id);
+    query_builder.push(" AND `compression_job_id` = ");
+    query_builder.push_bind(compression_job_id);
+    query_builder.push(" AND `id` >= ");
+    query_builder.push_bind(*first_derived_id);
+    query_builder.push(" AND `uuid` IN (");
+    let mut separated_uuids = query_builder.separated(", ");
+    for archive in batch {
+        separated_uuids.push_bind(archive.uuid);
+    }
+    query_builder.push(") ORDER BY `id`");
+    let ids = query_builder
+        .build_query_scalar::<ArchiveId>()
+        .fetch_all(&mut *connection)
+        .await?;
+    if ids.len() != batch.len() {
+        return Err(Error::CorruptedDbState(Box::new(
+            MismatchedInsertedArchiveRowsError,
+        )));
+    }
+    Ok(ids.into_iter().zip(batch.iter().copied()).collect())
+}
+
+/// Inserts the `clp_long_span_archives` rows of the given long-span archives with their IDs.
 ///
 /// # Errors
 ///
 /// ## Forwarded from calls
 ///
-/// * [`sqlx::query::QueryAs::fetch_all`]'s errors.
 /// * [`sqlx::query::Query::execute`]'s errors.
 async fn insert_long_span_archives(
     tables: &MetadataTables,
     connection: &mut MySqlConnection,
     dataset_id: DatasetId,
-    compression_job_id: CompressionJobId,
-    archives: &[NewArchive],
+    long_span_archives_with_ids: &[(ArchiveId, &NewArchive)],
 ) -> Result<(), Error> {
-    let long_span_uuids: Vec<ArchiveUuid> = archives
-        .iter()
-        .filter(|archive| is_long_span(archive.timestamp_range.span_millisecs()))
-        .map(|archive| archive.uuid)
-        .collect();
-    // A plain SELECT then INSERT ... VALUES: INSERT ... SELECT would share-lock the gap after the
-    // job's newest UUID in `archive_uuid` and block concurrent archive inserts.
-    let select_prefix = format!(
-        "SELECT {} FROM `{}` WHERE `dataset_id` = ",
-        LongSpanSource::SELECT_LIST,
-        tables.archives()
-    );
     let insert_prefix = format!(
         "INSERT INTO `{}` (`dataset_id`, `begin_timestamp_millisecs`, `end_timestamp_millisecs`, \
          `archive_id`, `uuid`, `num_uncompressed_bytes`) ",
         tables.long_span_archives()
     );
-    for batch in long_span_uuids.chunks(MAX_BATCH_SIZE) {
-        let mut query_builder = QueryBuilder::<MySql>::new(&select_prefix);
-        query_builder.push_bind(dataset_id);
-        query_builder.push(" AND `compression_job_id` = ");
-        query_builder.push_bind(compression_job_id);
-        query_builder.push(" AND `uuid` IN (");
-        let mut separated_uuids = query_builder.separated(", ");
-        for uuid in batch {
-            separated_uuids.push_bind(*uuid);
-        }
-        query_builder.push(")");
-        let mut sources = query_builder
-            .build_query_as::<LongSpanSource>()
-            .fetch_all(&mut *connection)
-            .await?;
-        sources.retain(|source| {
-            is_long_span(
-                source
-                    .end_timestamp_millisecs
-                    .abs_diff(source.begin_timestamp_millisecs),
-            )
-        });
-        if sources.is_empty() {
-            continue;
-        }
-
+    for batch in long_span_archives_with_ids.chunks(MAX_BATCH_SIZE) {
         let mut query_builder = QueryBuilder::<MySql>::new(&insert_prefix);
-        query_builder.push_values(sources, |mut separated_values, source| {
+        query_builder.push_values(batch, |mut separated_values, (archive_id, archive)| {
             separated_values
                 .push_bind(dataset_id)
-                .push_bind(source.begin_timestamp_millisecs)
-                .push_bind(source.end_timestamp_millisecs)
-                .push_bind(source.id)
-                .push_bind(source.uuid)
-                .push_bind(source.num_uncompressed_bytes);
+                .push_bind(archive.timestamp_range.begin_timestamp_millisecs())
+                .push_bind(archive.timestamp_range.end_timestamp_millisecs())
+                .push_bind(*archive_id)
+                .push_bind(archive.uuid)
+                .push_bind(archive.num_uncompressed_bytes);
         });
         query_builder.build().execute(&mut *connection).await?;
     }
     Ok(())
+}
+
+/// # Type Parameters
+///
+/// * `'archive` - The lifetime of the batch's archives.
+///
+/// # Returns
+///
+/// The archives of a batch that one multi-row INSERT has inserted, in batch order, each paired with
+/// the ID it has if the INSERT assigned consecutive IDs starting from `first_id`.
+fn derive_archive_ids<'archive>(
+    batch: &[&'archive NewArchive],
+    first_id: u64,
+) -> Vec<(ArchiveId, &'archive NewArchive)> {
+    (0_u64..)
+        .zip(batch)
+        .map(|(index, archive)| (ArchiveId::new(first_id + index), *archive))
+        .collect()
 }
 
 /// # Returns
@@ -229,15 +323,38 @@ async fn insert_long_span_archives(
 /// Whether an archive whose timestamp range spans `span_millisecs` has a `clp_long_span_archives`
 /// row.
 const fn is_long_span(span_millisecs: u64) -> bool {
-    use crate::operations::MAX_SPAN_MILLISECS;
-
-    span_millisecs > MAX_SPAN_MILLISECS
+    span_millisecs > crate::operations::MAX_SPAN_MILLISECS
 }
 
 #[cfg(test)]
 mod tests {
+    use clp_rust_utils::archive::ArchiveId;
+
+    use super::derive_archive_ids;
     use super::is_long_span;
     use crate::operations::MAX_SPAN_MILLISECS;
+    use crate::types::ArchiveTimestampRange;
+    use crate::types::NewArchive;
+
+    const BASE_ARCHIVE: NewArchive = NewArchive {
+        uuid: clp_rust_utils::archive::ArchiveUuid::from_bytes([0xa; 16]),
+        timestamp_range: ArchiveTimestampRange::WITHOUT_TIMESTAMPS,
+        num_uncompressed_bytes: 0,
+        num_compressed_bytes: 0,
+    };
+
+    /// # Returns
+    ///
+    /// The IDs of the given pairs, each with its archive's `num_uncompressed_bytes`, which the
+    /// tests use to tell archives with the same UUID apart.
+    fn ids_and_num_uncompressed_bytes(
+        archives_with_ids: &[(ArchiveId, &NewArchive)],
+    ) -> Vec<(ArchiveId, u64)> {
+        archives_with_ids
+            .iter()
+            .map(|(id, archive)| (*id, archive.num_uncompressed_bytes))
+            .collect()
+    }
 
     #[test]
     fn is_long_span_is_true_only_for_a_span_over_the_max_span() {
@@ -253,5 +370,32 @@ mod tests {
                 "{span_millisecs} ms should be long-span"
             );
         }
+    }
+
+    #[test]
+    fn derive_archive_ids_counts_up_from_the_first_id() {
+        let archives = [
+            NewArchive {
+                num_uncompressed_bytes: 1,
+                ..BASE_ARCHIVE
+            },
+            NewArchive {
+                num_uncompressed_bytes: 2,
+                ..BASE_ARCHIVE
+            },
+            NewArchive {
+                num_uncompressed_bytes: 3,
+                ..BASE_ARCHIVE
+            },
+        ];
+        let batch: Vec<&NewArchive> = archives.iter().collect();
+        assert_eq!(
+            ids_and_num_uncompressed_bytes(&derive_archive_ids(&batch, 10)),
+            [
+                (ArchiveId::new(10), 1),
+                (ArchiveId::new(11), 2),
+                (ArchiveId::new(12), 3)
+            ]
+        );
     }
 }
