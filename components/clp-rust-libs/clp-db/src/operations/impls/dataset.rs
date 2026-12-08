@@ -115,7 +115,7 @@ impl DatasetManagement for ClpDbConnection<'_> {
         {
             Ok(result) => {
                 let raw_id = result.last_insert_id();
-                return DatasetId::try_from(raw_id).map_err(|_| {
+                return u16::try_from(raw_id).map(DatasetId::new).map_err(|_| {
                     Error::CorruptedDbState(Box::new(DatasetIdOverflowError { raw_id }))
                 });
             }
@@ -292,7 +292,7 @@ mod tests {
 
     #[test]
     fn into_matching_id_returns_the_id_if_the_settings_match() -> anyhow::Result<()> {
-        let id = DatasetId::try_from(7_u64)?;
+        let id = DatasetId::new(7);
         let row = ExistingRow {
             id,
             archive_storage_path: "/archives".to_owned(),
@@ -308,9 +308,9 @@ mod tests {
     }
 
     #[test]
-    fn into_matching_id_rejects_a_dataset_marked_as_deleted() -> anyhow::Result<()> {
+    fn into_matching_id_rejects_a_dataset_marked_as_deleted() {
         let row = ExistingRow {
-            id: DatasetId::try_from(7_u64)?,
+            id: DatasetId::new(7),
             archive_storage_path: "/archives".to_owned(),
             retention_period_minutes: None,
             is_deleted: true,
@@ -324,16 +324,15 @@ mod tests {
             matches!(result, Err(Error::DatasetDeleted)),
             "unexpected result: {result:?}"
         );
-        Ok(())
     }
 
     #[test]
-    fn into_matching_id_rejects_other_settings_with_the_existing_ones() -> anyhow::Result<()> {
+    fn into_matching_id_rejects_other_settings_with_the_existing_ones() {
         for (requested_path, requested_retention_period_minutes) in
             [("/other", None), ("/archives", NonZeroU32::new(60))]
         {
             let row = ExistingRow {
-                id: DatasetId::try_from(7_u64)?,
+                id: DatasetId::new(7),
                 archive_storage_path: "/archives".to_owned(),
                 retention_period_minutes: None,
                 is_deleted: false,
@@ -356,7 +355,6 @@ mod tests {
                 "unexpected result: {result:?}"
             );
         }
-        Ok(())
     }
 
     #[test]
