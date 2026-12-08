@@ -6,8 +6,10 @@
 #include <system_error>
 #include <vector>
 
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_template_test_macros.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <ystdlib/error_handling/Result.hpp>
 
 #include <clp/type_utils.hpp>
@@ -286,7 +288,7 @@ TEST_CASE("BitmapView visit_unset_bits forwards visitor errors", "[clp_s][filter
 }
 
 TEMPLATE_TEST_CASE(
-        "BitmapView whole-bitmap operations respect a partial last component",
+        "BitmapView whole-bitmap operations across component and block boundaries",
         "[clp_s][filter]",
         uint8_t,
         uint16_t,
@@ -294,83 +296,120 @@ TEMPLATE_TEST_CASE(
         uint64_t
 ) {
     constexpr size_t cNumBitsPerComponent{sizeof(TestType) * 8};
-    constexpr size_t cNumBits{cNumBitsPerComponent + 3};
+    // Mirrors the 64-byte block size `BitmapView` uses in `are_all_bits_set` and
+    // `are_all_bits_unset`, so that the generated sizes below reach both the block loop and the
+    // remainder loop in those methods.
+    constexpr size_t cNumBitsPerBlock{64 * 8};
+    constexpr TestType cAllBitsSet{std::numeric_limits<TestType>::max()};
     using BitmapView = clp_s::filter::BitmapView<TestType>;
 
-    SECTION("set_all_bits(false) unsets every bit and leaves padding zero") {
-        std::array<TestType, 2> storage{};
-        auto result{BitmapView::create(storage, cNumBits)};
-        REQUIRE_FALSE(result.has_error());
-        auto view{result.value()};
+    auto const num_bits{GENERATE_COPY(
+            // A single, partial component.
+            size_t{3},
+            // A full component followed by a partial component.
+            cNumBitsPerComponent + 3,
+            // Exactly one block's worth of components, too few to use the block loop.
+            cNumBitsPerBlock,
+            // One block followed by a partial component.
+            cNumBitsPerBlock + 3,
+            // Two blocks, two remainder components, and a partial component.
+            (2 * cNumBitsPerBlock) + (2 * cNumBitsPerComponent) + 3
+    )};
+    CAPTURE(num_bits);
 
+    auto const num_components{(num_bits + cNumBitsPerComponent - 1) / cNumBitsPerComponent};
+    auto const last_component_idx{num_components - 1};
+    auto const num_valid_bits_in_last_component{
+            num_bits - (last_component_idx * cNumBitsPerComponent)
+    };
+    auto const last_component_valid_bits_mask{
+            cNumBitsPerComponent == num_valid_bits_in_last_component
+                    ? cAllBitsSet
+                    : static_cast<TestType>((TestType{1} << num_valid_bits_in_last_component) - 1)
+    };
+
+    std::vector<TestType> storage(num_components);
+    auto result{BitmapView::create(storage, num_bits)};
+    REQUIRE_FALSE(result.has_error());
+    auto view{result.value()};
+
+    auto const require_components
+            = [&](TestType expected_component, TestType expected_last_component) -> void {
+        for (size_t component_idx{}; component_idx < last_component_idx; ++component_idx) {
+            CAPTURE(component_idx);
+            REQUIRE(expected_component == storage[component_idx]);
+        }
+        REQUIRE(expected_last_component == storage[last_component_idx]);
+    };
+
+    SECTION("set_all_bits(false) unsets every bit and leaves padding zero") {
         view.set_all_bits(true);
         view.set_all_bits(false);
 
         REQUIRE(view.are_all_bits_unset());
         REQUIRE_FALSE(view.are_all_bits_set());
-        REQUIRE(TestType{} == storage[0]);
-        REQUIRE(TestType{} == storage[1]);
+        require_components(TestType{}, TestType{});
     }
 
     SECTION("set_all_bits(true) sets every valid bit and leaves padding zero") {
-        std::array<TestType, 2> storage{};
-        auto result{BitmapView::create(storage, cNumBits)};
-        REQUIRE_FALSE(result.has_error());
-        auto view{result.value()};
-
         view.set_all_bits(true);
 
         REQUIRE(view.are_all_bits_set());
         REQUIRE_FALSE(view.are_all_bits_unset());
-        REQUIRE(std::numeric_limits<TestType>::max() == storage[0]);
-        REQUIRE(TestType{0b111} == storage[1]);
+        require_components(cAllBitsSet, last_component_valid_bits_mask);
     }
 
-    SECTION("are_all_bits_set is false when only the last valid bit is unset") {
-        std::array<TestType, 2> storage{};
-        auto result{BitmapView::create(storage, cNumBits)};
-        REQUIRE_FALSE(result.has_error());
-        auto view{result.value()};
-
+    SECTION("are_all_bits_set is false when any single component has an unset bit") {
         view.set_all_bits(true);
-        REQUIRE_FALSE(view.set_bit(cNumBits - 1, false).has_error());
-
-        REQUIRE_FALSE(view.are_all_bits_set());
-        REQUIRE(TestType{0b011} == storage[1]);
+        for (size_t component_idx{}; component_idx < num_components; ++component_idx) {
+            CAPTURE(component_idx);
+            auto const bit_idx{std::min(num_bits, (component_idx + 1) * cNumBitsPerComponent) - 1};
+            REQUIRE_FALSE(view.set_bit(bit_idx, false).has_error());
+            REQUIRE_FALSE(view.are_all_bits_set());
+            REQUIRE_FALSE(view.set_bit(bit_idx, true).has_error());
+        }
+        REQUIRE(view.are_all_bits_set());
     }
 
-    SECTION("are_all_bits_unset is false when only one valid bit is set") {
-        std::array<TestType, 2> storage{};
-        auto result{BitmapView::create(storage, cNumBits)};
-        REQUIRE_FALSE(result.has_error());
-        auto view{result.value()};
-
+    SECTION("are_all_bits_unset is false when any single component has a set bit") {
         view.set_all_bits(false);
-        REQUIRE_FALSE(view.set_bit(0, true).has_error());
-
-        REQUIRE_FALSE(view.are_all_bits_unset());
-        REQUIRE_FALSE(view.are_all_bits_set());
+        for (size_t component_idx{}; component_idx < num_components; ++component_idx) {
+            CAPTURE(component_idx);
+            auto const bit_idx{std::min(num_bits, (component_idx + 1) * cNumBitsPerComponent) - 1};
+            REQUIRE_FALSE(view.set_bit(bit_idx, true).has_error());
+            REQUIRE_FALSE(view.are_all_bits_unset());
+            REQUIRE_FALSE(view.set_bit(bit_idx, false).has_error());
+        }
+        REQUIRE(view.are_all_bits_unset());
     }
 
     SECTION("invert flips only the valid bits and leaves padding zero") {
-        std::array<TestType, 2> storage{};
-        auto result{BitmapView::create(storage, cNumBits)};
-        REQUIRE_FALSE(result.has_error());
-        auto view{result.value()};
+        auto const last_bit_mask{
+                static_cast<TestType>(TestType{1} << ((num_bits - 1) % cNumBitsPerComponent))
+        };
 
         view.set_all_bits(true);
-        REQUIRE_FALSE(view.set_bit(cNumBits - 1, false).has_error());
-        REQUIRE(TestType{0b011} == storage[1]);
+        REQUIRE_FALSE(view.set_bit(num_bits - 1, false).has_error());
+        require_components(
+                cAllBitsSet,
+                static_cast<TestType>(last_component_valid_bits_mask & ~last_bit_mask)
+        );
 
         view.invert();
 
-        REQUIRE(TestType{} == storage[0]);
-        REQUIRE(TestType{0b100} == storage[1]);
+        require_components(TestType{}, last_bit_mask);
         REQUIRE_FALSE(view.are_all_bits_set());
         REQUIRE_FALSE(view.are_all_bits_unset());
-        auto const last_bit_result{view.test_bit(cNumBits - 1)};
+        auto const last_bit_result{view.test_bit(num_bits - 1)};
         REQUIRE_FALSE(last_bit_result.has_error());
         REQUIRE(last_bit_result.value());
+
+        view.invert();
+
+        require_components(
+                cAllBitsSet,
+                static_cast<TestType>(last_component_valid_bits_mask & ~last_bit_mask)
+        );
     }
 }
 
