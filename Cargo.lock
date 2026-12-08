@@ -4105,7 +4105,7 @@ dependencies = [
 [[package]]
 name = "spider-client"
 version = "0.1.0-dev"
-source = "git+https://github.com/y-scope/spider.git?rev=278d06f81fe0fd0ff62292ee8c6f4cd63a529bfc#278d06f81fe0fd0ff62292ee8c6f4cd63a529bfc"
+source = "git+https://github.com/y-scope/spider.git?rev=2cece138b85fdc8703af8aefb0427108d53c5b92#2cece138b85fdc8703af8aefb0427108d53c5b92"
 dependencies = [
  "spider-core",
  "spider-proto-rust",
@@ -4118,7 +4118,7 @@ dependencies = [
 [[package]]
 name = "spider-core"
 version = "0.1.0-dev"
-source = "git+https://github.com/y-scope/spider.git?rev=278d06f81fe0fd0ff62292ee8c6f4cd63a529bfc#278d06f81fe0fd0ff62292ee8c6f4cd63a529bfc"
+source = "git+https://github.com/y-scope/spider.git?rev=2cece138b85fdc8703af8aefb0427108d53c5b92#2cece138b85fdc8703af8aefb0427108d53c5b92"
 dependencies = [
  "non-empty-string",
  "rand 0.9.5",
@@ -4138,7 +4138,7 @@ dependencies = [
 [[package]]
 name = "spider-derive"
 version = "0.1.0-dev"
-source = "git+https://github.com/y-scope/spider.git?rev=278d06f81fe0fd0ff62292ee8c6f4cd63a529bfc#278d06f81fe0fd0ff62292ee8c6f4cd63a529bfc"
+source = "git+https://github.com/y-scope/spider.git?rev=2cece138b85fdc8703af8aefb0427108d53c5b92#2cece138b85fdc8703af8aefb0427108d53c5b92"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -4148,7 +4148,7 @@ dependencies = [
 [[package]]
 name = "spider-proto-rust"
 version = "0.1.0-dev"
-source = "git+https://github.com/y-scope/spider.git?rev=278d06f81fe0fd0ff62292ee8c6f4cd63a529bfc#278d06f81fe0fd0ff62292ee8c6f4cd63a529bfc"
+source = "git+https://github.com/y-scope/spider.git?rev=2cece138b85fdc8703af8aefb0427108d53c5b92#2cece138b85fdc8703af8aefb0427108d53c5b92"
 dependencies = [
  "prost",
  "spider-core",
@@ -4163,20 +4163,21 @@ dependencies = [
 [[package]]
 name = "spider-tdl"
 version = "0.1.0-dev"
-source = "git+https://github.com/y-scope/spider.git?rev=278d06f81fe0fd0ff62292ee8c6f4cd63a529bfc#278d06f81fe0fd0ff62292ee8c6f4cd63a529bfc"
+source = "git+https://github.com/y-scope/spider.git?rev=2cece138b85fdc8703af8aefb0427108d53c5b92#2cece138b85fdc8703af8aefb0427108d53c5b92"
 dependencies = [
  "const-str",
  "rmp-serde",
  "serde",
  "spider-core",
  "spider-tdl-derive",
+ "spider-utils",
  "thiserror",
 ]
 
 [[package]]
 name = "spider-tdl-derive"
 version = "0.1.0-dev"
-source = "git+https://github.com/y-scope/spider.git?rev=278d06f81fe0fd0ff62292ee8c6f4cd63a529bfc#278d06f81fe0fd0ff62292ee8c6f4cd63a529bfc"
+source = "git+https://github.com/y-scope/spider.git?rev=2cece138b85fdc8703af8aefb0427108d53c5b92#2cece138b85fdc8703af8aefb0427108d53c5b92"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -4186,7 +4187,7 @@ dependencies = [
 [[package]]
 name = "spider-utils"
 version = "0.1.0-dev"
-source = "git+https://github.com/y-scope/spider.git?rev=278d06f81fe0fd0ff62292ee8c6f4cd63a529bfc#278d06f81fe0fd0ff62292ee8c6f4cd63a529bfc"
+source = "git+https://github.com/y-scope/spider.git?rev=2cece138b85fdc8703af8aefb0427108d53c5b92#2cece138b85fdc8703af8aefb0427108d53c5b92"
 dependencies = [
  "non-empty-string",
  "rand 0.9.5",
@@ -4194,6 +4195,7 @@ dependencies = [
  "serde",
  "thiserror",
  "tokio",
+ "tokio-util",
  "tonic",
  "tracing-appender",
  "tracing-subscriber",

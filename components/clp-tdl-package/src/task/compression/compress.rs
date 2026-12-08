@@ -157,12 +157,14 @@ pub(super) fn compress<SourceType: Source>(
     let clp_home = clp_home();
     let list_path = config.abs_tmp_directory(clp_home).join(format!(
         "compression-{}-{}-{}-log-paths.txt",
-        ctx.job_id, ctx.task_id, ctx.task_instance_id,
+        ctx.job_id(),
+        ctx.task_id(),
+        ctx.task_instance_id(),
     ));
     tracing::info!(
-        job_id = % ctx.job_id,
-        task_id = % ctx.task_id,
-        task_instance_id = ctx.task_instance_id,
+        job_id = % ctx.job_id(),
+        task_id = % ctx.task_id(),
+        task_instance_id = ctx.task_instance_id(),
         list_path = % list_path.display(),
         "CLP compression task started."
     );
@@ -175,9 +177,9 @@ pub(super) fn compress<SourceType: Source>(
         .join(dataset.as_str());
     let archive_dir = dataset_dir.join(format!(
         ".compression-{}-{}-{}-{}",
-        ctx.job_id,
-        ctx.task_id,
-        ctx.task_instance_id,
+        ctx.job_id(),
+        ctx.task_id(),
+        ctx.task_instance_id(),
         uuid::Uuid::new_v4(),
     ));
     std::fs::create_dir_all(&dataset_dir).with_context(|| {
@@ -231,9 +233,9 @@ pub(super) fn compress<SourceType: Source>(
     )?;
 
     tracing::info!(
-        job_id = % ctx.job_id,
-        task_id = % ctx.task_id,
-        task_instance_id = % ctx.task_instance_id,
+        job_id = % ctx.job_id(),
+        task_id = % ctx.task_id(),
+        task_instance_id = % ctx.task_instance_id(),
         "CLP compression task completed successfully.",
     );
     Ok(CompressionTaskOutput { dataset, archives })
@@ -339,7 +341,9 @@ impl ClpSInput {
 
         let converted_dir = config.abs_tmp_directory(clp_home).join(format!(
             "compression-{}-{}-{}-converted",
-            ctx.job_id, ctx.task_id, ctx.task_instance_id,
+            ctx.job_id(),
+            ctx.task_id(),
+            ctx.task_instance_id(),
         ));
         std::fs::create_dir(&converted_dir)
             .with_context(|| {
@@ -1015,9 +1019,7 @@ mod tests {
     use clp_rust_utils::types::non_empty_string::ExpectedNonEmpty;
     use non_empty_string::NonEmptyString;
     use spider_core::types::id::JobId;
-    use spider_core::types::id::ResourceGroupId;
-    use spider_core::types::id::TaskId;
-    use spider_tdl::TaskContext;
+    use spider_tdl::TaskContextBuilder;
 
     use super::ClpSInput;
     use super::Destination;
@@ -1094,24 +1096,6 @@ mod tests {
         }
     }
 
-    /// # Returns
-    ///
-    /// A task context without graph outputs.
-    ///
-    /// # Panics
-    ///
-    /// Panics if [`TaskContext::new`] rejects the context.
-    fn task_context() -> TaskContext {
-        TaskContext::new(
-            JobId::random(),
-            TaskId::Index(0),
-            1,
-            ResourceGroupId::random(),
-            None,
-        )
-        .expect("a non-commit task context without graph outputs is valid")
-    }
-
     #[test]
     fn s3_empty_manifest_is_rejected() {
         let source = S3InputSource {
@@ -1121,8 +1105,11 @@ mod tests {
             aws_authentication: AwsAuthentication::Default,
             object_keys: vec![],
         };
+        let (task_context, _child_job_submission_handle) = TaskContextBuilder::index(0)
+            .build()
+            .expect("a task context without graph outputs should be built");
         let error = compress(
-            &task_context(),
+            &task_context,
             &FsFixture::config(),
             &BASE_OPTION,
             DatasetName::default(),
@@ -1164,8 +1151,11 @@ mod tests {
             std::fs::read_to_string(&list_path).expect("input list should be readable"),
             "http://localhost:4566/logs/input.json\n"
         );
+        let (task_context, _child_job_submission_handle) = TaskContextBuilder::index(0)
+            .build()
+            .expect("a task context without graph outputs should be built");
         let clp_s_input = ClpSInput::new(
-            &task_context(),
+            &task_context,
             &fixture.root,
             &config,
             &BASE_OPTION,
@@ -1332,8 +1322,11 @@ mod tests {
             std::fs::read_to_string(&list_path).expect("input list should be readable"),
             format!("{}\n", file.display())
         );
+        let (task_context, _child_job_submission_handle) = TaskContextBuilder::index(0)
+            .build()
+            .expect("a task context without graph outputs should be built");
         let clp_s_input = ClpSInput::new(
-            &task_context(),
+            &task_context,
             &fixture.root,
             &config,
             &BASE_OPTION,
@@ -1372,8 +1365,11 @@ mod tests {
     #[test]
     fn fs_empty_manifest_is_rejected() {
         let source = FsInputSource { file_paths: vec![] };
+        let (task_context, _child_job_submission_handle) = TaskContextBuilder::index(0)
+            .build()
+            .expect("a task context without graph outputs should be built");
         let error = compress(
-            &task_context(),
+            &task_context,
             &FsFixture::config(),
             &BASE_OPTION,
             DatasetName::default(),
@@ -1476,8 +1472,11 @@ mod tests {
             },
             ..SpiderTaskExecutorConfig::default()
         };
+        let (task_context, _child_job_submission_handle) = TaskContextBuilder::index(0)
+            .build()
+            .expect("a task context without graph outputs should be built");
         let error = compress(
-            &task_context(),
+            &task_context,
             &config,
             &BASE_OPTION,
             DatasetName::default(),
