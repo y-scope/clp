@@ -65,7 +65,7 @@ impl Client {
             query,
             output: QueryOutput::Network(open_session.network_output().clone()),
         };
-        let query_job_id = self.submit_query(&query_job_config).await?;
+        let query_job_id = self.submit_query(query_job_config).await?;
         tracing::info!(query_job_id, "Submitted a streaming query.");
 
         let wait_for_termination = {

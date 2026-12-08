@@ -6,7 +6,7 @@
 //! | `status`             | `spider_id` | `dispatch_time` | Description                     |
 //! |----------------------|-------------|-----------------|---------------------------------|
 //! | `PENDING`            | NULL        | NULL            | New jobs awaiting dispatch.     |
-//! | `PENDING`            | NULL        | NOT NULL        | Dispatched, not yet submitted.  |
+//! | `PENDING`            | NULL        | NOT NULL        | Dispatched or deferred.         |
 //! | `RUNNING`            | NOT NULL    | NOT NULL        | Submitted to Spider.            |
 //! | `CANCEL_REQUESTED`   | ANY         | ANY             | Requested to cancel.            |
 //! | `CANCELLING`         | NOT NULL    | NOT NULL        | Cancellation relayed to Spider. |
@@ -14,8 +14,8 @@
 //! NOTE:
 //!
 //! * These are the only legal states for a job that hasn't terminated.
-//! * A non-NULL `dispatch_time` indicates that the coordinator has picked up the job and granted it
-//!   permission to run under the concurrency limit.
+//! * A non-NULL `dispatch_time` means the coordinator admitted the job or deferred it until restart
+//!   because it couldn't persist a failure for an unreadable config.
 //! * `CANCEL_REQUESTED` is non-terminal and is reachable from both `PENDING` and `RUNNING`.
 //! * `CANCELLING` is non-terminal and is reachable only from `CANCEL_REQUESTED`.
 
@@ -28,11 +28,10 @@ use clp_rust_utils::clp_config::package::config::ArchiveOutput as ArchiveOutputC
 use clp_rust_utils::clp_config::package::config::Database as DatabaseConfig;
 use clp_rust_utils::clp_config::package::config::QueryCoordinator as CoordinatorConfig;
 use clp_rust_utils::clp_config::package::config::Spider as SpiderConfig;
+use clp_rust_utils::job_config::JobConfig;
 use clp_rust_utils::job_config::QUERY_JOBS_TABLE_NAME;
-use clp_rust_utils::job_config::QueryJobConfig;
 use clp_rust_utils::job_config::QueryJobId;
 use clp_rust_utils::job_config::QueryJobStatus;
-use clp_rust_utils::job_config::QueryJobType;
 use const_format::formatcp;
 use spider_client::SpiderClient;
 use spider_core::types::id::JobId as SpiderJobId;
@@ -52,6 +51,7 @@ use crate::job_handle::ArchiveSelectionOptions;
 use crate::job_handle::JobHandle;
 use crate::job_handle::JobHandleContext;
 use crate::job_handle::SpiderOption;
+use crate::job_handle::extract;
 use crate::job_handle::query;
 
 /// Coordinator for fetching new query jobs and submitting them to Spider.
@@ -182,10 +182,10 @@ impl Coordinator {
 
     /// Runs the coordinator's poll loop until cancelled.
     ///
-    /// On each iteration, this method fetches the pending query jobs, spawns a detached handle to
-    /// drive each one, and then sleeps until the next poll or until the cancellation token is
-    /// triggered. The jobs dispatched in the iteration are marked once the sleep elapses, so their
-    /// update does not contend with concurrent job submissions during the poll interval.
+    /// On each iteration, this method fetches pending query jobs, spawns detached handles for the
+    /// jobs it schedules, and sleeps until the next poll or until the cancellation token is
+    /// triggered. Fetched jobs are marked once the sleep elapses so their update does not contend
+    /// with concurrent job submissions during the poll interval.
     ///
     /// # Errors
     ///
@@ -284,19 +284,22 @@ impl Coordinator {
         Ok(())
     }
 
-    /// Marks the query job identified by `job_id` as [`QueryJobStatus::Failed`].
+    /// Marks a job with an unreadable config as [`QueryJobStatus::Failed`] only if it is still
+    /// pending and has no Spider ID.
     ///
     /// This is a best-effort update; if it fails, the error is logged and otherwise ignored.
-    async fn mark_job_failed(&self, job_id: QueryJobId, status_msg: &str) {
+    async fn mark_undecodable_job_failed(&self, job_id: QueryJobId) {
         const QUERY: &str = formatcp!(
-            "UPDATE `{table}` SET `status` = ?, `status_msg` = ? WHERE `id` = ?;",
+            "UPDATE `{table}` SET `status` = ?, `status_msg` = ? WHERE `id` = ? AND `status` = ? \
+             AND `spider_id` IS NULL;",
             table = QUERY_JOBS_TABLE_NAME,
         );
         tracing::info!(job_id = % job_id, "Failing the query job.");
         if let Err(e) = sqlx::query(QUERY)
             .bind(QueryJobStatus::Failed)
-            .bind(status_msg)
+            .bind("Failed to deserialize query job config")
             .bind(job_id)
+            .bind(QueryJobStatus::Pending)
             .execute(&self.db_pool)
             .await
         {
@@ -311,7 +314,8 @@ impl Coordinator {
     /// Fetches pending query jobs and spawns a detached handle to drive each one as permitted by
     /// the job-handler semaphore.
     ///
-    /// A job whose config cannot be deserialized is marked [`QueryJobStatus::Failed`] and skipped.
+    /// A job whose config cannot be deserialized is skipped and marked [`QueryJobStatus::Failed`]
+    /// if it is still pending and has no Spider ID.
     ///
     /// # Returns
     ///
@@ -337,23 +341,19 @@ impl Coordinator {
         let dispatched_job_ids: Vec<QueryJobId> = new_job_rows.iter().map(|row| row.id).collect();
         for job_row in new_job_rows {
             let job_id = job_row.id;
-            let query_job_config: QueryJobConfig =
-                match rmp_serde::from_slice(&job_row.serialized_query_job_config) {
-                    Ok(query_job_config) => query_job_config,
-                    Err(e) => {
-                        tracing::error!(
-                            error = % e,
-                            job_id = % job_id,
-                            "Failed to deserialize query job config. Skipping."
-                        );
-                        self.mark_job_failed(
-                            job_id,
-                            &format!("Failed to deserialize query job config: {e}"),
-                        )
-                        .await;
-                        continue;
-                    }
-                };
+            let job_config: JobConfig = match rmp_serde::from_slice(&job_row.serialized_job_config)
+            {
+                Ok(job_config) => job_config,
+                Err(e) => {
+                    tracing::error!(
+                        error = % e,
+                        job_id = % job_id,
+                        "Failed to deserialize query job config. Skipping."
+                    );
+                    self.mark_undecodable_job_failed(job_id).await;
+                    continue;
+                }
+            };
             tracing::info!(job_id = % job_id, "Scheduling new job.");
             let permit = self
                 .job_handler_sem
@@ -365,12 +365,24 @@ impl Coordinator {
                 })?;
 
             let job_handle = self.create_job_handle(job_id);
-            let plan = query::plan(
-                self.job_handle_context.clone(),
-                job_id,
-                query_job_config,
-                job_row.job_creation_timestamp_millisecs,
-            );
+            let context = self.job_handle_context.clone();
+            let plan = async move {
+                match job_config {
+                    JobConfig::Query(config) => {
+                        query::plan(
+                            context,
+                            job_id,
+                            config,
+                            job_row.job_creation_timestamp_millisecs,
+                        )
+                        .await
+                    }
+                    JobConfig::Extract(config) => {
+                        extract::plan(job_id, config, context.spider_option.query_task_max_retry)
+                            .map(Some)
+                    }
+                }
+            };
             Self::spawn_job(permit, job_handle.run(plan));
         }
         Ok(dispatched_job_ids)
@@ -443,12 +455,9 @@ impl Coordinator {
     /// Fetches pending query jobs eligible for dispatch.
     ///
     /// The first fetch after startup returns every [`QueryJobStatus::Pending`] job whose
-    /// `dispatch_time` is set, so that jobs dispatched but not started by the previous coordinator
-    /// instance can be re-dispatched. No explicit limit is imposed because:
-    ///
-    /// * This query runs only once, so limiting it could leave previously dispatched jobs
-    ///   unfetched.
-    /// * The recovery set is bounded by the previous coordinator's concurrency limit.
+    /// `dispatch_time` is set. This retries jobs that were scheduled but not started or deferred
+    /// because their failure update errored. This query runs only once, so limiting it could leave
+    /// pending jobs with a dispatch time unfetched.
     ///
     /// Every subsequent fetch returns only [`QueryJobStatus::Pending`] jobs whose dispatch time is
     /// not set. The available permit count determines how many rows are fetched, ensuring that the
@@ -468,25 +477,23 @@ impl Coordinator {
     async fn fetch_new_job_rows(&mut self) -> Result<Vec<PendingJobRowProjection>, Error> {
         const FIRST_FETCH_QUERY: &str = formatcp!(
             "SELECT `id`, `job_config`, CAST(UNIX_TIMESTAMP(`creation_time`) * 1000 AS SIGNED) AS \
-             `job_creation_timestamp_millisecs` FROM `{table}` WHERE `type` = ? AND `status` = ? \
-             AND `dispatch_time` IS NOT NULL ORDER BY `id` ASC;",
+             `job_creation_timestamp_millisecs` FROM `{table}` WHERE `status` = ? AND \
+             `dispatch_time` IS NOT NULL ORDER BY `id` ASC;",
             table = QUERY_JOBS_TABLE_NAME,
         );
         const SUBSEQUENT_FETCH_QUERY: &str = formatcp!(
             "SELECT `id`, `job_config`, CAST(UNIX_TIMESTAMP(`creation_time`) * 1000 AS SIGNED) AS \
-             `job_creation_timestamp_millisecs` FROM `{table}` WHERE `type` = ? AND `status` = ? \
-             AND `dispatch_time` IS NULL ORDER BY `id` ASC LIMIT ?;",
+             `job_creation_timestamp_millisecs` FROM `{table}` WHERE `status` = ? AND \
+             `dispatch_time` IS NULL ORDER BY `id` ASC LIMIT ?;",
             table = QUERY_JOBS_TABLE_NAME,
         );
 
         let query = if self.is_first_fetch {
             self.is_first_fetch = false;
             sqlx::query_as::<_, PendingJobRowProjection>(FIRST_FETCH_QUERY)
-                .bind(QueryJobType::SearchOrAggregation)
                 .bind(QueryJobStatus::Pending)
         } else {
             sqlx::query_as::<_, PendingJobRowProjection>(SUBSEQUENT_FETCH_QUERY)
-                .bind(QueryJobType::SearchOrAggregation)
                 .bind(QueryJobStatus::Pending)
                 .bind(
                     i64::try_from(self.job_handler_sem.available_permits())
@@ -514,13 +521,12 @@ impl Coordinator {
     /// * [`sqlx::query::QueryAs::fetch_all`]'s errors.
     async fn fetch_submitted_jobs(&self) -> Result<Vec<SubmittedJob>, Error> {
         const QUERY: &str = formatcp!(
-            "SELECT `id`, `spider_id`, `status` FROM `{table}` WHERE `type` = ? AND `status` IN \
-             (?, ?, ?) AND `spider_id` IS NOT NULL;",
+            "SELECT `id`, `spider_id`, `status` FROM `{table}` WHERE `status` IN (?, ?, ?) AND \
+             `spider_id` IS NOT NULL;",
             table = QUERY_JOBS_TABLE_NAME,
         );
 
         let jobs = sqlx::query_as::<_, SubmittedJob>(QUERY)
-            .bind(QueryJobType::SearchOrAggregation)
             .bind(QueryJobStatus::Running)
             .bind(QueryJobStatus::CancelRequested)
             .bind(QueryJobStatus::Cancelling)
@@ -548,6 +554,6 @@ struct SubmittedJob {
 struct PendingJobRowProjection {
     id: QueryJobId,
     #[sqlx(rename = "job_config")]
-    serialized_query_job_config: Vec<u8>,
+    serialized_job_config: Vec<u8>,
     job_creation_timestamp_millisecs: i64,
 }
