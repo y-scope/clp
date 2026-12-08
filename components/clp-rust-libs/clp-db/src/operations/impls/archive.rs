@@ -96,21 +96,9 @@ impl ArchiveManagement for ClpDbTransaction<'_> {
             .await
     }
 
-    async fn delete_archives(&mut self, ids: &[ArchiveId]) -> Result<Vec<ArchiveId>, Error> {
+    async fn delete_archives(&mut self, ids: &[ArchiveId]) -> Result<u64, Error> {
         let ClpDbHandleParts { tables, connection } = self.parts();
-        // Index hints need the multi-table DELETE syntax. Forcing the primary key keeps each DELETE
-        // a point lookup, so it doesn't gap-lock through `auto_inc` or scan the table.
-        let delete_long_span_archive_statement = format!(
-            "DELETE `{0}` FROM `{0}` FORCE INDEX (PRIMARY) WHERE `dataset_id` = ? AND \
-             `end_timestamp_millisecs` = ? AND `archive_id` = ?",
-            tables.long_span_archives()
-        );
-        let delete_archive_statement = format!(
-            "DELETE `{0}` FROM `{0}` FORCE INDEX (PRIMARY) WHERE `dataset_id` = ? AND \
-             `begin_timestamp_millisecs` = ? AND `id` = ?",
-            tables.archives()
-        );
-        let mut deleted_ids = std::collections::HashSet::new();
+        let mut num_deleted_archives = 0;
         for batch in ids.chunks(MAX_BATCH_SIZE) {
             // No `FOR UPDATE`: it would next-key-lock the gap after each row in `auto_inc` and
             // block concurrent inserts. The DELETEs below lock only the rows they remove.
@@ -128,35 +116,71 @@ impl ArchiveManagement for ClpDbTransaction<'_> {
                 .build_query_as::<RowToDelete>()
                 .fetch_all(&mut *connection)
                 .await?;
+            if rows.is_empty() {
+                continue;
+            }
 
+            // Index hints need the multi-table DELETE syntax. Forcing the primary key keeps each
+            // DELETE a point lookup, so it doesn't gap-lock through `auto_inc` or scan the table.
+            let mut long_span_row_statements = Vec::new();
+            let mut long_span_archive_statements = Vec::new();
+            let mut regular_archive_statements = Vec::with_capacity(rows.len());
             for row in rows {
+                let archive_statement = format!(
+                    "DELETE `{0}` FROM `{0}` FORCE INDEX (PRIMARY) WHERE `dataset_id` = {1} AND \
+                     `begin_timestamp_millisecs` = {2} AND `id` = {3}",
+                    tables.archives(),
+                    row.dataset_id,
+                    row.begin_timestamp_millisecs,
+                    row.id
+                );
                 if is_long_span(
                     row.end_timestamp_millisecs
                         .abs_diff(row.begin_timestamp_millisecs),
                 ) {
-                    sqlx::query(&delete_long_span_archive_statement)
-                        .bind(row.dataset_id)
-                        .bind(row.end_timestamp_millisecs)
-                        .bind(row.id)
-                        .execute(&mut *connection)
-                        .await?;
-                }
-                let result = sqlx::query(&delete_archive_statement)
-                    .bind(row.dataset_id)
-                    .bind(row.begin_timestamp_millisecs)
-                    .bind(row.id)
-                    .execute(&mut *connection)
-                    .await?;
-                if result.rows_affected() > 0 {
-                    deleted_ids.insert(row.id);
+                    long_span_row_statements.push(format!(
+                        "DELETE `{0}` FROM `{0}` FORCE INDEX (PRIMARY) WHERE `dataset_id` = {1} \
+                         AND `end_timestamp_millisecs` = {2} AND `archive_id` = {3}",
+                        tables.long_span_archives(),
+                        row.dataset_id,
+                        row.end_timestamp_millisecs,
+                        row.id
+                    ));
+                    long_span_archive_statements.push(archive_statement);
+                } else {
+                    regular_archive_statements.push(archive_statement);
                 }
             }
+            if !long_span_archive_statements.is_empty() {
+                let num_deleted_long_span_rows = sqlx::Executor::execute(
+                    &mut *connection,
+                    sqlx::raw_sql(&long_span_row_statements.join("; ")),
+                )
+                .await?
+                .rows_affected();
+                let num_deleted_long_span_archives = sqlx::Executor::execute(
+                    &mut *connection,
+                    sqlx::raw_sql(&long_span_archive_statements.join("; ")),
+                )
+                .await?
+                .rows_affected();
+                if num_deleted_long_span_rows != num_deleted_long_span_archives {
+                    return Err(Error::CorruptedDbState(Box::new(
+                        MismatchedDeletedLongSpanArchiveRowsError,
+                    )));
+                }
+                num_deleted_archives += num_deleted_long_span_archives;
+            }
+            if !regular_archive_statements.is_empty() {
+                num_deleted_archives += sqlx::Executor::execute(
+                    &mut *connection,
+                    sqlx::raw_sql(&regular_archive_statements.join("; ")),
+                )
+                .await?
+                .rows_affected();
+            }
         }
-        Ok(ids
-            .iter()
-            .copied()
-            .filter(|id| !deleted_ids.contains(id))
-            .collect())
+        Ok(num_deleted_archives)
     }
 }
 
@@ -165,6 +189,12 @@ impl ArchiveManagement for ClpDbTransaction<'_> {
 #[derive(Debug, thiserror::Error)]
 #[error("the stored archive rows don't match the inserted archives one to one")]
 struct MismatchedInsertedArchiveRowsError;
+
+/// An error returned when the `clp_long_span_archives` rows deleted for a batch of long-span
+/// archives don't match their deleted `clp_archives` rows in number.
+#[derive(Debug, thiserror::Error)]
+#[error("the deleted long-span archive rows don't match the deleted archive rows in number")]
+struct MismatchedDeletedLongSpanArchiveRowsError;
 
 /// The columns of a `clp_archives` row to delete that locate it and its `clp_long_span_archives`
 /// row by primary key.

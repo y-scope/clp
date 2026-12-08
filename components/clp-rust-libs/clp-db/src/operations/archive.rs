@@ -153,12 +153,15 @@ pub trait ArchiveManagement {
     ///
     /// # Returns
     ///
-    /// The IDs among `ids` that match no archive, in input order, on success.
+    /// The number of distinct archives among `ids` that this call deleted, on success.
     ///
     /// # Errors
     ///
     /// ## Returned directly
     ///
+    /// * [`Error::CorruptedDbState`] if the call deletes a different number of
+    ///   `clp_long_span_archives` rows than `clp_archives` rows of archives spanning more than 24
+    ///   hours.
     /// * [`Error::Sqlx`] if a statement fails or a row can't be decoded.
-    async fn delete_archives(&mut self, ids: &[ArchiveId]) -> Result<Vec<ArchiveId>, Error>;
+    async fn delete_archives(&mut self, ids: &[ArchiveId]) -> Result<u64, Error>;
 }
