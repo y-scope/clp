@@ -14,6 +14,7 @@ clp-db-macros = { workspace = true }
 clp-rust-utils = { workspace = true }
 sqlx = { workspace = true, features = ["chrono"] }
 thiserror = { workspace = true }
+tracing = { workspace = true }
 
 [dev-dependencies]
 anyhow = { workspace = true }

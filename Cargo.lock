@@ -965,6 +965,7 @@ dependencies = [
  "clp-rust-utils",
  "sqlx",
  "thiserror",
+ "tracing",
 ]
 
 [[package]]

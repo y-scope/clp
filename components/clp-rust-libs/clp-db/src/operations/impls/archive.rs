@@ -5,6 +5,7 @@ use clp_rust_utils::archive::ArchiveId;
 use clp_rust_utils::clp_config::package::config::MetadataTables;
 use clp_rust_utils::dataset::DatasetId;
 use clp_rust_utils::job_config::CompressionJobId;
+use sqlx::Executor;
 use sqlx::MySql;
 use sqlx::MySqlConnection;
 use sqlx::QueryBuilder;
@@ -98,90 +99,83 @@ impl ArchiveManagement for ClpDbTransaction<'_> {
 
     async fn delete_archives(&mut self, ids: &[ArchiveId]) -> Result<u64, Error> {
         let ClpDbHandleParts { tables, connection } = self.parts();
+        let mut sorted_ids = ids.to_vec();
+        sorted_ids.sort_unstable();
+        sorted_ids.dedup();
+
         let mut num_deleted_archives = 0;
-        for batch in ids.chunks(MAX_BATCH_SIZE) {
+        let mut delete_long_span_archive_stmts = Vec::new();
+        for batch in sorted_ids.chunks(MAX_BATCH_SIZE) {
             // No `FOR UPDATE`: it would next-key-lock the gap after each row in `auto_inc` and
-            // block concurrent inserts. The DELETEs below lock only the rows they remove.
+            // block concurrent inserts. The DELETEs below lock the rows they remove by primary key
+            // (and, under `REPEATABLE READ`, possibly the gap at the end of an index page).
             let mut query_builder = QueryBuilder::<MySql>::new(format!(
                 "SELECT {} FROM `{}` WHERE `id` IN (",
-                RowToDelete::SELECT_LIST,
+                ArchiveToDelete::SELECT_LIST,
                 tables.archives()
             ));
             let mut separated_ids = query_builder.separated(", ");
             for id in batch {
                 separated_ids.push_bind(*id);
             }
-            query_builder.push(")");
-            let rows = query_builder
-                .build_query_as::<RowToDelete>()
+            query_builder.push(") ORDER BY `id`");
+            let archives_to_delete = query_builder
+                .build_query_as::<ArchiveToDelete>()
                 .fetch_all(&mut *connection)
                 .await?;
-            if rows.is_empty() {
+            if archives_to_delete.is_empty() {
                 continue;
             }
 
             // Index hints need the multi-table DELETE syntax. Forcing the primary key keeps each
             // DELETE a point lookup, so it doesn't gap-lock through `auto_inc` or scan the table.
-            let mut long_span_row_statements = Vec::new();
-            let mut long_span_archive_statements = Vec::new();
-            let mut regular_archive_statements = Vec::with_capacity(rows.len());
-            for row in rows {
-                let archive_statement = format!(
-                    "DELETE `{0}` FROM `{0}` FORCE INDEX (PRIMARY) WHERE `dataset_id` = {1} AND \
-                     `begin_timestamp_millisecs` = {2} AND `id` = {3}",
-                    tables.archives(),
-                    row.dataset_id,
-                    row.begin_timestamp_millisecs,
-                    row.id
-                );
+            let mut delete_archive_stmts = Vec::with_capacity(archives_to_delete.len());
+            for archive_to_delete in archives_to_delete {
+                delete_archive_stmts.push(format!(
+                    "DELETE `{table}` FROM `{table}` FORCE INDEX (PRIMARY) WHERE `dataset_id` = \
+                     {dataset_id} AND `begin_timestamp_millisecs` = {begin_timestamp_millisecs} \
+                     AND `id` = {id}",
+                    table = tables.archives(),
+                    dataset_id = archive_to_delete.dataset_id,
+                    begin_timestamp_millisecs = archive_to_delete.begin_timestamp_millisecs,
+                    id = archive_to_delete.id
+                ));
                 if is_long_span(
-                    row.end_timestamp_millisecs
-                        .abs_diff(row.begin_timestamp_millisecs),
+                    archive_to_delete
+                        .end_timestamp_millisecs
+                        .abs_diff(archive_to_delete.begin_timestamp_millisecs),
                 ) {
-                    long_span_row_statements.push(format!(
-                        "DELETE `{0}` FROM `{0}` FORCE INDEX (PRIMARY) WHERE `dataset_id` = {1} \
-                         AND `end_timestamp_millisecs` = {2} AND `archive_id` = {3}",
-                        tables.long_span_archives(),
-                        row.dataset_id,
-                        row.end_timestamp_millisecs,
-                        row.id
+                    delete_long_span_archive_stmts.push(format!(
+                        "DELETE `{table}` FROM `{table}` FORCE INDEX (PRIMARY) WHERE `dataset_id` \
+                         = {dataset_id} AND `end_timestamp_millisecs` = {end_timestamp_millisecs} \
+                         AND `archive_id` = {archive_id}",
+                        table = tables.long_span_archives(),
+                        dataset_id = archive_to_delete.dataset_id,
+                        end_timestamp_millisecs = archive_to_delete.end_timestamp_millisecs,
+                        archive_id = archive_to_delete.id
                     ));
-                    long_span_archive_statements.push(archive_statement);
-                } else {
-                    regular_archive_statements.push(archive_statement);
                 }
             }
-            if !long_span_archive_statements.is_empty() {
-                let num_deleted_long_span_rows = sqlx::Executor::execute(
-                    &mut *connection,
-                    sqlx::raw_sql(&long_span_row_statements.join("; ")),
-                )
+            num_deleted_archives += connection
+                .execute(sqlx::raw_sql(&delete_archive_stmts.join("; ")))
                 .await?
                 .rows_affected();
-                let num_deleted_long_span_archives = sqlx::Executor::execute(
-                    &mut *connection,
-                    sqlx::raw_sql(&long_span_archive_statements.join("; ")),
-                )
+        }
+
+        let mut num_deleted_long_span_rows = 0;
+        for batch in delete_long_span_archive_stmts.chunks(MAX_BATCH_SIZE) {
+            num_deleted_long_span_rows += connection
+                .execute(sqlx::raw_sql(&batch.join("; ")))
                 .await?
                 .rows_affected();
-                if num_deleted_long_span_rows != num_deleted_long_span_archives {
-                    return Err(Error::CorruptedDbState(Box::new(
-                        MismatchedDeletedLongSpanArchiveRowsError {
-                            num_deleted_long_span_rows,
-                            num_deleted_long_span_archives,
-                        },
-                    )));
-                }
-                num_deleted_archives += num_deleted_long_span_archives;
-            }
-            if !regular_archive_statements.is_empty() {
-                num_deleted_archives += sqlx::Executor::execute(
-                    &mut *connection,
-                    sqlx::raw_sql(&regular_archive_statements.join("; ")),
-                )
-                .await?
-                .rows_affected();
-            }
+        }
+        let num_long_span_rows_to_delete = delete_long_span_archive_stmts.len();
+        if u64::try_from(num_long_span_rows_to_delete) != Ok(num_deleted_long_span_rows) {
+            tracing::warn!(
+                num_deleted_long_span_rows,
+                num_long_span_rows_to_delete,
+                "Deleted a different number of `clp_long_span_archives` rows than expected."
+            );
         }
         Ok(num_deleted_archives)
     }
@@ -193,22 +187,10 @@ impl ArchiveManagement for ClpDbTransaction<'_> {
 #[error("the stored archive rows don't match the inserted archives one to one")]
 struct MismatchedInsertedArchiveRowsError;
 
-/// An error returned when the `clp_long_span_archives` rows deleted for a batch of long-span
-/// archives don't match their deleted `clp_archives` rows in number.
-#[derive(Debug, thiserror::Error)]
-#[error(
-    "the deleted long-span archive rows ({num_deleted_long_span_rows}) don't match the deleted \
-     archive rows ({num_deleted_long_span_archives}) in number"
-)]
-struct MismatchedDeletedLongSpanArchiveRowsError {
-    num_deleted_long_span_rows: u64,
-    num_deleted_long_span_archives: u64,
-}
-
 /// The columns of a `clp_archives` row to delete that locate it and its `clp_long_span_archives`
 /// row by primary key.
 #[derive(sqlx::FromRow, SelectList)]
-struct RowToDelete {
+struct ArchiveToDelete {
     id: ArchiveId,
     dataset_id: DatasetId,
     begin_timestamp_millisecs: i64,
@@ -217,7 +199,7 @@ struct RowToDelete {
 
 /// The ID and UUID columns of a `clp_archives` row.
 #[derive(sqlx::FromRow, SelectList)]
-struct IdAndUuidRow {
+struct ArchiveIdAndUuid {
     id: ArchiveId,
     uuid: clp_rust_utils::archive::ArchiveUuid,
 }
@@ -273,10 +255,10 @@ async fn find_inserted_archive_ids<'archive>(
     let range_statement = format!(
         "SELECT {} FROM `{}` WHERE `dataset_id` = ? AND `compression_job_id` = ? AND `id` BETWEEN \
          ? AND ? ORDER BY `id`",
-        IdAndUuidRow::SELECT_LIST,
+        ArchiveIdAndUuid::SELECT_LIST,
         tables.archives()
     );
-    let rows_in_range = sqlx::query_as::<_, IdAndUuidRow>(&range_statement)
+    let rows_in_range = sqlx::query_as::<_, ArchiveIdAndUuid>(&range_statement)
         .bind(dataset_id)
         .bind(compression_job_id)
         .bind(*first_derived_id)
@@ -371,7 +353,7 @@ fn derive_archive_ids<'archive>(
 /// Whether `rows_in_range` are exactly the rows of `derived_archives_with_ids`, one to one and in
 /// order, by ID and UUID.
 fn rows_match_derived_ids(
-    rows_in_range: &[IdAndUuidRow],
+    rows_in_range: &[ArchiveIdAndUuid],
     derived_archives_with_ids: &[(ArchiveId, &NewArchive)],
 ) -> bool {
     rows_in_range
@@ -395,7 +377,7 @@ mod tests {
     use clp_rust_utils::archive::ArchiveId;
     use clp_rust_utils::archive::ArchiveUuid;
 
-    use super::IdAndUuidRow;
+    use super::ArchiveIdAndUuid;
     use super::derive_archive_ids;
     use super::is_long_span;
     use super::rows_match_derived_ids;
@@ -485,7 +467,7 @@ mod tests {
         let batch: Vec<&NewArchive> = archives.iter().collect();
         let derived_archives_with_ids = derive_archive_ids(&batch, 10);
         let foreign_uuid = ArchiveUuid::from_bytes([0xf; 16]);
-        let row = |id: u64, uuid| IdAndUuidRow {
+        let row = |id: u64, uuid| ArchiveIdAndUuid {
             id: ArchiveId::new(id),
             uuid,
         };

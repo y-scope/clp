@@ -132,8 +132,8 @@ pub trait ArchiveManagement {
     ///
     /// ## Returned directly
     ///
-    /// * [`Error::CorruptedDbState`] if the stored `clp_archives` rows don't give each inserted
-    ///   archive spanning more than 24 hours exactly one ID.
+    /// * [`Error::CorruptedDbState`] if `clp_archives` rows that this call didn't insert have the
+    ///   dataset, compression job and UUID of an inserted archive spanning more than 24 hours.
     /// * [`Error::Sqlx`] if a statement fails or a row can't be decoded.
     async fn insert_archives(
         &mut self,
@@ -142,10 +142,18 @@ pub trait ArchiveManagement {
         archives: &[NewArchive],
     ) -> Result<(), Error>;
 
-    /// Deletes the archives with the given IDs, across datasets: their `clp_long_span_archives`
-    /// rows, then their `clp_archives` rows. The deletion takes effect when this transaction
-    /// commits. An archive whose stored begin timestamp is after its end timestamp is deleted as it
-    /// is, rather than failing the call.
+    /// Deletes the archives with the given IDs, across datasets: their `clp_archives` rows, then
+    /// their `clp_long_span_archives` rows. It locks each deleted row exclusively until the
+    /// transaction ends, in ascending ID order within each table, and locks no dataset. Its gap
+    /// locks depend on the isolation level:
+    ///
+    /// * Under `REPEATABLE READ`, a deletion may also lock the gap after the last row of an index
+    ///   page.
+    /// * Under `READ COMMITTED`, a deletion takes no gap locks.
+    ///
+    /// An archive with inconsistent stored metadata, such as a begin timestamp after its end
+    /// timestamp or a missing `clp_long_span_archives` row, is deleted as it is, rather than
+    /// failing the call.
     ///
     /// # Parameters
     ///
@@ -159,9 +167,6 @@ pub trait ArchiveManagement {
     ///
     /// ## Returned directly
     ///
-    /// * [`Error::CorruptedDbState`] if the call deletes a different number of
-    ///   `clp_long_span_archives` rows than `clp_archives` rows of archives spanning more than 24
-    ///   hours.
     /// * [`Error::Sqlx`] if a statement fails or a row can't be decoded.
     async fn delete_archives(&mut self, ids: &[ArchiveId]) -> Result<u64, Error>;
 }
