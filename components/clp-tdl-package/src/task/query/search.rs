@@ -43,7 +43,7 @@ use crate::task::utils::upload_file_to_s3;
 ///
 /// * [`anyhow::Error`] if:
 ///   * The configured storage engine is not [`StorageEngine::ClpS`].
-///   * `ctx.task_id` isn't a [`TaskId::Index`].
+///   * `ctx.task_id()` isn't a [`TaskId::Index`].
 ///
 /// ## Forwarded from calls
 ///
@@ -63,17 +63,17 @@ pub(super) fn search(
     if StorageEngine::ClpS != config.package.storage_engine {
         anyhow::bail!("the clp-s query task requires the `clp-s` storage engine");
     }
-    let TaskId::Index(task_index) = ctx.task_id else {
+    let TaskId::Index(task_index) = ctx.task_id() else {
         anyhow::bail!(
             "the clp-s query task requires a task index, got task ID {}",
-            ctx.task_id
+            ctx.task_id()
         );
     };
 
     tracing::info!(
-        job_id = % ctx.job_id,
-        task_id = % ctx.task_id,
-        task_instance_id = % ctx.task_instance_id,
+        job_id = % ctx.job_id(),
+        task_id = % ctx.task_id(),
+        task_instance_id = % ctx.task_instance_id(),
         query_job_id = % query_job_id,
         dataset = % dataset,
         archive_uuid = % archive_uuid,
@@ -86,9 +86,9 @@ pub(super) fn search(
         ArchiveDescriptor::resolve(&runtime, clp_home, config, dataset, archive_uuid).inspect_err(
             |e| {
                 tracing::error!(
-                    job_id = % ctx.job_id,
-                    task_id = % ctx.task_id,
-                    task_instance_id = % ctx.task_instance_id,
+                    job_id = % ctx.job_id(),
+                    task_id = % ctx.task_id(),
+                    task_instance_id = % ctx.task_instance_id(),
                     query_job_id = % query_job_id,
                     error = % e,
                     "Failed to resolve the archive input."
@@ -99,9 +99,9 @@ pub(super) fn search(
         QueryOutput::File {} => Some(
             ResultsFile::create(clp_home, config, query_job_id, archive_uuid).inspect_err(|e| {
                 tracing::error!(
-                    job_id = % ctx.job_id,
-                    task_id = % ctx.task_id,
-                    task_instance_id = % ctx.task_instance_id,
+                    job_id = % ctx.job_id(),
+                    task_id = % ctx.task_id(),
+                    task_instance_id = % ctx.task_instance_id(),
                     query_job_id = % query_job_id,
                     error = % e,
                     "Failed to create the query results file's directories."
@@ -128,9 +128,9 @@ pub(super) fn search(
     if let Some(results_file) = results_file {
         results_file.publish(&runtime).inspect_err(|e| {
             tracing::error!(
-                job_id = % ctx.job_id,
-                task_id = % ctx.task_id,
-                task_instance_id = % ctx.task_instance_id,
+                job_id = % ctx.job_id(),
+                task_id = % ctx.task_id(),
+                task_instance_id = % ctx.task_instance_id(),
                 query_job_id = % query_job_id,
                 error = % e,
                 "Failed to publish the query results file."
@@ -139,9 +139,9 @@ pub(super) fn search(
     }
 
     tracing::info!(
-        job_id = % ctx.job_id,
-        task_id = % ctx.task_id,
-        task_instance_id = % ctx.task_instance_id,
+        job_id = % ctx.job_id(),
+        task_id = % ctx.task_id(),
+        task_instance_id = % ctx.task_instance_id(),
         query_job_id = % query_job_id,
         "clp-s query task completed successfully.",
     );
@@ -552,10 +552,7 @@ mod tests {
     use clp_rust_utils::types::SessionToken;
     use clp_rust_utils::types::non_empty_string::ExpectedNonEmpty;
     use non_empty_string::NonEmptyString;
-    use spider_core::types::id::JobId;
-    use spider_core::types::id::ResourceGroupId;
-    use spider_core::types::id::TaskId;
-    use spider_tdl::TaskContext;
+    use spider_tdl::TaskContextBuilder;
 
     use super::ResultsFile;
     use super::ResultsFileDestination;
@@ -624,24 +621,6 @@ mod tests {
                 uuid::Uuid::parse_str(SESSION_TOKEN).expect("valid session token UUID"),
             ),
         }
-    }
-
-    /// # Returns
-    ///
-    /// A [`TaskContext`] for a non-commit task.
-    ///
-    /// # Panics
-    ///
-    /// Panics if [`TaskContext::new`] returns an error.
-    fn task_context() -> TaskContext {
-        TaskContext::new(
-            JobId::random(),
-            TaskId::Index(0),
-            1,
-            ResourceGroupId::random(),
-            None,
-        )
-        .expect("a non-commit task context without graph outputs is valid")
     }
 
     /// # Returns
@@ -1027,14 +1006,9 @@ mod tests {
             },
             ..SpiderTaskExecutorConfig::default()
         };
-        let cleanup_task_context = TaskContext::new(
-            JobId::random(),
-            TaskId::Cleanup,
-            1,
-            ResourceGroupId::random(),
-            None,
-        )
-        .expect("a cleanup task context without graph outputs is valid");
+        let (cleanup_task_context, _child_job_submission_handle) = TaskContextBuilder::cleanup()
+            .build()
+            .expect("a task context without graph outputs should be built");
 
         let error = search(
             &cleanup_task_context,
@@ -1061,8 +1035,11 @@ mod tests {
             ..SpiderTaskExecutorConfig::default()
         };
 
+        let (task_context, _child_job_submission_handle) = TaskContextBuilder::index(0)
+            .build()
+            .expect("a task context without graph outputs should be built");
         let error = search(
-            &task_context(),
+            &task_context,
             &config,
             42,
             &unbounded_query(),

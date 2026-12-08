@@ -320,6 +320,7 @@ To use an external database with Spider, you'll need to:
 
    ```sql
    GRANT ALL PRIVILEGES ON `spider-db`.* TO 'clp-user'@'%';
+   GRANT PROCESS ON *.* TO 'clp-user'@'%';
    FLUSH PRIVILEGES;
    ```
 

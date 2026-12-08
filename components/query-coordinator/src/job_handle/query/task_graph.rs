@@ -75,6 +75,7 @@ pub(super) fn build_query_task_graph(
             inputs: vec![],
             outputs: vec![],
             input_sources: None,
+            wait_for: Vec::new(),
         })?;
         return Ok((graph, TaskGraphInputBuilder::new().build()));
     }
@@ -101,6 +102,7 @@ pub(super) fn build_query_task_graph(
             ],
             outputs: vec![],
             input_sources: None,
+            wait_for: Vec::new(),
         })?;
         inputs.append_shared_task_input(query_job_id_input)?;
         inputs.append_shared_task_input(query_input)?;

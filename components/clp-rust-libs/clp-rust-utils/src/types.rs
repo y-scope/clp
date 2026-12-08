@@ -1,5 +1,6 @@
 //! Shared types and extensions used across CLP components.
 
+use std::cmp::Ordering;
 use std::fmt::Display;
 use std::fmt::Formatter;
 use std::hash::Hash;
@@ -19,7 +20,7 @@ use sqlx::mysql::MySqlValueRef;
 /// A marker that tells one kind of [`Id`] from the others and fixes its raw value's type.
 pub trait IdMarker {
     /// The type of the raw ID value.
-    type Raw: Copy + std::fmt::Debug + Display + Eq + Hash;
+    type Raw: Copy + std::fmt::Debug + Display + Eq + Hash + Ord;
 }
 
 /// An ID typed by the kind of entity it identifies.
@@ -30,6 +31,21 @@ pub trait IdMarker {
 pub struct Id<Marker: IdMarker> {
     raw: Marker::Raw,
     _marker: PhantomData<Marker>,
+}
+
+impl<Marker: IdMarker> Id<Marker> {
+    /// Factory function.
+    ///
+    /// # Returns
+    ///
+    /// The ID with the raw value `raw`.
+    #[must_use]
+    pub const fn new(raw: Marker::Raw) -> Self {
+        Self {
+            raw,
+            _marker: PhantomData,
+        }
+    }
 }
 
 impl<Marker: IdMarker> std::fmt::Debug for Id<Marker> {
@@ -63,6 +79,18 @@ impl<Marker: IdMarker> PartialEq for Id<Marker> {
 }
 
 impl<Marker: IdMarker> Eq for Id<Marker> {}
+
+impl<Marker: IdMarker> PartialOrd for Id<Marker> {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl<Marker: IdMarker> Ord for Id<Marker> {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.raw.cmp(&other.raw)
+    }
+}
 
 impl<Marker: IdMarker> Hash for Id<Marker> {
     fn hash<HasherType: Hasher>(&self, state: &mut HasherType) {
