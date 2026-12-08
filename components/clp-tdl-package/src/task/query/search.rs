@@ -552,7 +552,7 @@ mod tests {
     use clp_rust_utils::types::SessionToken;
     use clp_rust_utils::types::non_empty_string::ExpectedNonEmpty;
     use non_empty_string::NonEmptyString;
-    use spider_core::types::id::TaskId;
+    use spider_tdl::TaskContextBuilder;
 
     use super::ResultsFile;
     use super::ResultsFileDestination;
@@ -562,7 +562,6 @@ mod tests {
     use super::search;
     use crate::task::query::archive_input::ArchiveDescriptor;
     use crate::task::query::archive_input::base_s3_config;
-    use crate::task::test_utils::task_context;
 
     const ARCHIVE_UUID: &str = "018e90e5-8b2a-4a61-a2fc-cac799936caf";
     const SESSION_TOKEN: &str = "6f1d3b52-8a4e-4c1b-9f6e-2d7a5c0b9e13";
@@ -1007,7 +1006,9 @@ mod tests {
             },
             ..SpiderTaskExecutorConfig::default()
         };
-        let cleanup_task_context = task_context(TaskId::Cleanup);
+        let (cleanup_task_context, _child_job_submission_handle) = TaskContextBuilder::cleanup()
+            .build()
+            .expect("a task context without graph outputs should be built");
 
         let error = search(
             &cleanup_task_context,
@@ -1034,8 +1035,11 @@ mod tests {
             ..SpiderTaskExecutorConfig::default()
         };
 
+        let (task_context, _child_job_submission_handle) = TaskContextBuilder::index(0)
+            .build()
+            .expect("a task context without graph outputs should be built");
         let error = search(
-            &task_context(TaskId::Index(0)),
+            &task_context,
             &config,
             42,
             &unbounded_query(),

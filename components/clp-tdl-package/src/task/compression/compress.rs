@@ -1019,7 +1019,7 @@ mod tests {
     use clp_rust_utils::types::non_empty_string::ExpectedNonEmpty;
     use non_empty_string::NonEmptyString;
     use spider_core::types::id::JobId;
-    use spider_core::types::id::TaskId;
+    use spider_tdl::TaskContextBuilder;
 
     use super::ClpSInput;
     use super::Destination;
@@ -1035,7 +1035,6 @@ mod tests {
     use super::build_s3_logs_list;
     use super::compress;
     use super::parse_archive_stats;
-    use crate::task::test_utils::task_context;
 
     const BASE_OPTION: ClpSCompressionOption = ClpSCompressionOption {
         target_encoded_size: 268_435_456,
@@ -1106,8 +1105,11 @@ mod tests {
             aws_authentication: AwsAuthentication::Default,
             object_keys: vec![],
         };
+        let (task_context, _child_job_submission_handle) = TaskContextBuilder::index(0)
+            .build()
+            .expect("a task context without graph outputs should be built");
         let error = compress(
-            &task_context(TaskId::Index(0)),
+            &task_context,
             &FsFixture::config(),
             &BASE_OPTION,
             DatasetName::default(),
@@ -1149,8 +1151,11 @@ mod tests {
             std::fs::read_to_string(&list_path).expect("input list should be readable"),
             "http://localhost:4566/logs/input.json\n"
         );
+        let (task_context, _child_job_submission_handle) = TaskContextBuilder::index(0)
+            .build()
+            .expect("a task context without graph outputs should be built");
         let clp_s_input = ClpSInput::new(
-            &task_context(TaskId::Index(0)),
+            &task_context,
             &fixture.root,
             &config,
             &BASE_OPTION,
@@ -1317,8 +1322,11 @@ mod tests {
             std::fs::read_to_string(&list_path).expect("input list should be readable"),
             format!("{}\n", file.display())
         );
+        let (task_context, _child_job_submission_handle) = TaskContextBuilder::index(0)
+            .build()
+            .expect("a task context without graph outputs should be built");
         let clp_s_input = ClpSInput::new(
-            &task_context(TaskId::Index(0)),
+            &task_context,
             &fixture.root,
             &config,
             &BASE_OPTION,
@@ -1357,8 +1365,11 @@ mod tests {
     #[test]
     fn fs_empty_manifest_is_rejected() {
         let source = FsInputSource { file_paths: vec![] };
+        let (task_context, _child_job_submission_handle) = TaskContextBuilder::index(0)
+            .build()
+            .expect("a task context without graph outputs should be built");
         let error = compress(
-            &task_context(TaskId::Index(0)),
+            &task_context,
             &FsFixture::config(),
             &BASE_OPTION,
             DatasetName::default(),
@@ -1461,8 +1472,11 @@ mod tests {
             },
             ..SpiderTaskExecutorConfig::default()
         };
+        let (task_context, _child_job_submission_handle) = TaskContextBuilder::index(0)
+            .build()
+            .expect("a task context without graph outputs should be built");
         let error = compress(
-            &task_context(TaskId::Index(0)),
+            &task_context,
             &config,
             &BASE_OPTION,
             DatasetName::default(),
