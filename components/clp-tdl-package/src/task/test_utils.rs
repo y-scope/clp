@@ -25,7 +25,7 @@ use spider_tdl::TdlError;
 ///
 /// * The context can't be created or serialized.
 /// * The capturing task fails or doesn't capture its context.
-pub fn task_context(task_id: TaskId) -> TaskContext {
+pub(super) fn task_context(task_id: TaskId) -> TaskContext {
     let raw_ctx = rmp_serde::to_vec(
         &spider_core::task::TaskContext::new(
             JobId::random(),

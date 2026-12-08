@@ -9,7 +9,7 @@ vars:
   G_SPIDER_COMPOSE_TASKFILE: "{{.ROOT_DIR}}/taskfiles/deployment/compose.yaml"
 
   G_SPIDER_COMPOSE_IMAGE_REF: >-
-    ghcr.io/y-scope/spider/compose@sha256:bda7336d0ea11ad26cd9ae03f6685add5451bf78509d3fdd13adc5becb8c5799
+    ghcr.io/y-scope/spider/compose@sha256:17a808979a971c9227a2dcd4cd4d96aa5293c787299c935cdf4b323856d5bb00
 
 tasks:
   download-spider:
