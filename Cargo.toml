@@ -57,9 +57,9 @@ serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.151"
 serde_with = { version = "3.20.0", default-features = false, features = ["macros"] }
 serial_test = "4.0.1"
-spider-client = { git = "https://github.com/y-scope/spider.git", rev = "96b3307cb61c506f21003a2e0db3f3ff3032a884" }
-spider-core = { git = "https://github.com/y-scope/spider.git", rev = "96b3307cb61c506f21003a2e0db3f3ff3032a884" }
-spider-tdl = { git = "https://github.com/y-scope/spider.git", rev = "96b3307cb61c506f21003a2e0db3f3ff3032a884", features = ["derive"] }
+spider-client = { git = "https://github.com/y-scope/spider.git", rev = "2cece138b85fdc8703af8aefb0427108d53c5b92" }
+spider-core = { git = "https://github.com/y-scope/spider.git", rev = "2cece138b85fdc8703af8aefb0427108d53c5b92" }
+spider-tdl = { git = "https://github.com/y-scope/spider.git", rev = "2cece138b85fdc8703af8aefb0427108d53c5b92", features = ["derive"] }
 sqlx = { version = "0.8.6", features = ["runtime-tokio", "mysql"] }
 strsim = "0.11.1"
 strum = "0.28.0"
