@@ -28,9 +28,9 @@ pub(crate) fn s3_compress_task(
     )
     .inspect_err(|e| {
         tracing::error!(
-            job_id = % ctx.job_id,
-            task_id = % ctx.task_id,
-            task_instance_id = ctx.task_instance_id,
+            job_id = % ctx.job_id(),
+            task_id = % ctx.task_id(),
+            task_instance_id = ctx.task_instance_id(),
             error = ? e,
             "CLP compression task failed."
         );
@@ -54,9 +54,9 @@ pub(crate) fn fs_compress_task(
     )
     .inspect_err(|e| {
         tracing::error!(
-            job_id = % ctx.job_id,
-            task_id = % ctx.task_id,
-            task_instance_id = ctx.task_instance_id,
+            job_id = % ctx.job_id(),
+            task_id = % ctx.task_id(),
+            task_instance_id = ctx.task_instance_id(),
             error = ? e,
             "CLP compression task failed."
         );
@@ -66,7 +66,7 @@ pub(crate) fn fs_compress_task(
 
 #[task(name = "compression::commit")]
 pub(crate) fn commit_task(ctx: TaskContext) -> Result<(), TdlError> {
-    tracing::info!(job_id = % ctx.job_id, "CLP commit task started.");
+    tracing::info!(job_id = % ctx.job_id(), "CLP commit task started.");
     let outputs = ctx
         .get_task_graph_outputs()?
         .ok_or_else(|| TdlError::ExecutionError("commit must run as a commit task".to_owned()))?;
@@ -78,9 +78,13 @@ pub(crate) fn commit_task(ctx: TaskContext) -> Result<(), TdlError> {
     let output =
         commit::combine_outputs(outputs).map_err(|e| TdlError::ExecutionError(format!("{e:#}")))?;
     crate::common::runtime()
-        .block_on(commit::commit(ctx.job_id, &output.dataset, output.archives))
+        .block_on(commit::commit(
+            ctx.job_id(),
+            &output.dataset,
+            output.archives,
+        ))
         .inspect_err(|e| {
-            tracing::error!(spider_job_id = % ctx.job_id, error = ? e, "CLP commit task failed.");
+            tracing::error!(spider_job_id = % ctx.job_id(), error = ? e, "CLP commit task failed.");
         })
         .map_err(|e| TdlError::ExecutionError(format!("{e:#}")))
 }

@@ -41,6 +41,7 @@ pub(super) fn build_extract_task_graph(
         )],
         outputs: vec![],
         input_sources: None,
+        wait_for: Vec::new(),
     })?;
 
     let mut inputs = TaskGraphInputBuilder::new();
