@@ -25,10 +25,10 @@ impl<HandleType: ClpDbHandle> DatasetLookup for HandleType {
         let ClpDbHandleParts { tables, connection } = self.parts();
         let query = format!(
             "SELECT {} FROM `{}` WHERE `is_deleted` = FALSE ORDER BY `name`",
-            Row::SELECT_LIST,
+            DatasetMetadata::SELECT_LIST,
             tables.datasets()
         );
-        Ok(sqlx::query_as::<_, Row>(&query)
+        Ok(sqlx::query_as::<_, DatasetMetadata>(&query)
             .fetch_all(connection)
             .await?
             .into_iter()
@@ -40,10 +40,10 @@ impl<HandleType: ClpDbHandle> DatasetLookup for HandleType {
         let ClpDbHandleParts { tables, connection } = self.parts();
         let query = format!(
             "SELECT {} FROM `{}` WHERE `name` = ? AND `is_deleted` = FALSE",
-            Row::SELECT_LIST,
+            DatasetMetadata::SELECT_LIST,
             tables.datasets()
         );
-        Ok(sqlx::query_as::<_, Row>(&query)
+        Ok(sqlx::query_as::<_, DatasetMetadata>(&query)
             .bind(name)
             .fetch_optional(connection)
             .await?
@@ -64,7 +64,7 @@ impl<HandleType: ClpDbHandle> DatasetLookup for HandleType {
         for batch in names.chunks(MAX_BATCH_SIZE) {
             let mut query_builder = QueryBuilder::<MySql>::new(format!(
                 "SELECT {} FROM `{}` WHERE `is_deleted` = FALSE AND `name` IN (",
-                IdRow::SELECT_LIST,
+                DatasetIdAndName::SELECT_LIST,
                 tables.datasets()
             ));
             let mut separated_names = query_builder.separated(", ");
@@ -72,12 +72,12 @@ impl<HandleType: ClpDbHandle> DatasetLookup for HandleType {
                 separated_names.push_bind(name);
             }
             query_builder.push(")");
-            let rows = query_builder
-                .build_query_as::<IdRow>()
+            let ids_and_names = query_builder
+                .build_query_as::<DatasetIdAndName>()
                 .fetch_all(&mut *connection)
                 .await?;
-            for row in rows {
-                ids.insert(dataset_name(row.name)?, row.id);
+            for id_and_name in ids_and_names {
+                ids.insert(dataset_name(id_and_name.name)?, id_and_name.id);
             }
         }
         Ok(ids)
@@ -90,10 +90,10 @@ impl DatasetManagement for ClpDbConnection<'_> {
         let ClpDbHandleParts { tables, connection } = self.parts();
         let select_query = format!(
             "SELECT {} FROM `{}` WHERE `name` = ?",
-            ExistingRow::SELECT_LIST,
+            ExistingDataset::SELECT_LIST,
             tables.datasets()
         );
-        if let Some(existing) = sqlx::query_as::<_, ExistingRow>(&select_query)
+        if let Some(existing) = sqlx::query_as::<_, ExistingDataset>(&select_query)
             .bind(&dataset.name)
             .fetch_optional(&mut *connection)
             .await?
@@ -128,7 +128,7 @@ impl DatasetManagement for ClpDbConnection<'_> {
             Err(e) => return Err(e.into()),
         };
 
-        let Some(existing) = sqlx::query_as::<_, ExistingRow>(&select_query)
+        let Some(existing) = sqlx::query_as::<_, ExistingDataset>(&select_query)
             .bind(&dataset.name)
             .fetch_optional(&mut *connection)
             .await?
@@ -154,7 +154,7 @@ impl DatasetManagement for ClpDbConnection<'_> {
 
 /// The columns of a `clp_datasets` row that describe a dataset.
 #[derive(sqlx::FromRow, SelectList)]
-struct Row {
+struct DatasetMetadata {
     id: DatasetId,
     #[sqlx(try_from = "Vec<u8>")]
     name: String,
@@ -163,16 +163,18 @@ struct Row {
     retention_period_minutes: Option<u32>,
 }
 
-impl TryFrom<Row> for Dataset {
+impl TryFrom<DatasetMetadata> for Dataset {
     type Error = Error;
 
-    fn try_from(row: Row) -> Result<Self, Self::Error> {
+    fn try_from(metadata: DatasetMetadata) -> Result<Self, Self::Error> {
         Ok(Self {
-            id: row.id,
-            name: dataset_name(row.name)?,
+            id: metadata.id,
+            name: dataset_name(metadata.name)?,
             config: DatasetConfig {
-                archive_storage_path: row.archive_storage_path,
-                retention_period_minutes: retention_period_minutes(row.retention_period_minutes)?,
+                archive_storage_path: metadata.archive_storage_path,
+                retention_period_minutes: retention_period_minutes(
+                    metadata.retention_period_minutes,
+                )?,
             },
         })
     }
@@ -180,7 +182,7 @@ impl TryFrom<Row> for Dataset {
 
 /// The ID and name columns of a `clp_datasets` row.
 #[derive(sqlx::FromRow, SelectList)]
-struct IdRow {
+struct DatasetIdAndName {
     id: DatasetId,
     #[sqlx(try_from = "Vec<u8>")]
     name: String,
@@ -189,7 +191,7 @@ struct IdRow {
 /// The columns of a `clp_datasets` row, live or marked as deleted, that
 /// [`DatasetManagement::create_or_get_dataset`] checks against the requested dataset.
 #[derive(sqlx::FromRow, SelectList)]
-struct ExistingRow {
+struct ExistingDataset {
     id: DatasetId,
     #[sqlx(try_from = "Vec<u8>")]
     archive_storage_path: String,
@@ -197,7 +199,7 @@ struct ExistingRow {
     is_deleted: bool,
 }
 
-impl ExistingRow {
+impl ExistingDataset {
     /// Checks the existing dataset against the requested settings.
     ///
     /// # Returns
@@ -284,7 +286,7 @@ mod tests {
     use clp_rust_utils::dataset::DatasetId;
     use clp_rust_utils::dataset::ParseDatasetNameError;
 
-    use super::ExistingRow;
+    use super::ExistingDataset;
     use super::ZeroRetentionPeriodError;
     use super::dataset_name;
     use super::retention_period_minutes;
@@ -293,7 +295,7 @@ mod tests {
     #[test]
     fn into_matching_id_returns_the_id_if_the_settings_match() -> anyhow::Result<()> {
         let id = DatasetId::new(7);
-        let row = ExistingRow {
+        let existing = ExistingDataset {
             id,
             archive_storage_path: "/archives".to_owned(),
             retention_period_minutes: Some(60),
@@ -303,13 +305,13 @@ mod tests {
             archive_storage_path: "/archives".to_owned(),
             retention_period_minutes: NonZeroU32::new(60),
         };
-        assert_eq!(row.into_matching_id(&requested)?, id);
+        assert_eq!(existing.into_matching_id(&requested)?, id);
         Ok(())
     }
 
     #[test]
     fn into_matching_id_rejects_a_dataset_marked_as_deleted() {
-        let row = ExistingRow {
+        let existing = ExistingDataset {
             id: DatasetId::new(7),
             archive_storage_path: "/archives".to_owned(),
             retention_period_minutes: None,
@@ -319,7 +321,7 @@ mod tests {
             archive_storage_path: "/other".to_owned(),
             retention_period_minutes: None,
         };
-        let result = row.into_matching_id(&requested);
+        let result = existing.into_matching_id(&requested);
         assert!(
             matches!(result, Err(Error::DatasetDeleted)),
             "unexpected result: {result:?}"
@@ -331,7 +333,7 @@ mod tests {
         for (requested_path, requested_retention_period_minutes) in
             [("/other", None), ("/archives", NonZeroU32::new(60))]
         {
-            let row = ExistingRow {
+            let existing = ExistingDataset {
                 id: DatasetId::new(7),
                 archive_storage_path: "/archives".to_owned(),
                 retention_period_minutes: None,
@@ -341,7 +343,7 @@ mod tests {
                 archive_storage_path: requested_path.to_owned(),
                 retention_period_minutes: requested_retention_period_minutes,
             };
-            let result = row.into_matching_id(&requested);
+            let result = existing.into_matching_id(&requested);
             assert!(
                 matches!(
                     &result,
