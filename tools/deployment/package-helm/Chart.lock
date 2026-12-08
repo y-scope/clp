@@ -1,6 +1,6 @@
 dependencies:
 - name: spider
   repository: https://github.com/y-scope/spider/raw/gh-pages
-  version: 0.2.0-dev.6
-digest: sha256:ce680ac51e4955d933c8ea146e54e83014c94a08860050bf74716638de776365
-generated: "2026-11-09T15:15:28.576906363-05:00"
+  version: 0.2.0-dev.8
+digest: sha256:764389d25d20d6472f005174911fa5761d9cb5235234771c1578428783643e50
+generated: "2026-12-08T12:12:35.440143221-05:00"
