@@ -6,7 +6,9 @@ import pathlib
 import subprocess
 import sys
 import uuid
+from contextlib import closing
 
+import msgpack
 from clp_py_utils.clp_config import (
     CLP_DB_PASS_ENV_VAR_NAME,
     CLP_DB_USER_ENV_VAR_NAME,
@@ -16,9 +18,11 @@ from clp_py_utils.clp_config import (
     ClpDbNameType,
     ClpDbUserType,
     Database,
+    QUERY_JOBS_TABLE_NAME,
+    StorageEngine,
 )
 from clp_py_utils.sql_adapter import SqlAdapter
-from job_orchestration.scheduler.constants import QueryJobStatus, QueryJobType
+from job_orchestration.scheduler.constants import QueryJobStatus
 from job_orchestration.scheduler.job_config import ExtractJsonJobConfig
 
 from clp_package_utils.general import (
@@ -29,7 +33,6 @@ from clp_package_utils.general import (
 )
 from clp_package_utils.scripts.native.utils import (
     run_function_in_process,
-    submit_query_job,
     validate_datasets_exist,
     wait_for_query_job,
 )
@@ -48,7 +51,18 @@ def submit_and_monitor_extraction_job_in_db(
     :return: 0 on success, -1 otherwise.
     """
     sql_adapter = SqlAdapter(db_config)
-    job_id = submit_query_job(sql_adapter, job_config, QueryJobType.EXTRACT_JSON)
+    payload = msgpack.packb({"type": "extract", "config": job_config.model_dump()})
+    with (
+        closing(sql_adapter.create_connection(True)) as db_conn,
+        closing(db_conn.cursor(dictionary=True)) as db_cursor,
+    ):
+        db_cursor.execute(
+            f"INSERT INTO `{QUERY_JOBS_TABLE_NAME}` (`job_config`) VALUES (%s)",  # noqa: S608 (constant table name)
+            (payload,),
+        )
+        db_conn.commit()
+        job_id = db_cursor.lastrowid
+
     job_status = wait_for_query_job(sql_adapter, job_id)
 
     if QueryJobStatus.SUCCEEDED == job_status:
@@ -71,11 +85,21 @@ def handle_extract_json_cmd(
     :param default_config_file_path:
     :return: 0 on success, -1 otherwise.
     """
+    target_chunk_size = parsed_args.target_chunk_size
+    if target_chunk_size is not None and not 1 <= target_chunk_size < 2**64:
+        logger.error("--target-chunk-size must be a positive 64-bit unsigned integer.")
+        return -1
+
     # Validate and load config file
     clp_config = validate_and_load_config_file(
         clp_home, pathlib.Path(parsed_args.config), default_config_file_path
     )
     if clp_config is None:
+        return -1
+
+    storage_engine = clp_config.package.storage_engine
+    if StorageEngine.CLP_S != storage_engine:
+        logger.error("JSON extraction is not supported for storage engine `%s`.", storage_engine)
         return -1
 
     dataset = CLP_DEFAULT_DATASET_NAME if parsed_args.dataset is None else parsed_args.dataset
@@ -87,8 +111,8 @@ def handle_extract_json_cmd(
 
     job_config = ExtractJsonJobConfig(
         dataset=dataset,
-        archive_id=parsed_args.archive_id,
-        target_chunk_size=parsed_args.target_chunk_size,
+        archive_id=str(parsed_args.archive_id),
+        target_chunk_size=target_chunk_size,
     )
     try:
         return asyncio.run(
@@ -240,7 +264,7 @@ def main(argv: list[str]) -> int:
 
     # JSON extraction command parser
     json_extraction_parser = command_args_parser.add_parser(EXTRACT_JSON_CMD)
-    json_extraction_parser.add_argument("archive_id", type=str, help="Archive ID")
+    json_extraction_parser.add_argument("archive_id", type=uuid.UUID, help="Archive UUID")
     json_extraction_parser.add_argument(
         "--dataset",
         type=str,

@@ -2,6 +2,7 @@
 
 mod archive;
 mod dataset;
+mod impls;
 mod statistics;
 
 pub use archive::ArchiveLookup;
