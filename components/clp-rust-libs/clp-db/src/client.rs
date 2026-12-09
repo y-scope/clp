@@ -101,6 +101,8 @@ impl ClpDbClient {
         })
     }
 
+    /// Starts a transaction at the default isolation level.
+    ///
     /// # Returns
     ///
     /// A newly started transaction on a connection from the pool on success.
@@ -110,10 +112,47 @@ impl ClpDbClient {
     /// ## Forwarded from calls
     ///
     /// * [`sqlx::Pool::begin`]'s errors.
+    ///
+    /// # Cancel safety
+    ///
+    /// This method isn't cancel safe. If the returned future is dropped before it completes, the
+    /// connection may stay in an open transaction.
     pub async fn begin(&self) -> Result<ClpDbTransaction<'_>, Error> {
         Ok(ClpDbTransaction {
             tables: &self.inner.tables,
             transaction: self.inner.pool.begin().await?,
+        })
+    }
+
+    /// Starts a transaction at the `READ COMMITTED` isolation level.
+    ///
+    /// Writes in the transaction require the server's `binlog_format` not to be `STATEMENT`.
+    ///
+    /// # Returns
+    ///
+    /// A newly started `READ COMMITTED` transaction on a connection from the pool on success. The
+    /// isolation level applies only to this transaction; the connection keeps its default level for
+    /// later use.
+    ///
+    /// # Errors
+    ///
+    /// ## Forwarded from calls
+    ///
+    /// * [`sqlx::Pool::begin_with`]'s errors.
+    ///
+    /// # Cancel safety
+    ///
+    /// This method isn't cancel safe. If the returned future is dropped before it completes, the
+    /// connection may stay in an open transaction. On MySQL, the connection's next transaction may
+    /// also run at `READ COMMITTED`.
+    pub async fn begin_read_committed(&self) -> Result<ClpDbTransaction<'_>, Error> {
+        Ok(ClpDbTransaction {
+            tables: &self.inner.tables,
+            transaction: self
+                .inner
+                .pool
+                .begin_with("SET TRANSACTION ISOLATION LEVEL READ COMMITTED; START TRANSACTION")
+                .await?,
         })
     }
 }
