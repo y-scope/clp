@@ -25,11 +25,11 @@ x-clp-spider-worker-env-defaults: &clp_spider_worker_env_defaults
 services:
   spider-scheduler:
     image: >-
-      ${SPIDER_SCHEDULER_IMAGE_REF:-ghcr.io/y-scope/spider/scheduler:sha-278d06f}
+      ${SPIDER_SCHEDULER_IMAGE_REF:-ghcr.io/y-scope/spider/scheduler:sha-2cece13}
 
   spider-storage:
     image: >-
-      ${SPIDER_STORAGE_IMAGE_REF:-ghcr.io/y-scope/spider/storage:sha-278d06f}
+      ${SPIDER_STORAGE_IMAGE_REF:-ghcr.io/y-scope/spider/storage:sha-2cece13}
 
   spider-worker:
     <<: *clp_spider_worker_defaults

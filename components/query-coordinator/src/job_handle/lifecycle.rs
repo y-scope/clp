@@ -589,6 +589,7 @@ mod tests {
                 inputs: vec![],
                 outputs: vec![],
                 input_sources: None,
+                wait_for: Vec::new(),
             })
             .expect("insert one task");
         let job_plan = JobPlan {

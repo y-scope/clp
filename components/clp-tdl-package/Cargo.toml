@@ -28,4 +28,5 @@ tracing-subscriber = { workspace = true }
 uuid = { workspace = true }
 
 [dev-dependencies]
+spider-tdl = { workspace = true, features = ["test-utils"] }
 tempfile = { workspace = true }

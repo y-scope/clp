@@ -303,15 +303,6 @@ class BaseController(ABC):
         env_vars |= {
             "SPIDER_STORAGE_LOG_LEVEL": storage.log_level,
             "SPIDER_STORAGE_DB_MAX_CONNECTIONS": _str_or_none(storage.db_max_connections),
-            "SPIDER_STORAGE_INBOUND_QUEUE_CLEANUP_CAPACITY": _str_or_none(
-                storage.inbound_queue.cleanup_capacity
-            ),
-            "SPIDER_STORAGE_INBOUND_QUEUE_COMMIT_CAPACITY": _str_or_none(
-                storage.inbound_queue.commit_capacity
-            ),
-            "SPIDER_STORAGE_INBOUND_QUEUE_TASK_CAPACITY": _str_or_none(
-                storage.inbound_queue.task_capacity
-            ),
             "SPIDER_STORAGE_JOB_CACHE_GC_INTERVAL_SEC": _str_or_none(
                 storage.job_cache_gc.gc_interval_sec
             ),
