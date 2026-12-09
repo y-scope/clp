@@ -100,10 +100,6 @@ pub(super) async fn publish_hits(
 ///
 /// * [`parse_results_cache_uri`]'s errors.
 /// * [`Client::with_options`]'s errors.
-///
-/// # Panics
-///
-/// Never, since [`parse_results_cache_uri`] requires the URI to specify a database.
 async fn hits_collection(
     query_job_id: QueryJobId,
     results_cache: &ResultsCache,
