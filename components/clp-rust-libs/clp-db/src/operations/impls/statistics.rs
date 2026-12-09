@@ -1,18 +1,25 @@
 //! The implementation of [`MetadataStatistics`].
 
+use std::string::FromUtf8Error;
+
+use async_trait::async_trait;
 use clp_rust_utils::dataset::DatasetId;
 use sqlx::MySql;
 use sqlx::QueryBuilder;
 
+use crate::client::ClpDbHandle;
 use crate::client::ClpDbHandleParts;
 use crate::error::Error;
+use crate::operations::MAX_BATCH_SIZE;
+use crate::operations::MAX_SPAN_MILLISECS;
 use crate::operations::MetadataStatistics;
 use crate::types::ArchiveTimestampRange;
 use crate::types::ColumnType;
+use crate::types::InvalidArchiveTimestampRangeError;
 use crate::types::SpaceSavings;
 
-#[async_trait::async_trait]
-impl<HandleType: crate::client::ClpDbHandle> MetadataStatistics for HandleType {
+#[async_trait]
+impl<HandleType: ClpDbHandle> MetadataStatistics for HandleType {
     async fn get_timestamp_bounds(
         &mut self,
         dataset_ids: &[DatasetId],
@@ -26,7 +33,7 @@ impl<HandleType: crate::client::ClpDbHandle> MetadataStatistics for HandleType {
         sorted_ids.dedup();
 
         let mut live_ids = Vec::with_capacity(sorted_ids.len());
-        for batch in sorted_ids.chunks(crate::operations::MAX_BATCH_SIZE) {
+        for batch in sorted_ids.chunks(MAX_BATCH_SIZE) {
             let mut query_builder = QueryBuilder::<MySql>::new(format!(
                 "SELECT `id` FROM `{}` WHERE `is_deleted` = FALSE AND `id` IN (",
                 tables.datasets()
@@ -76,7 +83,7 @@ impl<HandleType: crate::client::ClpDbHandle> MetadataStatistics for HandleType {
                     .bind(dataset_id)
                     .bind(
                         dataset_max_begin_timestamp_millisecs
-                            .saturating_sub_unsigned(crate::operations::MAX_SPAN_MILLISECS),
+                            .saturating_sub_unsigned(MAX_SPAN_MILLISECS),
                     )
                     .bind(dataset_id)
                     .fetch_one(&mut *connection)
@@ -195,14 +202,14 @@ impl From<SpaceSavingsRow> for SpaceSavings {
 #[derive(Debug, thiserror::Error)]
 #[error("the archives' smallest begin timestamp exceeds their largest end timestamp: {source}")]
 struct InvalidTimestampBoundsError {
-    source: crate::types::InvalidArchiveTimestampRangeError,
+    source: InvalidArchiveTimestampRangeError,
 }
 
 /// An error returned when a stored column name isn't valid UTF-8.
 #[derive(Debug, thiserror::Error)]
 #[error("a stored column name isn't valid UTF-8: {source}")]
 struct NonUtf8ColumnNameError {
-    source: std::string::FromUtf8Error,
+    source: FromUtf8Error,
 }
 
 /// Validates a stored column name.
