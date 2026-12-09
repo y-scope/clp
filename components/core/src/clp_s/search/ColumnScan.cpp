@@ -617,7 +617,6 @@ RowFilterEvaluator::RowFilterEvaluator(
           m_num_bits{num_bits},
           m_num_words{(num_bits / cNumBitsPerWord) + (0 == num_bits % cNumBitsPerWord ? 0 : 1)} {}
 
-// can_build_node validates the AST iteratively before this recursive evaluation runs.
 // NOLINTBEGIN(misc-no-recursion)
 auto RowFilterEvaluator::narrow_or_extend_bitmap_for_node(
         ast::Expression* node,
@@ -849,7 +848,6 @@ auto RowFilterEvaluator::apply_filter(
             return;
         }
         case LiteralType::NullT:
-            // null checks are always turned into existence operators -- no need to evaluate here
         case LiteralType::ArrayT:
         case LiteralType::UnknownT:
         case LiteralType::TypesEnd:
@@ -883,21 +881,19 @@ auto ColumnScan::try_create(
         VarMatchMap const& var_matches,
         uint64_t num_messages
 ) -> std::optional<ColumnScan> {
-    if (false == can_build_node(expression.get(), clp_queries, var_matches)) {
+    if (0 == num_messages) {
         return std::nullopt;
     }
 
-    // A zero-message ERT has no bits, which `BitmapView::create` rejects; fall back to QueryRunner.
-    if (0 == num_messages) {
+    if (false == can_build_node(expression.get(), clp_queries, var_matches)) {
         return std::nullopt;
     }
 
     auto const num_words{
             (num_messages / cNumBitsPerWord) + (0 == num_messages % cNumBitsPerWord ? 0 : 1)
     };
-    // The size constructor must be named explicitly: `size_t` and `uint64_t` are the same type on
-    // the supported platforms, so `{num_words}` would select `Array`'s initializer-list constructor
-    // and create a single-element array.
+    // Intentionally avoiding the Array initialization list constructor that would be invoked by {}
+    // here.
     auto storage{ystdlib::containers::Array<uint64_t>(num_words)};
     auto const view_result{filter::BitmapView<uint64_t>::create(
             std::span<uint64_t>{storage.data(), storage.size()},
@@ -1019,8 +1015,7 @@ auto ColumnScan::can_build_filter(
             return var_matches.end() != matching_vars && nullptr != matching_vars->second;
         }
         case LiteralType::NullT:
-            // null checks are always turned into existence operators --
-            // no need to evaluate here
+            // null checks are always turned into existence operators -- no need to evaluate here
         case LiteralType::ArrayT:
         case LiteralType::UnknownT:
         case LiteralType::TypesEnd:
