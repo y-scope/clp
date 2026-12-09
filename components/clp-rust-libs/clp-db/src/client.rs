@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use clp_rust_utils::clp_config::package::config::Database as DatabaseConfig;
 use clp_rust_utils::clp_config::package::config::MetadataTables;
+use clp_rust_utils::clp_config::package::credentials::Database as DatabaseCredentials;
 use sqlx::MySql;
 use sqlx::MySqlConnection;
 use sqlx::MySqlPool;
@@ -38,6 +39,31 @@ impl ClpDbClient {
                 tables: config.metadata_tables(),
             }),
         }
+    }
+
+    /// Factory function.
+    ///
+    /// Connects to the CLP database that `config` configures with `credentials`, through a new pool
+    /// of at most `max_connections` connections.
+    ///
+    /// # Returns
+    ///
+    /// A client that runs its operations on the new pool on success.
+    ///
+    /// # Errors
+    ///
+    /// ## Forwarded from calls
+    ///
+    /// * [`clp_rust_utils::database::mysql::create_clp_db_mysql_pool`]'s errors.
+    pub async fn connect(
+        config: &DatabaseConfig,
+        credentials: &DatabaseCredentials,
+        max_connections: u32,
+    ) -> Result<Self, clp_rust_utils::Error> {
+        use clp_rust_utils::database::mysql::create_clp_db_mysql_pool;
+
+        let pool = create_clp_db_mysql_pool(config, credentials, max_connections).await?;
+        Ok(Self::new(pool, config))
     }
 
     /// Creates the shared metadata tables that don't exist yet. Only the table creator calls it.
