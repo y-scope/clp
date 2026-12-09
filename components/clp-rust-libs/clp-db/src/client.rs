@@ -6,6 +6,7 @@ use std::sync::Arc;
 use clp_rust_utils::clp_config::package::config::Database as DatabaseConfig;
 use clp_rust_utils::clp_config::package::config::MetadataTables;
 use clp_rust_utils::clp_config::package::credentials::Database as DatabaseCredentials;
+use clp_rust_utils::database::mysql::create_clp_db_mysql_pool;
 use sqlx::MySql;
 use sqlx::MySqlConnection;
 use sqlx::MySqlPool;
@@ -55,18 +56,13 @@ impl ClpDbClient {
     ///
     /// ## Forwarded from calls
     ///
-    /// * [`clp_rust_utils::database::mysql::create_clp_db_mysql_pool`]'s errors.
+    /// * [`create_clp_db_mysql_pool`]'s errors.
     pub async fn connect(
         config: &DatabaseConfig,
         credentials: &DatabaseCredentials,
         max_connections: NonZeroU32,
     ) -> Result<Self, clp_rust_utils::Error> {
-        let pool = clp_rust_utils::database::mysql::create_clp_db_mysql_pool(
-            config,
-            credentials,
-            max_connections.get(),
-        )
-        .await?;
+        let pool = create_clp_db_mysql_pool(config, credentials, max_connections.get()).await?;
         Ok(Self::new(pool, config))
     }
 
