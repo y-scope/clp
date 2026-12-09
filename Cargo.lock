@@ -960,10 +960,12 @@ version = "0.13.1-dev"
 dependencies = [
  "anyhow",
  "async-trait",
+ "chrono",
  "clp-db-macros",
  "clp-rust-utils",
  "sqlx",
  "thiserror",
+ "tracing",
 ]
 
 [[package]]

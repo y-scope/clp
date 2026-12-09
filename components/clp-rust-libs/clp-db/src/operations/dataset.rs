@@ -92,6 +92,9 @@ pub trait DatasetManagement {
     ///   name can't be reused.
     /// * [`Error::DatasetConfigMismatch`] if the dataset exists with other settings than
     ///   `dataset`'s.
+    /// * [`Error::CorruptedDbState`] if:
+    ///   * the existing dataset's stored settings are invalid (e.g. a zero retention period); or
+    ///   * the new dataset's ID doesn't fit a [`DatasetId`].
     /// * [`Error::Sqlx`] if a statement fails or a row can't be decoded.
     async fn create_or_get_dataset(&mut self, dataset: &NewDataset) -> Result<DatasetId, Error>;
 

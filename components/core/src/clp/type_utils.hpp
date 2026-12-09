@@ -106,6 +106,12 @@ concept IntegerType = std::is_integral_v<integer_t> && false == std::is_same_v<i
  */
 template <typename integer_t>
 concept SignedIntegerType = IntegerType<integer_t> && std::is_signed_v<integer_t>;
+
+/**
+ * Concept for unsigned integer types.
+ */
+template <typename integer_t>
+concept UnsignedIntegerType = IntegerType<integer_t> && std::is_unsigned_v<integer_t>;
 }  // namespace clp
 
 #endif  // CLP_TYPE_UTILS_HPP
