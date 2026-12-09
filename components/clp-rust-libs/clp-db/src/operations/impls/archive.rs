@@ -478,7 +478,7 @@ impl TryFrom<ArchiveForViewRow> for ArchiveForView {
 struct MismatchedInsertedArchiveRowsError;
 
 /// An error returned when a stored archive's begin timestamp is after its end timestamp.
-#[derive(Debug, Eq, PartialEq, thiserror::Error)]
+#[derive(Debug, thiserror::Error)]
 #[error("archive {id}: {source}")]
 struct InvalidStoredArchiveTimestampRangeError {
     id: ArchiveId,
@@ -782,16 +782,15 @@ mod tests {
         begin_timestamp_millisecs: i64,
         end_timestamp_millisecs: i64,
     ) -> bool {
-        let expected_source = InvalidStoredArchiveTimestampRangeError {
-            id,
-            source: ArchiveTimestampRange::new(begin_timestamp_millisecs, end_timestamp_millisecs)
-                .expect_err("the timestamp range should be invalid"),
-        };
+        let expected_source =
+            ArchiveTimestampRange::new(begin_timestamp_millisecs, end_timestamp_millisecs)
+                .expect_err("the timestamp range should be invalid");
         matches!(
             result,
             Err(Error::CorruptedDbState(source))
-                if source.downcast_ref::<InvalidStoredArchiveTimestampRangeError>()
-                    == Some(&expected_source)
+                if source
+                    .downcast_ref::<InvalidStoredArchiveTimestampRangeError>()
+                    .is_some_and(|stored| stored.id == id && stored.source == expected_source)
         )
     }
 
