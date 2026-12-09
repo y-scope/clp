@@ -125,9 +125,14 @@ pub trait DatasetLocking {
     /// Locks the live datasets among `names` in shared mode until the transaction ends.
     ///
     /// The locked datasets can't be marked as deleted until the transaction ends; other shared
-    /// locks of them don't wait. All of `names` are locked at once, so concurrent transactions
-    /// locking overlapping datasets can't deadlock with each other or with a concurrent deletion of
-    /// the datasets.
+    /// locks of them don't wait. The datasets are locked in ascending ID order, so concurrent
+    /// transactions locking overlapping datasets can't deadlock with each other or with a
+    /// concurrent deletion of the datasets.
+    ///
+    /// Under `REPEATABLE READ`, `names` resolve against the transaction's snapshot, which the
+    /// transaction's first plain read takes. A dataset created after that is absent, even though
+    /// [`lock_dataset`](Self::lock_dataset) with its ID would lock it. Called before any plain read
+    /// in the transaction, this resolves `names` against the latest committed datasets.
     ///
     /// # Parameters
     ///
