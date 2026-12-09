@@ -6,7 +6,6 @@ use std::path::PathBuf;
 use anyhow::Context;
 use clp_db::ClpDbClient;
 use clp_rust_utils::clp_config::package::DEFAULT_CONFIG_FILE_PATH;
-use clp_rust_utils::clp_config::package::config::Config;
 use clp_rust_utils::clp_config::package::config::Database as DatabaseConfig;
 use clp_rust_utils::clp_config::package::credentials::Database as DatabaseCredentials;
 
@@ -167,35 +166,6 @@ pub fn resolve_config_path(host_config_path: Option<PathBuf>) -> anyhow::Result<
     resolve_host_path(&host_config_path)
 }
 
-/// Loads the package config at `path`, which must configure a clp-s package.
-///
-/// # Returns
-///
-/// The package config on success.
-///
-/// # Errors
-///
-/// ## Returned directly
-///
-/// * [`anyhow::Error`] if the package's storage engine isn't clp-s.
-///
-/// ## Forwarded from calls
-///
-/// * [`clp_rust_utils::serde::yaml::from_path`]'s errors.
-pub fn load_clp_s_config(path: &Path) -> anyhow::Result<Config> {
-    use clp_rust_utils::clp_config::package::config::StorageEngine;
-    use clp_rust_utils::serde::yaml;
-
-    let config: Config = yaml::from_path(path)
-        .with_context(|| format!("failed to load the package config {}", path.display()))?;
-    match config.package.storage_engine {
-        StorageEngine::ClpS => Ok(config),
-        StorageEngine::Clp => {
-            anyhow::bail!("the package's storage engine is `clp`, but only `clp-s` is supported")
-        }
-    }
-}
-
 /// Reads the database credentials from `CLP_DB_USER` and `CLP_DB_PASS`.
 ///
 /// # Returns
@@ -323,31 +293,4 @@ fn reversed_components(path: &Path) -> Vec<std::ffi::OsString> {
             Component::Prefix(_) | Component::RootDir | Component::CurDir => None,
         })
         .collect()
-}
-
-#[cfg(test)]
-mod tests {
-    use clp_rust_utils::clp_config::package::config::StorageEngine;
-
-    use super::load_clp_s_config;
-
-    #[test]
-    fn load_clp_s_config_accepts_only_clp_s_packages() -> anyhow::Result<()> {
-        let directory = tempfile::tempdir()?;
-        let path = directory.path().join("clp-config.yaml");
-
-        std::fs::write(&path, "package:\n  storage_engine: \"clp-s\"\n")?;
-        assert_eq!(
-            load_clp_s_config(&path)?.package.storage_engine,
-            StorageEngine::ClpS
-        );
-
-        std::fs::write(&path, "package:\n  storage_engine: \"clp\"\n")?;
-        let error = load_clp_s_config(&path).expect_err("a clp package should be rejected");
-        assert_eq!(
-            error.to_string(),
-            "the package's storage engine is `clp`, but only `clp-s` is supported"
-        );
-        Ok(())
-    }
 }
