@@ -51,46 +51,36 @@ impl<HandleType: ClpDbHandle> MetadataStatistics for HandleType {
             );
         }
 
-        let begin_timestamp_bounds_query = format!(
-            "SELECT MIN(`begin_timestamp_millisecs`) AS `min_begin_timestamp_millisecs`, \
-             MAX(`begin_timestamp_millisecs`) AS `max_begin_timestamp_millisecs` FROM `{}` WHERE \
-             `dataset_id` = ?",
-            tables.archives()
-        );
-        let max_end_timestamps_query = format!(
-            "SELECT (SELECT MAX(`end_timestamp_millisecs`) FROM `{}` WHERE `dataset_id` = ? AND \
-             `begin_timestamp_millisecs` >= ?) AS `max_recent_end_timestamp_millisecs`, (SELECT \
-             MAX(`end_timestamp_millisecs`) FROM `{}` WHERE `dataset_id` = ?) AS \
-             `max_long_span_end_timestamp_millisecs`",
-            tables.archives(),
-            tables.long_span_archives()
+        let timestamp_bounds_query = format!(
+            "SELECT `b`.`mn` AS `min_begin`, (SELECT MAX(`end_timestamp_millisecs`) FROM \
+             `{archives}` WHERE `dataset_id` = ? AND `begin_timestamp_millisecs` >= \
+             GREATEST(`b`.`mx`, {max_begin_floor}) - {max_span_millisecs}) AS `max_recent_end`, \
+             (SELECT MAX(`end_timestamp_millisecs`) FROM `{long_span_archives}` WHERE \
+             `dataset_id` = ?) AS `max_long_span_end` FROM (SELECT \
+             MIN(`begin_timestamp_millisecs`) AS `mn`, MAX(`begin_timestamp_millisecs`) AS `mx` \
+             FROM `{archives}` WHERE `dataset_id` = ?) AS `b`",
+            archives = tables.archives(),
+            long_span_archives = tables.long_span_archives(),
+            max_begin_floor = i64::MIN.saturating_add_unsigned(MAX_SPAN_MILLISECS),
+            max_span_millisecs = MAX_SPAN_MILLISECS
         );
         let mut min_begin_timestamp_millisecs: Option<i64> = None;
         let mut max_end_timestamp_millisecs: Option<i64> = None;
         for dataset_id in live_ids {
-            let BeginTimestampBoundsRow {
-                min_begin_timestamp_millisecs: Some(dataset_min_begin_timestamp_millisecs),
-                max_begin_timestamp_millisecs: Some(dataset_max_begin_timestamp_millisecs),
-            } = sqlx::query_as::<_, BeginTimestampBoundsRow>(&begin_timestamp_bounds_query)
+            let TimestampBoundsRow {
+                min_begin: Some(dataset_min_begin_timestamp_millisecs),
+                max_recent_end,
+                max_long_span_end,
+            } = sqlx::query_as::<_, TimestampBoundsRow>(&timestamp_bounds_query)
+                .bind(dataset_id)
+                .bind(dataset_id)
                 .bind(dataset_id)
                 .fetch_one(&mut *connection)
                 .await?
             else {
                 continue;
             };
-            let max_end_timestamps =
-                sqlx::query_as::<_, MaxEndTimestampsRow>(&max_end_timestamps_query)
-                    .bind(dataset_id)
-                    .bind(
-                        dataset_max_begin_timestamp_millisecs
-                            .saturating_sub_unsigned(MAX_SPAN_MILLISECS),
-                    )
-                    .bind(dataset_id)
-                    .fetch_one(&mut *connection)
-                    .await?;
-            let Some(dataset_max_end_timestamp_millisecs) = max_end_timestamps
-                .max_recent_end_timestamp_millisecs
-                .max(max_end_timestamps.max_long_span_end_timestamp_millisecs)
+            let Some(dataset_max_end_timestamp_millisecs) = max_recent_end.max(max_long_span_end)
             else {
                 continue;
             };
@@ -166,19 +156,14 @@ impl<HandleType: ClpDbHandle> MetadataStatistics for HandleType {
     }
 }
 
-/// The smallest and largest begin timestamps over a dataset's `clp_archives` rows.
+/// The smallest begin timestamp over a dataset's `clp_archives` rows, and the largest end
+/// timestamps over its recently beginning `clp_archives` rows and over its `clp_long_span_archives`
+/// rows, in Unix epoch milliseconds.
 #[derive(sqlx::FromRow)]
-struct BeginTimestampBoundsRow {
-    min_begin_timestamp_millisecs: Option<i64>,
-    max_begin_timestamp_millisecs: Option<i64>,
-}
-
-/// The largest end timestamps over a dataset's recently beginning `clp_archives` rows and over its
-/// `clp_long_span_archives` rows.
-#[derive(sqlx::FromRow)]
-struct MaxEndTimestampsRow {
-    max_recent_end_timestamp_millisecs: Option<i64>,
-    max_long_span_end_timestamp_millisecs: Option<i64>,
+struct TimestampBoundsRow {
+    min_begin: Option<i64>,
+    max_recent_end: Option<i64>,
+    max_long_span_end: Option<i64>,
 }
 
 /// The uncompressed and compressed sizes summed over a set of `clp_archives` rows.
