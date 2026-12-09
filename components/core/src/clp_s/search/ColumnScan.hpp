@@ -69,7 +69,8 @@ public:
      * @return A ColumnScan with a precomputed bitmap recording every matching result on success.
      * @return std::nullopt when ColumnScan does not support the query given by `expression`, or
      * when `num_messages` is zero.
-     * @throws OperationFailed if an internal bitmap operation fails.
+     * @throws OperationFailed if an internal bitmap operation fails, or if a reader required by a
+     * filter in `expression` is missing from its map.
      * @throws Forwards `ast::ColumnDescriptor::get_bound_node_id`'s exceptions.
      */
     [[nodiscard]] static auto try_create(
@@ -132,8 +133,8 @@ private:
      * Supported filters have:
      * - A fully resolved column
      * - A supported operation and literal-type combination
-     * - For string predicates, a valid corresponding entry in one of the precomputed string search
-     *   maps.
+     * - For string predicates, a non-null corresponding entry in one of the precomputed string
+     *   search maps.
      * - For numeric predicates, a non-wildcard operand.
      *
      * @param filter

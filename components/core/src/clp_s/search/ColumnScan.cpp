@@ -64,13 +64,14 @@ auto throw_on_error(ystdlib::error_handling::Result<void> result) -> void {
 /**
  * Unwraps the value held by the given result.
  *
- * @tparam T
+ * @tparam ValueType
  * @param result
  * @return The value held by `result` on success.
  * @throws ColumnScan::OperationFailed if `result` holds an error.
  */
-template <typename T>
-[[nodiscard]] auto get_value_or_throw(ystdlib::error_handling::Result<T> result) -> T {
+template <typename ValueType>
+[[nodiscard]] auto get_value_or_throw(ystdlib::error_handling::Result<ValueType> result)
+        -> ValueType {
     if (result.has_error()) {
         throw ColumnScan::OperationFailed(ErrorCodeFailure, __FILENAME__, __LINE__);
     }
@@ -85,8 +86,8 @@ template <typename T>
  * @param operand Operand from the filter expression.
  * @return The result of the comparison.
  */
-template <typename T>
-[[nodiscard]] auto compare(FilterOperation operation, T value, T operand) -> bool;
+template <typename ValueType>
+[[nodiscard]] auto compare(FilterOperation operation, ValueType value, ValueType operand) -> bool;
 
 /**
  * Checks whether the given filter operation is equality-based.
@@ -97,16 +98,17 @@ template <typename T>
 [[nodiscard]] auto is_equality_operation(FilterOperation operation) -> bool;
 
 /**
- * Finds the readers stored under a key in a reader map.
+ * Finds the value stored under a key in a map.
  *
- * @param reader_map
+ * @tparam MapType
+ * @param map
  * @param key
- * @return The readers stored under `key` in `reader_map`, or an empty vector if there are none.
+ * @return The value stored under `key` in `map`.
+ * @throws ColumnScan::OperationFailed if `map` has no entry for `key`.
  */
-template <typename Key, typename Reader>
-[[nodiscard]] auto
-find_readers(std::unordered_map<Key, std::vector<Reader*>> const& reader_map, Key key)
-        -> std::vector<Reader*> const&;
+template <typename MapType>
+[[nodiscard]] auto find_or_throw(MapType const& map, typename MapType::key_type const& key) ->
+        typename MapType::mapped_type const&;
 
 /**
  * Checks whether a CLP string value matches a query.
@@ -140,7 +142,7 @@ auto apply_uniform_filter_result(
  * Evaluates a per-row predicate on every bit selected by the mode, only visiting rows that are
  * still relevant.
  *
- * @tparam RowPredicate
+ * @tparam RowPredicateType
  * @param bitmap The bitmap to update. Returns the bitmap further narrowed to the rows where the
  * filter evaluates to true (intersect), or the bitmap with matching rows set (union).
  * @param mode
@@ -149,12 +151,12 @@ auto apply_uniform_filter_result(
  * inversion.
  * @throws ColumnScan::OperationFailed if an internal bitmap operation fails.
  */
-template <typename RowPredicate>
+template <typename RowPredicateType>
 auto apply_row_predicate_to_selected_bits(
         filter::BitmapView<uint64_t> bitmap,
         BitmapUpdateMode mode,
         bool is_negated,
-        RowPredicate row_predicate
+        RowPredicateType row_predicate
 ) -> void;
 
 /**
@@ -255,8 +257,9 @@ auto apply_timestamp_filter(
  *
  * NOT is pushed down the tree (De Morgan) instead of being applied to a temporary copy of the
  * active rows. This is exact for the columns ColumnScan accepts: `can_build_filter` only admits
- * fully resolved columns, which are two-valued within an ERT (a missing reader is treated as
- * false), so the general three-valued search semantics never apply here.
+ * fully resolved columns, which are two-valued within an ERT, so the general three-valued search
+ * semantics never apply here. The caller guarantees that every reader and precomputed string
+ * search needed by an admitted filter is present in the corresponding map.
  */
 class RowFilterEvaluator {
 public:
@@ -289,7 +292,8 @@ public:
      * @param mode
      * @param scratch_depth The number of mode switches on the path from the root; selects the
      * scratch bitmap to use for a mode switch.
-     * @throws ColumnScan::OperationFailed if an internal bitmap operation fails.
+     * @throws ColumnScan::OperationFailed if an internal bitmap operation fails, or if a reader
+     * required by a filter is missing.
      * @throws Forwards `ast::ColumnDescriptor::get_bound_node_id`'s exceptions.
      */
     auto narrow_or_extend_bitmap_for_node(
@@ -306,7 +310,7 @@ private:
      * Applies a single filter to a bitmap.
      *
      * @pre `can_build_filter` has returned true for `filter` with the same query and
-     * variable-match maps.
+     * variable-match maps, and the reader maps contain an entry for every reader `filter` needs.
      *
      * @param filter
      * @param is_negated Whether the filter's effective value is negated.
@@ -314,7 +318,8 @@ private:
      * the filter evaluates to true (intersect), or the bitmap with matching rows set (union). In
      * intersect mode only set bits are evaluated; in union mode only unset bits are evaluated.
      * @param mode
-     * @throws ColumnScan::OperationFailed if an internal bitmap operation fails.
+     * @throws ColumnScan::OperationFailed if an internal bitmap operation fails, or if a reader
+     * required by `filter` is missing.
      * @throws Forwards `ast::ColumnDescriptor::get_bound_node_id`'s exceptions.
      */
     auto apply_filter(
@@ -351,8 +356,8 @@ private:
     std::vector<ystdlib::containers::Array<uint64_t>> m_scratch_pool;
 };
 
-template <typename T>
-auto compare(FilterOperation operation, T value, T operand) -> bool {
+template <typename ValueType>
+auto compare(FilterOperation operation, ValueType value, ValueType operand) -> bool {
     switch (operation) {
         case FilterOperation::EQ:
             return value == operand;
@@ -414,12 +419,14 @@ clp_string_matches(ClpStringColumnReader* reader, clp::Query const& query, uint6
     });
 }
 
-template <typename Key, typename Reader>
-auto find_readers(std::unordered_map<Key, std::vector<Reader*>> const& reader_map, Key key)
-        -> std::vector<Reader*> const& {
-    static std::vector<Reader*> const cEmptyReaders;
-    auto const it{reader_map.find(key)};
-    return reader_map.end() == it ? cEmptyReaders : it->second;
+template <typename MapType>
+auto find_or_throw(MapType const& map, typename MapType::key_type const& key) ->
+        typename MapType::mapped_type const& {
+    auto const it{map.find(key)};
+    if (map.end() == it) {
+        throw ColumnScan::OperationFailed(ErrorCodeFailure, __FILENAME__, __LINE__);
+    }
+    return it->second;
 }
 
 /**
@@ -431,7 +438,8 @@ auto find_readers(std::unordered_map<Key, std::vector<Reader*>> const& reader_ma
  * @param node_id
  * @param positional_readers
  * @param basic_readers
- * @return The readers to scan, or an empty vector if there are none.
+ * @return The readers to scan.
+ * @throws ColumnScan::OperationFailed if the corresponding reader map has no entry for the filter.
  */
 [[nodiscard]] auto find_basic_readers(
         bool is_positional,
@@ -440,8 +448,8 @@ auto find_readers(std::unordered_map<Key, std::vector<Reader*>> const& reader_ma
         ColumnScan::PositionalReaderMaps const& positional_readers,
         ColumnScan::BasicReaderMap const& basic_readers
 ) -> std::vector<BaseColumnReader*> const& {
-    return is_positional ? find_readers(positional_readers.basic, filter)
-                         : find_readers(basic_readers, node_id);
+    return is_positional ? find_or_throw(positional_readers.basic, filter)
+                         : find_or_throw(basic_readers, node_id);
 }
 
 /**
@@ -453,7 +461,8 @@ auto find_readers(std::unordered_map<Key, std::vector<Reader*>> const& reader_ma
  * @param node_id
  * @param positional_readers
  * @param var_string_readers
- * @return The readers to scan, or an empty vector if there are none.
+ * @return The readers to scan.
+ * @throws ColumnScan::OperationFailed if the corresponding reader map has no entry for the filter.
  */
 [[nodiscard]] auto find_var_string_readers(
         bool is_positional,
@@ -462,8 +471,8 @@ auto find_readers(std::unordered_map<Key, std::vector<Reader*>> const& reader_ma
         ColumnScan::PositionalReaderMaps const& positional_readers,
         ColumnScan::VarStringReaderMap const& var_string_readers
 ) -> std::vector<VariableStringColumnReader*> const& {
-    return is_positional ? find_readers(positional_readers.var_string, filter)
-                         : find_readers(var_string_readers, node_id);
+    return is_positional ? find_or_throw(positional_readers.var_string, filter)
+                         : find_or_throw(var_string_readers, node_id);
 }
 
 auto apply_uniform_filter_result(
@@ -481,12 +490,12 @@ auto apply_uniform_filter_result(
     bitmap.set_all_bits(value);
 }
 
-template <typename RowPredicate>
+template <typename RowPredicateType>
 auto apply_row_predicate_to_selected_bits(
         filter::BitmapView<uint64_t> bitmap,
         BitmapUpdateMode mode,
         bool is_negated,
-        RowPredicate row_predicate
+        RowPredicateType row_predicate
 ) -> void {
     auto const visitor{
             [&row_predicate, is_negated](size_t row) -> ystdlib::error_handling::Result<bool> {
@@ -509,10 +518,6 @@ auto apply_basic_type_filter(
         std::vector<BaseColumnReader*> const& readers,
         BasicType operand_value
 ) -> void {
-    if (readers.empty()) {
-        apply_uniform_filter_result(bitmap, mode, is_negated, false);
-        return;
-    }
     apply_row_predicate_to_selected_bits(
             bitmap,
             mode,
@@ -537,10 +542,6 @@ auto apply_clp_string_filter(
         std::vector<ClpStringColumnReader*> const& readers,
         clp::Query const& query
 ) -> void {
-    if (readers.empty()) {
-        apply_uniform_filter_result(bitmap, mode, is_negated, false);
-        return;
-    }
     apply_row_predicate_to_selected_bits(
             bitmap,
             mode,
@@ -562,10 +563,6 @@ auto apply_var_string_filter(
         std::vector<VariableStringColumnReader*> const& readers,
         std::unordered_set<variable_dictionary_id_t> const& matching_vars
 ) -> void {
-    if (readers.empty()) {
-        apply_uniform_filter_result(bitmap, mode, is_negated, false);
-        return;
-    }
     apply_row_predicate_to_selected_bits(
             bitmap,
             mode,
@@ -786,17 +783,8 @@ auto RowFilterEvaluator::apply_filter(
         }
         case LiteralType::StringT: {
             if (auto const query{m_clp_queries->find(filter)}; m_clp_queries->end() != query) {
-                auto* const clp_query{query->second};
-                if (nullptr == clp_query) {
-                    apply_uniform_filter_result(
-                            bitmap,
-                            mode,
-                            is_negated,
-                            FilterOperation::NEQ == operation
-                    );
-                    return;
-                }
-                if (clp_query->search_string_matches_all()) {
+                auto const& clp_query{*query->second};
+                if (clp_query.search_string_matches_all()) {
                     apply_uniform_filter_result(
                             bitmap,
                             mode,
@@ -810,8 +798,8 @@ auto RowFilterEvaluator::apply_filter(
                         mode,
                         is_negated,
                         operation,
-                        find_readers(*m_clp_string_readers, node_id),
-                        *clp_query
+                        find_or_throw(*m_clp_string_readers, node_id),
+                        clp_query
                 );
                 return;
             }
@@ -827,7 +815,7 @@ auto RowFilterEvaluator::apply_filter(
                             *m_positional_readers,
                             *m_var_string_readers
                     ),
-                    *m_var_matches->at(filter)
+                    *find_or_throw(*m_var_matches, filter)
             );
             return;
         }
@@ -850,17 +838,12 @@ auto RowFilterEvaluator::apply_filter(
                 );
                 return;
             }
-            auto const reader_it{m_timestamp_readers->find(node_id)};
-            if (m_timestamp_readers->end() == reader_it) {
-                apply_uniform_filter_result(bitmap, mode, is_negated, false);
-                return;
-            }
             apply_timestamp_filter(
                     bitmap,
                     mode,
                     is_negated,
                     operation,
-                    *reader_it->second,
+                    *find_or_throw(*m_timestamp_readers, node_id),
                     operand_value
             );
             return;
@@ -1029,8 +1012,8 @@ auto ColumnScan::can_build_filter(
             if (false == is_equality_operation(operation)) {
                 return false;
             }
-            if (clp_queries.contains(filter)) {
-                return true;
+            if (auto const query{clp_queries.find(filter)}; clp_queries.end() != query) {
+                return nullptr != query->second;
             }
             auto const matching_vars{var_matches.find(filter)};
             return var_matches.end() != matching_vars && nullptr != matching_vars->second;
