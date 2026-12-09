@@ -27,11 +27,17 @@ impl Database {
     ///
     /// ## Forwarded from calls
     ///
-    /// * [`std::env::var`]'s errors, as [`ReadEnvVarError`], if either variable is unset or not
-    ///   valid Unicode.
+    /// * [`std::env::var`]'s errors, which become [`ReadEnvVarError::NotPresent`] if either
+    ///   variable isn't set, and [`ReadEnvVarError::NotUnicode`] if either variable isn't valid
+    ///   Unicode.
     pub fn from_env() -> Result<Self, ReadEnvVarError> {
+        use std::env::VarError;
+
         let read_env_var = |name: &'static str| -> Result<String, ReadEnvVarError> {
-            std::env::var(name).map_err(|source| ReadEnvVarError { name, source })
+            std::env::var(name).map_err(|error| match error {
+                VarError::NotPresent => ReadEnvVarError::NotPresent(name),
+                VarError::NotUnicode(_) => ReadEnvVarError::NotUnicode(name),
+            })
         };
         let user = read_env_var("CLP_DB_USER")?;
         let password = read_env_var("CLP_DB_PASS")?;
@@ -44,8 +50,10 @@ impl Database {
 
 /// An error returned when an environment variable can't be read.
 #[derive(Debug, thiserror::Error)]
-#[error("failed to read the `{name}` environment variable: {source}")]
-pub struct ReadEnvVarError {
-    name: &'static str,
-    source: std::env::VarError,
+pub enum ReadEnvVarError {
+    #[error("the `{0}` environment variable is not set")]
+    NotPresent(&'static str),
+
+    #[error("the `{0}` environment variable is not valid Unicode")]
+    NotUnicode(&'static str),
 }
