@@ -1,21 +1,29 @@
-//! The implementations of [`DatasetLookup`] and [`DatasetManagement`].
+//! The implementations of [`DatasetLookup`], [`DatasetManagement`], and [`DatasetLocking`].
 
+use std::borrow::Borrow;
 use std::collections::HashMap;
+use std::collections::HashSet;
 use std::num::NonZeroU32;
 
 use async_trait::async_trait;
+use clp_rust_utils::clp_config::package::config::MetadataTables;
 use clp_rust_utils::dataset::DatasetConfig;
 use clp_rust_utils::dataset::DatasetId;
 use clp_rust_utils::dataset::DatasetName;
 use sqlx::MySql;
+use sqlx::MySqlConnection;
+use sqlx::QueryBuilder;
 
 use crate::SelectList;
 use crate::client::ClpDbConnection;
 use crate::client::ClpDbHandle;
 use crate::client::ClpDbHandleParts;
+use crate::client::ClpDbTransaction;
 use crate::error::Error;
+use crate::operations::DatasetLocking;
 use crate::operations::DatasetLookup;
 use crate::operations::DatasetManagement;
+use crate::operations::MAX_BATCH_SIZE;
 use crate::types::Dataset;
 use crate::types::NewDataset;
 
@@ -55,32 +63,8 @@ impl<HandleType: ClpDbHandle> DatasetLookup for HandleType {
         &mut self,
         names: &[DatasetName],
     ) -> Result<HashMap<DatasetName, DatasetId>, Error> {
-        use sqlx::QueryBuilder;
-
-        use crate::operations::MAX_BATCH_SIZE;
-
         let ClpDbHandleParts { tables, connection } = self.parts();
-        let mut ids = HashMap::new();
-        for batch in names.chunks(MAX_BATCH_SIZE) {
-            let mut query_builder = QueryBuilder::<MySql>::new(format!(
-                "SELECT {} FROM `{}` WHERE `is_deleted` = FALSE AND `name` IN (",
-                DatasetIdAndNameRow::SELECT_LIST,
-                tables.datasets()
-            ));
-            let mut separated_names = query_builder.separated(", ");
-            for name in batch {
-                separated_names.push_bind(name);
-            }
-            query_builder.push(")");
-            let rows = query_builder
-                .build_query_as::<DatasetIdAndNameRow>()
-                .fetch_all(&mut *connection)
-                .await?;
-            for row in rows {
-                ids.insert(dataset_name(row.name)?, row.id);
-            }
-        }
-        Ok(ids)
+        get_dataset_ids_by_names(tables, connection, names).await
     }
 }
 
@@ -147,6 +131,75 @@ impl DatasetManagement for ClpDbConnection<'_> {
         let result = sqlx::query(&query).bind(name).execute(connection).await?;
         if result.rows_affected() == 0 {
             return Err(Error::DatasetNotFound);
+        }
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl DatasetLocking for ClpDbTransaction<'_> {
+    async fn lock_datasets_by_names(
+        &mut self,
+        names: &[DatasetName],
+    ) -> Result<HashMap<DatasetName, DatasetId>, Error> {
+        let ClpDbHandleParts { tables, connection } = self.parts();
+        let mut unique_names: Vec<&DatasetName> = names.iter().collect();
+        unique_names.sort_unstable_by_key(|name| name.as_str());
+        unique_names.dedup();
+
+        // Resolved without a lock: under `REPEATABLE READ`, a locking read of a name that matches
+        // no row locks the gap around it in `dataset_name`, which blocks inserting any dataset
+        // whose name falls in the gap until the transaction ends.
+        let mut ids = get_dataset_ids_by_names(tables, connection, &unique_names).await?;
+        let mut sorted_ids: Vec<DatasetId> = ids.values().copied().collect();
+        sorted_ids.sort_unstable();
+
+        let mut locked_ids = HashSet::with_capacity(sorted_ids.len());
+        for batch in sorted_ids.chunks(MAX_BATCH_SIZE) {
+            // Shared locks block `mark_dataset_deleted` but not each other. Every ID is an existing
+            // row's primary key, so the read takes record locks only; forcing the primary key keeps
+            // the optimizer from scanning the table instead, which would next-key-lock every row
+            // and the gap after the last. Locking in ascending ID order, across batches too, keeps
+            // concurrent lockers and deletions from deadlocking. A locking read sees the latest
+            // committed row, so `is_deleted` drops a dataset marked as deleted since the unlocked
+            // read.
+            let mut query_builder = QueryBuilder::<MySql>::new(format!(
+                "SELECT `id` FROM `{}` FORCE INDEX (PRIMARY) WHERE `is_deleted` = FALSE AND `id` \
+                 IN (",
+                tables.datasets()
+            ));
+            let mut separated_ids = query_builder.separated(", ");
+            for id in batch {
+                separated_ids.push_bind(*id);
+            }
+            query_builder.push(") ORDER BY `id` LOCK IN SHARE MODE");
+            locked_ids.extend(
+                query_builder
+                    .build_query_scalar::<DatasetId>()
+                    .fetch_all(&mut *connection)
+                    .await?,
+            );
+        }
+        ids.retain(|_, id| locked_ids.contains(id));
+        Ok(ids)
+    }
+
+    async fn lock_dataset(&mut self, id: DatasetId) -> Result<(), Error> {
+        let ClpDbHandleParts { tables, connection } = self.parts();
+        // A shared lock on the row blocks `mark_dataset_deleted` until the transaction ends, but
+        // not other shared lockers. `LOCK IN SHARE MODE` rather than `FOR SHARE`, which MariaDB
+        // doesn't accept.
+        let query = format!(
+            "SELECT `is_deleted` FROM `{}` WHERE `id` = ? LOCK IN SHARE MODE",
+            tables.datasets()
+        );
+        let is_deleted = sqlx::query_scalar::<_, bool>(&query)
+            .bind(id)
+            .fetch_optional(connection)
+            .await?
+            .ok_or(Error::DatasetNotFound)?;
+        if is_deleted {
+            return Err(Error::DatasetDeleted);
         }
         Ok(())
     }
@@ -239,6 +292,52 @@ struct ZeroRetentionPeriodError;
 #[error("the new dataset's ID {raw_id} doesn't fit a `DatasetId`")]
 struct DatasetIdOverflowError {
     raw_id: u64,
+}
+
+/// Resolves dataset names to the IDs of the live datasets, in batches of [`MAX_BATCH_SIZE`] names.
+/// It takes no locks.
+///
+/// # Type Parameters
+///
+/// * `NameType` - The type of the names, owned or borrowed.
+///
+/// # Returns
+///
+/// The IDs of the live datasets among `names`, keyed by name, on success. Names that don't resolve
+/// are absent.
+///
+/// # Errors
+///
+/// ## Forwarded from calls
+///
+/// * [`sqlx::query::QueryAs::fetch_all`]'s errors.
+/// * [`dataset_name`]'s errors.
+async fn get_dataset_ids_by_names<NameType: Borrow<DatasetName> + Sync>(
+    tables: &MetadataTables,
+    connection: &mut MySqlConnection,
+    names: &[NameType],
+) -> Result<HashMap<DatasetName, DatasetId>, Error> {
+    let mut ids = HashMap::new();
+    for batch in names.chunks(MAX_BATCH_SIZE) {
+        let mut query_builder = QueryBuilder::<MySql>::new(format!(
+            "SELECT {} FROM `{}` WHERE `is_deleted` = FALSE AND `name` IN (",
+            DatasetIdAndNameRow::SELECT_LIST,
+            tables.datasets()
+        ));
+        let mut separated_names = query_builder.separated(", ");
+        for name in batch {
+            separated_names.push_bind(name.borrow());
+        }
+        query_builder.push(")");
+        let rows = query_builder
+            .build_query_as::<DatasetIdAndNameRow>()
+            .fetch_all(&mut *connection)
+            .await?;
+        for row in rows {
+            ids.insert(dataset_name(row.name)?, row.id);
+        }
+    }
+    Ok(ids)
 }
 
 /// Validates a stored dataset name.

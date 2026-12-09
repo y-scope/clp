@@ -142,6 +142,7 @@ pub trait DatasetLocking {
     ///
     /// ## Returned directly
     ///
+    /// * [`Error::CorruptedDbState`] if a stored dataset name fails validation.
     /// * [`Error::Sqlx`] if a statement fails or a row can't be decoded.
     async fn lock_datasets_by_names(
         &mut self,
