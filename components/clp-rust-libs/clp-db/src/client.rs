@@ -61,9 +61,12 @@ impl ClpDbClient {
         credentials: &DatabaseCredentials,
         max_connections: NonZeroU32,
     ) -> Result<Self, clp_rust_utils::Error> {
-        use clp_rust_utils::database::mysql::create_clp_db_mysql_pool;
-
-        let pool = create_clp_db_mysql_pool(config, credentials, max_connections.get()).await?;
+        let pool = clp_rust_utils::database::mysql::create_clp_db_mysql_pool(
+            config,
+            credentials,
+            max_connections.get(),
+        )
+        .await?;
         Ok(Self::new(pool, config))
     }
 
