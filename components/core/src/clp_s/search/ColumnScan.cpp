@@ -50,35 +50,6 @@ enum class BitmapUpdateMode : uint8_t {
 };
 
 /**
- * Throws if the given result holds an error.
- *
- * @param result
- * @throws ColumnScan::OperationFailed if `result` holds an error.
- */
-auto throw_on_error(ystdlib::error_handling::Result<void> result) -> void {
-    if (result.has_error()) {
-        throw ColumnScan::OperationFailed(ErrorCodeFailure, __FILENAME__, __LINE__);
-    }
-}
-
-/**
- * Unwraps the value held by the given result.
- *
- * @tparam ValueType
- * @param result
- * @return The value held by `result` on success.
- * @throws ColumnScan::OperationFailed if `result` holds an error.
- */
-template <typename ValueType>
-[[nodiscard]] auto get_value_or_throw(ystdlib::error_handling::Result<ValueType> result)
-        -> ValueType {
-    if (result.has_error()) {
-        throw ColumnScan::OperationFailed(ErrorCodeFailure, __FILENAME__, __LINE__);
-    }
-    return std::move(result.value());
-}
-
-/**
  * Compares a value against an operand using the given filter operation.
  *
  * @param operation Comparison operation to apply.
@@ -506,7 +477,9 @@ auto apply_row_predicate_to_selected_bits(
             BitmapUpdateMode::Intersect == mode ? bitmap.visit_set_bits(visitor)
                                                 : bitmap.visit_unset_bits(visitor)
     };
-    throw_on_error(result);
+    if (result.has_error()) {
+        throw ColumnScan::OperationFailed(ErrorCodeFailure, __FILENAME__, __LINE__);
+    }
 }
 
 template <typename BasicType>
@@ -652,13 +625,19 @@ auto RowFilterEvaluator::narrow_or_extend_bitmap_for_node(
         // that were undecided on entry.
         auto scratch{get_scratch_bitmap(scratch_depth)};
         scratch.set_all_bits(false);
-        throw_on_error(scratch.bitwise_or(bitmap));
+        if (scratch.bitwise_or(bitmap).has_error()) {
+            throw ColumnScan::OperationFailed(ErrorCodeFailure, __FILENAME__, __LINE__);
+        }
         scratch.invert();
         narrow_or_extend_bitmap_for_node(node, negate, scratch, node_mode, scratch_depth + 1);
         if (BitmapUpdateMode::Union == mode) {
-            throw_on_error(bitmap.bitwise_or(scratch));
+            if (bitmap.bitwise_or(scratch).has_error()) {
+                throw ColumnScan::OperationFailed(ErrorCodeFailure, __FILENAME__, __LINE__);
+            }
         } else {
-            throw_on_error(bitmap.bitwise_and(scratch));
+            if (bitmap.bitwise_and(scratch).has_error()) {
+                throw ColumnScan::OperationFailed(ErrorCodeFailure, __FILENAME__, __LINE__);
+            }
         }
         return;
     }
@@ -865,7 +844,10 @@ auto RowFilterEvaluator::get_scratch_bitmap(size_t depth) -> filter::BitmapView<
             std::span<uint64_t>{storage.data(), storage.size()},
             m_num_bits
     )};
-    return get_value_or_throw(view_result);
+    if (view_result.has_error()) {
+        throw ColumnScan::OperationFailed(ErrorCodeFailure, __FILENAME__, __LINE__);
+    }
+    return std::move(view_result.value());
 }
 }  // namespace
 
