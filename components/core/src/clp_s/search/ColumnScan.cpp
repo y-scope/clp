@@ -7,7 +7,6 @@
 #include <optional>
 #include <span>
 #include <string>
-#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -630,43 +629,25 @@ auto RowFilterEvaluator::narrow_or_extend_bitmap_for_node(
         }
         scratch.invert();
         narrow_or_extend_bitmap_for_node(node, negate, scratch, node_mode, scratch_depth + 1);
-        if (BitmapUpdateMode::Union == mode) {
-            if (bitmap.bitwise_or(scratch).has_error()) {
-                throw ColumnScan::OperationFailed(ErrorCodeFailure, __FILENAME__, __LINE__);
-            }
-        } else {
-            if (bitmap.bitwise_and(scratch).has_error()) {
-                throw ColumnScan::OperationFailed(ErrorCodeFailure, __FILENAME__, __LINE__);
-            }
+        if (BitmapUpdateMode::Union == mode && bitmap.bitwise_or(scratch).has_error()) {
+            throw ColumnScan::OperationFailed(ErrorCodeFailure, __FILENAME__, __LINE__);
+        }
+        if (BitmapUpdateMode::Intersect  == mode && bitmap.bitwise_and(scratch).has_error()) {
+            throw ColumnScan::OperationFailed(ErrorCodeFailure, __FILENAME__, __LINE__);
         }
         return;
     }
 
     auto const& operands{node->get_op_list()};
-    if (is_effective_and) {
-        for (auto const& operand : operands) {
-            if (bitmap.are_all_bits_unset()) {
-                break;
-            }
-            narrow_or_extend_bitmap_for_node(
-                    dynamic_cast<ast::Expression*>(operand.get()),
-                    effective_inversion,
-                    bitmap,
-                    BitmapUpdateMode::Intersect,
-                    scratch_depth
-            );
-        }
-        return;
-    }
     for (auto const& operand : operands) {
-        if (bitmap.are_all_bits_set()) {
+        if (is_effective_and ? bitmap.are_all_bits_unset() : bitmap.are_all_bits_set()) {
             break;
         }
         narrow_or_extend_bitmap_for_node(
                 dynamic_cast<ast::Expression*>(operand.get()),
                 effective_inversion,
                 bitmap,
-                BitmapUpdateMode::Union,
+                is_effective_and ? BitmapUpdateMode::Intersect : BitmapUpdateMode::Union,
                 scratch_depth
         );
     }
@@ -847,7 +828,7 @@ auto RowFilterEvaluator::get_scratch_bitmap(size_t depth) -> filter::BitmapView<
     if (view_result.has_error()) {
         throw ColumnScan::OperationFailed(ErrorCodeFailure, __FILENAME__, __LINE__);
     }
-    return std::move(view_result.value());
+    return view_result.value();
 }
 }  // namespace
 
