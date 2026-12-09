@@ -1,5 +1,6 @@
 //! The CLP database client and the connection and transaction handles it hands out.
 
+use std::num::NonZeroU32;
 use std::sync::Arc;
 
 use clp_rust_utils::clp_config::package::config::Database as DatabaseConfig;
@@ -58,11 +59,11 @@ impl ClpDbClient {
     pub async fn connect(
         config: &DatabaseConfig,
         credentials: &DatabaseCredentials,
-        max_connections: u32,
+        max_connections: NonZeroU32,
     ) -> Result<Self, clp_rust_utils::Error> {
         use clp_rust_utils::database::mysql::create_clp_db_mysql_pool;
 
-        let pool = create_clp_db_mysql_pool(config, credentials, max_connections).await?;
+        let pool = create_clp_db_mysql_pool(config, credentials, max_connections.get()).await?;
         Ok(Self::new(pool, config))
     }
 

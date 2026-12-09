@@ -1,3 +1,5 @@
+//! The CLP package's credentials.
+
 use secrecy::SecretString;
 use serde::Deserialize;
 
