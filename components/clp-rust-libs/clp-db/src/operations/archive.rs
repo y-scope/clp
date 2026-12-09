@@ -10,8 +10,8 @@ use clp_rust_utils::job_config::CompressionJobId;
 use clp_rust_utils::job_config::TimeRange;
 
 use crate::error::Error;
-use crate::types::ArchiveForQuery;
 use crate::types::ArchiveForView;
+use crate::types::ArchiveToQuery;
 use crate::types::NewArchive;
 
 /// Operations that view archive metadata. They skip the archives of datasets marked as deleted.
@@ -28,8 +28,8 @@ pub trait ArchiveLookup {
     /// # Returns
     ///
     /// The archives of the live dataset that overlap `time_range` and whose end timestamp is at or
-    /// after `retention_cutoff_millisecs` (no bound if `None`), ordered by descending end
-    /// timestamp, on success. Archives without timestamps pass the retention bound and come last.
+    /// after `retention_cutoff_millisecs` (no bound if `None`), on success. Archives without
+    /// timestamps pass the retention bound.
     ///
     /// # Errors
     ///
@@ -43,7 +43,7 @@ pub trait ArchiveLookup {
         dataset_id: DatasetId,
         time_range: &TimeRange,
         retention_cutoff_millisecs: Option<i64>,
-    ) -> Result<Vec<ArchiveForQuery>, Error>;
+    ) -> Result<Vec<ArchiveToQuery>, Error>;
 
     /// # Parameters
     ///
