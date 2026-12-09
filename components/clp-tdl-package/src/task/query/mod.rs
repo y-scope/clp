@@ -109,10 +109,8 @@ pub(crate) fn count_timeline_task(
 pub(crate) fn publish_hits_task(ctx: TaskContext) -> Result<(), TdlError> {
     let outputs = ctx.get_task_graph_outputs()?;
     let query_job_id = top_n::decode_query_job_id(outputs.as_deref())?;
+    let results_cache = &crate::common::spider_task_executor_config().results_cache;
     crate::common::runtime()
-        .block_on(top_n::publish_hits(
-            query_job_id,
-            crate::common::spider_task_executor_config(),
-        ))
+        .block_on(top_n::publish_hits(query_job_id, results_cache))
         .map_err(|error| TdlError::ExecutionError(format!("{error:#}")))
 }

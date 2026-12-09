@@ -2,13 +2,8 @@
 
 use anyhow::Context;
 use clp_rust_utils::clp_config::package::config::ResultsCache;
-use clp_rust_utils::clp_config::package::config::SpiderTaskExecutorConfig;
-use clp_rust_utils::database::mysql::create_clp_db_mysql_pool;
-use clp_rust_utils::job_config::QUERY_JOBS_TABLE_NAME;
 use clp_rust_utils::job_config::QueryJobId;
-use clp_rust_utils::job_config::QueryJobStatus;
 use clp_rust_utils::search_results::HITS_READY_MARKER_ID;
-use const_format::formatcp;
 use mongodb::Client;
 use mongodb::Collection;
 use mongodb::bson::Document;
@@ -20,7 +15,6 @@ use spider_core::types::io::TaskOutput;
 use spider_tdl::TdlError;
 
 use crate::task::query::results_cache::parse_results_cache_uri;
-use crate::task::utils::db_credentials_from_env;
 
 /// # Returns
 ///
@@ -47,45 +41,25 @@ pub(super) fn decode_query_job_id(outputs: Option<&[TaskOutput]>) -> Result<Quer
     rmp_serde::from_slice(output).map_err(|error| TdlError::DeserializationError(error.to_string()))
 }
 
-/// Marks the search hits ready if the query is still running.
+/// Marks the completed search hits ready in the results cache.
 ///
 /// # Errors
 ///
 /// ## Forwarded from calls
 ///
-/// * [`db_credentials_from_env`]'s errors.
-/// * [`create_clp_db_mysql_pool`]'s errors.
-/// * [`sqlx::Pool::begin`]'s errors.
-/// * [`sqlx::query::QueryScalar::fetch_one`]'s errors.
 /// * [`hits_collection`]'s errors.
 /// * [`Collection::replace_one`]'s errors.
-/// * [`sqlx::Transaction::commit`]'s errors.
 pub(super) async fn publish_hits(
     query_job_id: QueryJobId,
-    config: &SpiderTaskExecutorConfig,
+    results_cache: &ResultsCache,
 ) -> anyhow::Result<()> {
-    const QUERY: &str =
-        formatcp!("SELECT status FROM `{QUERY_JOBS_TABLE_NAME}` WHERE id = ? FOR UPDATE");
-
-    let pool = create_clp_db_mysql_pool(&config.database, &db_credentials_from_env()?, 1)
+    let collection = hits_collection(query_job_id, results_cache).await?;
+    let marker = doc! { "_id": HITS_READY_MARKER_ID };
+    collection
+        .replace_one(marker.clone(), marker)
+        .upsert(true)
         .await
-        .context("failed to create the CLP DB connection pool")?;
-    let mut transaction = pool.begin().await?;
-    let status: QueryJobStatus = sqlx::query_scalar(QUERY)
-        .bind(query_job_id)
-        .fetch_one(&mut *transaction)
-        .await
-        .with_context(|| format!("failed to lock CLP query job {query_job_id}"))?;
-    if status == QueryJobStatus::Running {
-        let collection = hits_collection(query_job_id, &config.results_cache).await?;
-        let marker = doc! { "_id": HITS_READY_MARKER_ID };
-        collection
-            .replace_one(marker.clone(), marker)
-            .upsert(true)
-            .await
-            .with_context(|| format!("failed to publish hits for CLP query job {query_job_id}"))?;
-    }
-    transaction.commit().await?;
+        .with_context(|| format!("failed to publish hits for CLP query job {query_job_id}"))?;
     Ok(())
 }
 
