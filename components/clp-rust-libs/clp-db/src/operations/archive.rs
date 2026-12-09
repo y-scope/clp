@@ -35,6 +35,8 @@ pub trait ArchiveLookup {
     ///
     /// ## Returned directly
     ///
+    /// * [`Error::CorruptedDbState`] if a selected archive's stored begin timestamp is after its
+    ///   end timestamp.
     /// * [`Error::Sqlx`] if a statement fails or a row can't be decoded.
     async fn find_archives_for_query(
         &mut self,
@@ -58,6 +60,9 @@ pub trait ArchiveLookup {
     ///
     /// ## Returned directly
     ///
+    /// * [`Error::CorruptedDbState`] if a selected archive's stored begin timestamp is after its
+    ///   end timestamp. Such an archive is selected only if its begin timestamp is also at or
+    ///   before `time_range`'s end.
     /// * [`Error::Sqlx`] if a statement fails or a row can't be decoded.
     async fn find_archives_by_time_range(
         &mut self,
@@ -80,6 +85,8 @@ pub trait ArchiveLookup {
     ///
     /// ## Returned directly
     ///
+    /// * [`Error::CorruptedDbState`] if a selected archive's stored begin timestamp is after its
+    ///   end timestamp.
     /// * [`Error::Sqlx`] if a statement fails or a row can't be decoded.
     async fn find_archives_by_ids(
         &mut self,
