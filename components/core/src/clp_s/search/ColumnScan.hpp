@@ -87,8 +87,7 @@ public:
     ) -> std::optional<ColumnScan>;
 
     // Constructors
-    // Default move constructor. Moving the storage transfers its heap buffer without relocating
-    // it, so the `BitmapView` moved alongside it keeps pointing at the same buffer.
+    // Default move constructor.
     ColumnScan(ColumnScan&&) = default;
 
     // Delete copy constructor
@@ -154,8 +153,6 @@ private:
               m_matches{matches} {}
 
     // Variables
-    // The storage is kept alive alongside a `BitmapView` over it, and must be declared first so
-    // that it outlives the view.
     ystdlib::containers::Array<uint64_t> m_storage;
     filter::BitmapView<uint64_t> m_matches;
 };
