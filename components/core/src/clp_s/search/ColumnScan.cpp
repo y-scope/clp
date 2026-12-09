@@ -632,7 +632,7 @@ auto RowFilterEvaluator::narrow_or_extend_bitmap_for_node(
         if (BitmapUpdateMode::Union == mode && bitmap.bitwise_or(scratch).has_error()) {
             throw ColumnScan::OperationFailed(ErrorCodeFailure, __FILENAME__, __LINE__);
         }
-        if (BitmapUpdateMode::Intersect  == mode && bitmap.bitwise_and(scratch).has_error()) {
+        if (BitmapUpdateMode::Intersect == mode && bitmap.bitwise_and(scratch).has_error()) {
             throw ColumnScan::OperationFailed(ErrorCodeFailure, __FILENAME__, __LINE__);
         }
         return;
