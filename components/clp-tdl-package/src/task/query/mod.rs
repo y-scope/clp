@@ -15,6 +15,7 @@ mod commit;
 mod extract;
 mod results_cache;
 mod search;
+mod top_n;
 
 #[task(name = "query::clp_s_search")]
 pub(crate) fn clp_s_search_task(
@@ -67,6 +68,50 @@ pub(crate) fn commit_timeline_task(ctx: TaskContext) -> Result<(), TdlError> {
     crate::common::runtime()
         .block_on(commit::commit_timeline_results(
             ctx.job_id(),
+            crate::common::spider_task_executor_config(),
+        ))
+        .map_err(|error| TdlError::ExecutionError(format!("{error:#}")))
+}
+
+#[task(name = "query::count_timeline")]
+pub(crate) fn count_timeline_task(
+    ctx: TaskContext,
+    query_job_id: QueryJobId,
+    query: SearchQuery,
+    dataset: DatasetName,
+    archive_uuid: ArchiveUuid,
+    output: QueryOutput,
+) -> Result<(), TdlError> {
+    search::count_timeline(
+        crate::common::spider_task_executor_config(),
+        query_job_id,
+        &query,
+        archive_uuid,
+        &dataset,
+        &output,
+    )
+    .inspect_err(|error| {
+        tracing::error!(
+            job_id = % ctx.job_id(),
+            task_id = % ctx.task_id(),
+            task_instance_id = ctx.task_instance_id(),
+            query_job_id,
+            dataset = % dataset,
+            archive_uuid = % archive_uuid,
+            error = ? error,
+            "CLP archive count task failed."
+        );
+    })
+    .map_err(|error| TdlError::ExecutionError(format!("{error:#}")))
+}
+
+#[task(name = "query::publish_hits")]
+pub(crate) fn publish_hits_task(ctx: TaskContext) -> Result<(), TdlError> {
+    let outputs = ctx.get_task_graph_outputs()?;
+    let query_job_id = top_n::decode_query_job_id(outputs.as_deref())?;
+    crate::common::runtime()
+        .block_on(top_n::publish_hits(
+            query_job_id,
             crate::common::spider_task_executor_config(),
         ))
         .map_err(|error| TdlError::ExecutionError(format!("{error:#}")))
