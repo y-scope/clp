@@ -42,8 +42,6 @@ use crate::task::utils::db_credentials_from_env;
 ///
 /// * The looked-up query job ID, an [`Option`] whose `None` becomes an error if no query job is
 ///   associated with `spider_job_id`.
-/// * The results-cache URI's default database, an [`Option`] that [`parse_results_cache_uri`] has
-///   already checked is `Some`, so it adds no error.
 pub(super) async fn commit_timeline_results(
     spider_job_id: JobId,
     config: &SpiderTaskExecutorConfig,
@@ -68,20 +66,16 @@ pub(super) async fn commit_timeline_results(
     let collection_name = timeline::collection_name(query_job_id);
     let started = Instant::now();
     tracing::info!(query_job_id, "Started timeline commit.");
-    let mut options = parse_results_cache_uri(config.results_cache.uri().as_str()).await?;
+    let (mut options, database_name) = parse_results_cache_uri(config.results_cache.uri().as_str())
+        .await?
+        .into_parts();
     options.selection_criteria = Some(SelectionCriteria::ReadPreference(ReadPreference::Primary));
     // A majority read can omit acknowledged w=1 archive buckets even on the primary.
     options.read_concern = Some(ReadConcern::local());
     options.app_name = Some("clp-timeline-commit".to_owned());
-    // yscope-linter: allow(errors-doc-opaque): `.context(..)` is on the `Option` of the default
-    // database, which `parse_results_cache_uri` already checked is `Some`, so it can't fail
-    let database = options
-        .default_database
-        .clone()
-        .context("results-cache URI must name a database")?;
     let client = Client::with_options(options)?;
     let collection = client
-        .database(&database)
+        .database(&database_name)
         .collection(collection_name.as_str());
     publish_timeline_buckets(&collection).await?;
     tracing::info!(

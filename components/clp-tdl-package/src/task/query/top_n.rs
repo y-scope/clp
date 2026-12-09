@@ -104,13 +104,14 @@ async fn hits_collection(
     query_job_id: QueryJobId,
     results_cache: &ResultsCache,
 ) -> anyhow::Result<Collection<Document>> {
-    let mut options = parse_results_cache_uri(results_cache.uri().as_str()).await?;
+    let (mut options, database_name) = parse_results_cache_uri(results_cache.uri().as_str())
+        .await?
+        .into_parts();
     options.read_concern = Some(ReadConcern::local());
     options.selection_criteria = Some(SelectionCriteria::ReadPreference(ReadPreference::Primary));
     let client = Client::with_options(options)?;
     Ok(client
-        .default_database()
-        .expect("validated results-cache URI must specify a database")
+        .database(&database_name)
         .collection(&query_job_id.to_string()))
 }
 
