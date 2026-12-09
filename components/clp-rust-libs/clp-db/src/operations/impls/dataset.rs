@@ -354,14 +354,14 @@ mod tests {
             assert!(
                 matches!(
                     &result,
-                    Err(Error::DatasetConfigMismatch { existing })
-                        if *existing
+                    Err(Error::DatasetConfigMismatch { existing: stored })
+                        if *stored
                             == DatasetConfig {
                                 archive_storage_path: EXISTING_ARCHIVE_STORAGE_PATH.to_owned(),
                                 retention_period_minutes: EXISTING_RETENTION_PERIOD_MINUTES,
                             }
                 ),
-                "unexpected result: {result:?}"
+                "unexpected result for requested {requested:?}: {result:?}"
             );
         }
     }
