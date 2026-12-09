@@ -855,7 +855,7 @@ auto ColumnScan::try_create(
     auto const num_words{
             (num_messages / cNumBitsPerWord) + (0 == num_messages % cNumBitsPerWord ? 0 : 1)
     };
-    // Intentionally avoiding the Array initialization list constructor that would be invoked by {}
+    // Intentionally avoiding the Array initialization-list constructor that would be invoked by {}
     // here.
     auto storage{ystdlib::containers::Array<uint64_t>(num_words)};
     auto const view_result{filter::BitmapView<uint64_t>::create(
