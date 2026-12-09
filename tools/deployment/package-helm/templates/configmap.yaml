@@ -149,10 +149,10 @@ data:
     {{- end }}{{/* with .Values.global.logsInput */}}
     {{- with .Values.clpConfig.log_ingestor }}
     log_ingestor:
-      database_connection_pool_size: {{ .database_connection_pool_size | int }}
       host: "localhost"
       logging_level: {{ .logging_level | quote }}
       port: 3002
+      database_connection_pool_size: {{ .database_connection_pool_size | int }}
     {{- else }}
     log_ingestor: null
     {{- end }}
