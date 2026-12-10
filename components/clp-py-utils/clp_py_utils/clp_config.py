@@ -780,6 +780,7 @@ class LogIngestor(BaseModel):
     host: DomainStr = "localhost"
     port: Port = DEFAULT_PORT
     logging_level: LoggingLevelRust = "INFO"
+    database_connection_pool_size: PositiveInt = 10
 
     def transform_for_container(self) -> None:
         self.host = LOG_INGESTOR_COMPONENT_NAME
