@@ -19,6 +19,7 @@
 
 #include <clp_s/ArchiveReader.hpp>
 #include <clp_s/Defs.hpp>
+#include <clp_s/SchemaTree.hpp>
 #include <clpp/Defs.hpp>
 #include <clpp/Interpretation.hpp>
 #include <clpp/ParsingSpec.hpp>
@@ -51,11 +52,18 @@ ClppMatcher::ClppMatcher(ArchiveReader* archive_reader, bool case_sensitive)
     }
 
     m_structurized_texts_per_log_shape.resize(log_shape_dict->get_entries().size());
-    for (auto const& [schema_id, schema] : *m_archive_reader->get_schema_map()) {
+    auto const& schemas{*m_archive_reader->get_schema_map()};
+    if (false == schemas.empty()) {
+        if (schemas.begin()->first < 0) {
+            throw std::runtime_error{"ClppMatcher found a negative schema ID"};
+        }
+        m_leaf_node_ids.resize(static_cast<size_t>(schemas.rbegin()->first) + 1);
+    }
+    for (auto const& [schema_id, schema] : schemas) {
         std::unordered_map<mpt_node_id_t, size_t> next_occurrence_idx;
-        for (auto const& [structurized_text_id, log_shape_id] :
-             schema.get_view().find_structurized_texts())
-        {
+        for (auto const& structurized_text : schema.get_view().find_structurized_texts()) {
+            auto const structurized_text_id{structurized_text.node_id.value()};
+            auto const log_shape_id{structurized_text.log_shape_id.value()};
             if (log_shape_id >= m_structurized_texts_per_log_shape.size()) {
                 throw std::runtime_error{
                         "ClppMatcher found a schema referencing an unknown log shape ID"
@@ -69,8 +77,52 @@ ClppMatcher::ClppMatcher(ArchiveReader* archive_reader, bool case_sensitive)
                                     .occurrence_idx = next_occurrence_idx[structurized_text_id]++
                             }
                     );
+
+            // Matches the column order `ArchiveReader::append_unordered_reader_columns` creates.
+            auto& optional_occurrences_by_text_id{
+                    m_leaf_node_ids.at(static_cast<size_t>(schema_id))
+            };
+            if (false == optional_occurrences_by_text_id.has_value()) {
+                optional_occurrences_by_text_id.emplace();
+            }
+            auto& leaf_node_ids{optional_occurrences_by_text_id->try_emplace(structurized_text_id)
+                                        .first->second.emplace_back()};
+            structurized_text.sub_schema.for_each_node_id([&](mpt_node_id_t const node_id) -> void {
+                if (unordered_node_type_consumes_column(
+                            m_archive_reader->get_schema_tree()->get_node(node_id).get_type()
+                    ))
+                {
+                    leaf_node_ids.push_back(node_id);
+                }
+            });
         }
     }
+}
+
+auto ClppMatcher::find_leaf_node_id(
+        int32_t schema_id,
+        mpt_node_id_t structurized_text_id,
+        size_t occurrence_idx,
+        size_t leaf_position
+) const -> std::optional<mpt_node_id_t> {
+    if (schema_id < 0 || static_cast<size_t>(schema_id) >= m_leaf_node_ids.size()) {
+        return std::nullopt;
+    }
+    auto const& optional_occurrences_by_text_id{m_leaf_node_ids.at(static_cast<size_t>(schema_id))};
+    if (false == optional_occurrences_by_text_id.has_value()) {
+        return std::nullopt;
+    }
+    auto const occurrences_it{optional_occurrences_by_text_id->find(structurized_text_id)};
+    if (optional_occurrences_by_text_id->end() == occurrences_it
+        || occurrence_idx >= occurrences_it->second.size())
+    {
+        return std::nullopt;
+    }
+    auto const& leaf_node_ids{occurrences_it->second.at(occurrence_idx)};
+    if (leaf_position >= leaf_node_ids.size()) {
+        return std::nullopt;
+    }
+    return leaf_node_ids.at(leaf_position);
 }
 
 auto ClppMatcher::get_occurrences(

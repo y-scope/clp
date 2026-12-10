@@ -113,11 +113,11 @@ public:
      *
      * A schema may contain several sibling `StructurizedText` objects when a log event has
      * multiple unstructured text fields.
-     * @return A pair of the `StructurizedText` node ID and its log shape ID for each
-     * StructurizedText object, in document order.
+     * @return Every StructurizedText object in document order, decoded as an `UnorderedObject`
+     * whose `node_id` and `log_shape_id` are both set. Each object's `sub_schema` views this view's
+     * underlying entries, so it is only valid while they are.
      */
-    [[nodiscard]] auto find_structurized_texts() const
-            -> std::vector<std::pair<mpt_node_id_t, clpp::log_shape_id_t>>;
+    [[nodiscard]] auto find_structurized_texts() const -> std::vector<UnorderedObject>;
 
 private:
     // Static constants
@@ -262,19 +262,19 @@ auto SchemaView::any_node_id(Predicate const& predicate) const -> bool {
     return false;
 }
 
-inline auto SchemaView::find_structurized_texts() const
-        -> std::vector<std::pair<mpt_node_id_t, clpp::log_shape_id_t>> {
-    std::vector<std::pair<mpt_node_id_t, clpp::log_shape_id_t>> texts;
+inline auto SchemaView::find_structurized_texts() const -> std::vector<UnorderedObject> {
+    std::vector<UnorderedObject> texts;
     for (size_t i{0}; i < m_schema.size(); ++i) {
-        auto const obj{decode_unordered_object(i)};
+        auto obj{decode_unordered_object(i)};
         if (false == obj.has_value()) {
             continue;
         }
         if (NodeType::StructurizedText == obj->type) {
+            auto const length{obj->length};
             if (obj->node_id.has_value() && obj->log_shape_id.has_value()) {
-                texts.emplace_back(obj->node_id.value(), obj->log_shape_id.value());
+                texts.emplace_back(std::move(obj.value()));
             }
-            i += obj->length;
+            i += length;
             continue;
         }
         i += UnorderedObject::get_num_metadata_entries(obj->type);
