@@ -185,12 +185,6 @@ pub(super) fn count_timeline(
     else {
         anyhow::bail!("the clp-s count task requires count-by-time aggregation");
     };
-    tracing::info!(
-        query_job_id,
-        dataset = % dataset,
-        archive_uuid = % archive_uuid,
-        "Counting archive timeline."
-    );
 
     let home = clp_home();
     let archive_descriptor =
