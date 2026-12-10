@@ -1,7 +1,7 @@
 //! `db-table-creator`: creates the shared metadata tables of the CLP database, and the `default`
 //! dataset with the package-wide defaults, if they don't exist yet.
 
-use std::env::var_os;
+use std::env::var;
 use std::num::NonZeroU32;
 use std::path::Path;
 use std::path::PathBuf;
@@ -95,7 +95,7 @@ async fn run(config: &Config) -> anyhow::Result<Option<anyhow::Result<()>>> {
 /// ## Forwarded from calls
 ///
 /// * [`DatabaseCredentials::from_env`]'s errors.
-/// * [`std::env::var_os`]'s errors, which stand for its `None` case: `CLP_HOME` isn't set.
+/// * [`std::env::var`]'s errors, which mean that `CLP_HOME` isn't set or isn't valid Unicode.
 /// * [`ClpDbClient::connect`]'s errors.
 /// * [`ClpDbClient::create_tables`]'s errors.
 /// * [`ClpDbClient::acquire`]'s errors.
@@ -111,7 +111,7 @@ async fn run(config: &Config) -> anyhow::Result<Option<anyhow::Result<()>>> {
 async fn create_tables_and_default_dataset(config: &Config) -> anyhow::Result<()> {
     let credentials =
         DatabaseCredentials::from_env().context("failed to read the database credentials")?;
-    let clp_home = var_os("CLP_HOME").context("`CLP_HOME` isn't set")?;
+    let clp_home = var("CLP_HOME").context("failed to read `CLP_HOME`")?;
     let client = ClpDbClient::connect(&config.database, &credentials, MAX_NUM_DB_CONNECTIONS)
         .await
         .context("failed to connect to the CLP database")?;

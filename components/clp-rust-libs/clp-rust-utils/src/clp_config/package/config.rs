@@ -546,24 +546,6 @@ pub struct ArchiveOutput {
 }
 
 impl ArchiveOutput {
-    /// Derives the archive storage directory for a dataset.
-    ///
-    /// # Returns
-    ///
-    /// The dataset's storage base (`s3_config.key_prefix` for S3, `directory` for `Fs`) joined with
-    /// `dataset`.
-    #[must_use]
-    pub fn dataset_archive_storage_directory(&self, dataset: &DatasetName) -> String {
-        let base = match &self.storage {
-            ArchiveOutputStorage::Fs { directory } => directory.as_str(),
-            ArchiveOutputStorage::S3 { s3_config, .. } => s3_config.key_prefix.as_str(),
-        };
-        Path::new(base)
-            .join(dataset.as_str())
-            .to_string_lossy()
-            .into_owned()
-    }
-
     /// Derives the archive storage directory for a dataset, with a filesystem `directory` resolved
     /// against `clp_home`.
     ///
@@ -603,6 +585,24 @@ impl ArchiveOutput {
             "{}/{archive_uuid}",
             self.dataset_archive_storage_directory(dataset)
         ))
+    }
+
+    /// Derives the archive storage directory for a dataset.
+    ///
+    /// # Returns
+    ///
+    /// The dataset's storage base (`s3_config.key_prefix` for S3, `directory` for `Fs`) joined with
+    /// `dataset`.
+    #[must_use]
+    fn dataset_archive_storage_directory(&self, dataset: &DatasetName) -> String {
+        let base = match &self.storage {
+            ArchiveOutputStorage::Fs { directory } => directory.as_str(),
+            ArchiveOutputStorage::S3 { s3_config, .. } => s3_config.key_prefix.as_str(),
+        };
+        Path::new(base)
+            .join(dataset.as_str())
+            .to_string_lossy()
+            .into_owned()
     }
 }
 
