@@ -27,9 +27,11 @@ impl Database {
     ///
     /// ## Forwarded from calls
     ///
-    /// * [`std::env::var`]'s errors, which become [`ReadEnvVarError::NotPresent`] if either
-    ///   variable isn't set, and [`ReadEnvVarError::NotUnicode`] if either variable isn't valid
-    ///   Unicode.
+    /// * [`std::env::var`]'s errors, which become:
+    ///   * Its [`VarError::NotPresent`](std::env::VarError::NotPresent) case as
+    ///     [`ReadEnvVarError::NotPresent`]: either variable isn't set.
+    ///   * Its [`VarError::NotUnicode`](std::env::VarError::NotUnicode) case as
+    ///     [`ReadEnvVarError::NotUnicode`]: either variable isn't valid Unicode.
     pub fn from_env() -> Result<Self, ReadEnvVarError> {
         use std::env::VarError;
 
