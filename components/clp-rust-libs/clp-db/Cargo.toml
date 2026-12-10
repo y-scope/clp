@@ -12,6 +12,7 @@ async-trait = { workspace = true }
 chrono = { workspace = true }
 clp-db-macros = { workspace = true }
 clp-rust-utils = { workspace = true }
+secrecy = { workspace = true }
 sqlx = { workspace = true, features = ["chrono"] }
 thiserror = { workspace = true }
 tracing = { workspace = true }

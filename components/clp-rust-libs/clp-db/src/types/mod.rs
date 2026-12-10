@@ -5,9 +5,9 @@ mod column_metadata;
 mod dataset;
 mod statistics;
 
-pub use archive::ArchiveForQuery;
 pub use archive::ArchiveForView;
 pub use archive::ArchiveTimestampRange;
+pub use archive::ArchiveToQuery;
 pub use archive::InvalidArchiveTimestampRangeError;
 pub use archive::NewArchive;
 pub use column_metadata::ColumnType;
