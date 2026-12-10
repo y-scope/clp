@@ -155,8 +155,10 @@ pub(super) fn search(
 ///
 /// ## Returned directly
 ///
-/// * [`anyhow::Error`] if the storage engine is not [`StorageEngine::ClpS`] or the query output
-///   does not request count-by-time aggregation in the results cache.
+/// * [`anyhow::Error`] if:
+///   * the storage engine isn't [`StorageEngine::ClpS`];
+///   * the query output isn't [`QueryOutput::ResultsCache`]; or
+///   * the output doesn't request [`Aggregation::CountByTime`].
 ///
 /// ## Forwarded from calls
 ///
