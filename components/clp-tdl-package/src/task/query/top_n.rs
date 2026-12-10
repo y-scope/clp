@@ -115,7 +115,7 @@ pub(super) async fn finish_hit_batch(
     let progress = read_hit_progress(&collection, search.limit())
         .await
         .with_context(|| format!("failed to read hits for CLP query job {query_job_id}"))?;
-    search.adapt_batch(progress);
+    search.adapt_batch(&progress);
     if search.num_remaining_archives() > 0 {
         let (graph, inputs) = search.build_hit_graph(false)?;
         ctx.create_child_job_submission(&graph, &inputs)?;

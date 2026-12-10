@@ -47,7 +47,7 @@ pub enum Error {
 }
 
 /// An archive's identity, conservative upper timestamp bound, and execution policy.
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Debug, Deserialize, Serialize)]
 pub struct SearchArchive {
     pub dataset: DatasetName,
     pub uuid: ArchiveUuid,
@@ -56,7 +56,7 @@ pub struct SearchArchive {
 }
 
 /// The capped progress of a hit collection after a batch.
-#[derive(Clone, Copy, Debug)]
+#[derive(Debug)]
 pub enum HitProgress {
     BelowLimit { count: u32 },
     AtLimit { nth_timestamp: i64 },
@@ -134,13 +134,13 @@ impl TopNSearch {
     }
 
     /// Updates the eligible archive suffix and the next hit batch width from observed progress.
-    pub fn adapt_batch(&mut self, progress: HitProgress) {
+    pub fn adapt_batch(&mut self, progress: &HitProgress) {
         const MAX_GROWTH_MULTIPLIER: usize = 4;
         const AT_LIMIT_GROWTH_MULTIPLIER: usize = 2;
 
         let previous_width = self.batch_size.get();
         let growth_cap = previous_width.saturating_mul(MAX_GROWTH_MULTIPLIER);
-        let (count, raw_width) = match progress {
+        let (count, raw_width) = match *progress {
             HitProgress::AtLimit { nth_timestamp } => {
                 let eligible = self
                     .archives
@@ -593,7 +593,7 @@ mod tests {
         assert_eq!(search.batch_len(), 2);
         let (_, inputs) = search.build_hit_graph(true)?;
         let mut remaining = continuation(inputs)?;
-        remaining.adapt_batch(HitProgress::BelowLimit { count: 2 });
+        remaining.adapt_batch(&HitProgress::BelowLimit { count: 2 });
         assert_eq!(remaining.batch_len(), 2);
         assert_eq!(remaining.previous_hit_count, 2);
         assert_eq!(remaining.cutoff_timestamp, None);
@@ -601,7 +601,7 @@ mod tests {
         assert_eq!(middle.get_commit_task_descriptor(), None);
         let mut remaining = continuation(inputs)?;
         assert_eq!(upper_bounds(&remaining), [100, 99]);
-        remaining.adapt_batch(HitProgress::AtLimit { nth_timestamp: 100 });
+        remaining.adapt_batch(&HitProgress::AtLimit { nth_timestamp: 100 });
         assert_eq!(upper_bounds(&remaining), [100]);
         assert_eq!(remaining.batch_len(), 1);
         assert_eq!(remaining.previous_hit_count, 3);
@@ -625,17 +625,17 @@ mod tests {
         let (_, inputs) = initial_search.build_hit_graph(true)?;
         let mut search = continuation(inputs)?;
         search.previous_hit_count = 6;
-        search.adapt_batch(HitProgress::BelowLimit { count: 9 });
+        search.adapt_batch(&HitProgress::BelowLimit { count: 9 });
         assert_eq!(search.batch_len(), 4);
 
         search.batch_size = NonZeroUsize::new(2).expect("2 is positive");
         search.previous_hit_count = 6;
-        search.adapt_batch(HitProgress::BelowLimit { count: 8 });
+        search.adapt_batch(&HitProgress::BelowLimit { count: 8 });
         assert_eq!(search.batch_len(), 7);
 
         search.batch_size = NonZeroUsize::new(2).expect("2 is positive");
         search.previous_hit_count = 0;
-        search.adapt_batch(HitProgress::BelowLimit { count: 1 });
+        search.adapt_batch(&HitProgress::BelowLimit { count: 1 });
         assert_eq!(search.batch_len(), 8);
         Ok(())
     }
@@ -644,12 +644,12 @@ mod tests {
     fn zero_yield_quadruples_and_full_table_doubles_the_previous_width() -> anyhow::Result<()> {
         let (_, inputs) = search(&(1..=22).collect::<Vec<_>>()).build_hit_graph(true)?;
         let mut search = continuation(inputs)?;
-        search.adapt_batch(HitProgress::BelowLimit { count: 0 });
+        search.adapt_batch(&HitProgress::BelowLimit { count: 0 });
         assert_eq!(search.batch_len(), 8);
-        search.adapt_batch(HitProgress::AtLimit { nth_timestamp: 3 });
+        search.adapt_batch(&HitProgress::AtLimit { nth_timestamp: 3 });
         assert_eq!(search.batch_len(), 16);
         assert_eq!(search.num_remaining_archives(), 18);
-        search.adapt_batch(HitProgress::AtLimit { nth_timestamp: 21 });
+        search.adapt_batch(&HitProgress::AtLimit { nth_timestamp: 21 });
         assert_eq!(search.batch_len(), 0);
         Ok(())
     }
@@ -661,13 +661,13 @@ mod tests {
         let (_, inputs) = initial_search.build_hit_graph(true)?;
         let mut search = continuation(inputs)?;
         search.batch_size = NonZeroUsize::MAX;
-        search.adapt_batch(HitProgress::BelowLimit { count: 1 });
+        search.adapt_batch(&HitProgress::BelowLimit { count: 1 });
         assert_eq!(search.batch_len(), 3);
         search.batch_size = NonZeroUsize::MAX;
-        search.adapt_batch(HitProgress::BelowLimit { count: 1 });
+        search.adapt_batch(&HitProgress::BelowLimit { count: 1 });
         assert_eq!(search.batch_len(), 3);
         search.batch_size = NonZeroUsize::MAX;
-        search.adapt_batch(HitProgress::AtLimit { nth_timestamp: 110 });
+        search.adapt_batch(&HitProgress::AtLimit { nth_timestamp: 110 });
         assert_eq!(search.batch_len(), 2);
         Ok(())
     }
@@ -678,7 +678,7 @@ mod tests {
         search.batches_left = 2;
         let (_, inputs) = search.build_hit_graph(true)?;
         let mut remaining = continuation(inputs)?;
-        remaining.adapt_batch(HitProgress::AtLimit { nth_timestamp: 5 });
+        remaining.adapt_batch(&HitProgress::AtLimit { nth_timestamp: 5 });
         assert_eq!(remaining.batch_size.get(), 4);
         assert_eq!(remaining.batch_len(), 14);
         let (last, _inputs) = remaining.build_hit_graph(false)?;
@@ -696,7 +696,7 @@ mod tests {
         for (user_start, expected_hit_start) in [(None, 100), (Some(90), 100), (Some(110), 110)] {
             let mut search = search(&[130, 110, 105]);
             search.query.time_range = TimeRange::new(user_start, Some(150))?;
-            search.adapt_batch(HitProgress::AtLimit { nth_timestamp: 100 });
+            search.adapt_batch(&HitProgress::AtLimit { nth_timestamp: 100 });
             let (timeline, inputs) = search.build_timeline_graph()?;
             assert_eq!(timeline.get_num_tasks(), 3);
             assert_eq!(timeline.get_commit_task_descriptor(), None);
