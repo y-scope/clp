@@ -23,6 +23,57 @@ using clp_s::search::ast::LiteralType;
 namespace clp_s::search {
 namespace {
 /**
+ * A state of matching a column's token path against the MPT: the index of a token and the node it
+ * is matched against. Each node has one path from the root, so no state needs visiting twice.
+ */
+using State = std::pair<size_t, mpt_node_id_t>;
+
+/**
+ * How one MPT node matches the token of a column's path it is matched against.
+ */
+struct TokenMatch {
+    /**
+     * @param tokens The column's token path.
+     * @return The tokens left to resolve inside the node, given that it is an unstructured array.
+     */
+    [[nodiscard]] auto tokens_left_in_array(DescriptorList const& tokens) const -> DescriptorList;
+
+    size_t token_idx;
+    // The index of the token following the one the node is matched against, or `token_idx` if
+    // the path has no token left.
+    size_t next_token_idx;
+    bool is_key_name_empty;
+    bool is_wildcard_token;
+    // Whether the node's key matches the token.
+    bool accepted;
+    // Whether the node is the last one on the path, i.e. no token is left to match below it.
+    bool path_consumed;
+};
+
+/**
+ * @param tokens A column's token path.
+ * @param token_idx The index of the token to match, or `tokens.size()` if no token is left.
+ * @param node
+ * @return How `node` matches the token.
+ */
+[[nodiscard]] auto
+match_token(DescriptorList const& tokens, size_t token_idx, SchemaNode const& node) -> TokenMatch;
+
+/**
+ * Adds the states that continue matching a column's token path below a node.
+ * @param tokens The column's token path.
+ * @param match How `node` matched its token.
+ * @param node
+ * @param pending Receives the states.
+ */
+auto add_successor_states(
+        DescriptorList const& tokens,
+        TokenMatch const& match,
+        SchemaNode const& node,
+        std::vector<State>& pending
+) -> void;
+
+/**
  * @param subtree_type
  * @return The `NodeType` of the root of subtrees of type `subtree_type`, or `NodeType::Unknown` if
  * the subtree type is unknown.
@@ -43,6 +94,54 @@ namespace {
  * @param resolved Receives the array path, unless it holds an equal one already.
  */
 auto add_array_path(mpt_node_id_t node_id, DescriptorList tokens, ResolvedColumn& resolved) -> void;
+
+auto TokenMatch::tokens_left_in_array(DescriptorList const& tokens) const -> DescriptorList {
+    // A node without a key name consumes no token, and a trailing wildcard token keeps matching
+    // keys inside the array.
+    bool const is_trailing_wildcard{is_wildcard_token && tokens.size() == next_token_idx};
+    auto const first_left_idx{
+            (is_key_name_empty || is_trailing_wildcard) ? token_idx : next_token_idx
+    };
+    return {tokens.begin() + static_cast<std::ptrdiff_t>(first_left_idx), tokens.end()};
+}
+
+auto match_token(DescriptorList const& tokens, size_t token_idx, SchemaNode const& node)
+        -> TokenMatch {
+    bool const is_key_name_empty{node.get_key_name().empty()};
+    bool const at_end{tokens.size() == token_idx};
+    bool const is_wildcard_token{false == at_end && tokens.at(token_idx).wildcard()};
+    auto const next_token_idx{at_end ? token_idx : token_idx + 1};
+    return {.token_idx = token_idx,
+            .next_token_idx = next_token_idx,
+            .is_key_name_empty = is_key_name_empty,
+            .is_wildcard_token = is_wildcard_token,
+            .accepted
+            = is_wildcard_token || is_key_name_empty
+              || (false == at_end && node.get_key_name() == tokens.at(token_idx).get_token()),
+            .path_consumed = is_key_name_empty ? at_end : tokens.size() == next_token_idx};
+}
+
+auto add_successor_states(
+        DescriptorList const& tokens,
+        TokenMatch const& match,
+        SchemaNode const& node,
+        std::vector<State>& pending
+) -> void {
+    if (match.next_token_idx < tokens.size() && tokens.at(match.next_token_idx).wildcard()) {
+        // The next wildcard token matches no key.
+        pending.emplace_back(match.next_token_idx, node.get_id());
+    }
+    for (auto const child_id : node.get_children_ids()) {
+        if (match.is_key_name_empty) {
+            pending.emplace_back(match.token_idx, child_id);
+            continue;
+        }
+        pending.emplace_back(match.next_token_idx, child_id);
+        if (match.is_wildcard_token) {
+            pending.emplace_back(match.token_idx, child_id);
+        }
+    }
+}
 
 auto get_subtree_node_type(std::string_view subtree_type) -> NodeType {
     if (constants::cMetadataSubtreeType == subtree_type) {
@@ -160,9 +259,6 @@ auto ColumnResolver::resolve_path_from(
         mpt_node_id_t start_node_id,
         ResolvedColumn& resolved
 ) const -> void {
-    // A state pairs a node with the index of the token it is matched against. Each node has one
-    // path from the root, so a state never needs to be visited twice.
-    using State = std::pair<size_t, mpt_node_id_t>;
     auto const& tokens{column.get_descriptor_list()};
     bool const is_shape_query{column.is_shape_query()};
     std::vector<State> pending{{0, start_node_id}};
@@ -176,70 +272,31 @@ auto ColumnResolver::resolve_path_from(
         if (false == visited.emplace(state).second) {
             continue;
         }
-        auto const [token_idx, node_id]{state};
-        auto const& node{m_tree->get_node(node_id)};
-        bool const is_key_name_empty{node.get_key_name().empty()};
-        bool const at_end{tokens.size() == token_idx};
-        bool const is_wildcard_token{false == at_end && tokens[token_idx].wildcard()};
-        bool const accepted{
-                is_wildcard_token || is_key_name_empty
-                || (false == at_end && node.get_key_name() == tokens[token_idx].get_token())
-        };
-        if (false == accepted) {
+        auto const& node{m_tree->get_node(state.second)};
+        auto const match{match_token(tokens, state.first, node)};
+        if (false == match.accepted) {
             continue;
         }
-        auto const next_token_idx{at_end ? token_idx : token_idx + 1};
-        bool const next_at_end{tokens.size() == next_token_idx};
-
         if (NodeType::UnstructuredArray == node.get_type()) {
             if (false == is_shape_query && column.matches_type(LiteralType::ArrayT)) {
-                // A node without a key name consumes no token, and a trailing wildcard token keeps
-                // matching keys inside the array.
-                auto const remaining_begin{
-                        (is_key_name_empty || (is_wildcard_token && next_at_end)) ? token_idx
-                                                                                  : next_token_idx
-                };
-                add_array_path(
-                        node_id,
-                        DescriptorList(
-                                tokens.begin() + static_cast<std::ptrdiff_t>(remaining_begin),
-                                tokens.end()
-                        ),
-                        resolved
-                );
+                add_array_path(node.get_id(), match.tokens_left_in_array(tokens), resolved);
             }
             continue;
         }
-
-        bool const path_consumed{is_key_name_empty ? at_end : next_at_end};
-        if (path_consumed
+        if (match.path_consumed
             && column.matches_type(SchemaNode::node_to_literal_type(node.get_type())))
         {
             bool const is_decomposable{node.is_decomposable()};
             if (is_shape_query && false == is_decomposable) {
                 continue;
             }
-            resolved.node_ids.push_back(node_id);
+            resolved.node_ids.push_back(node.get_id());
             // A trailing wildcard token also matches the nodes created by structurizing a text.
-            if (false == (is_wildcard_token && is_decomposable)) {
+            if (false == (match.is_wildcard_token && is_decomposable)) {
                 continue;
             }
         }
-
-        if (false == next_at_end && tokens[next_token_idx].wildcard()) {
-            // The next wildcard token matches no key.
-            pending.emplace_back(next_token_idx, node_id);
-        }
-        for (auto const child_id : node.get_children_ids()) {
-            if (is_key_name_empty) {
-                pending.emplace_back(token_idx, child_id);
-                continue;
-            }
-            pending.emplace_back(next_token_idx, child_id);
-            if (is_wildcard_token) {
-                pending.emplace_back(token_idx, child_id);
-            }
-        }
+        add_successor_states(tokens, match, node, pending);
     }
 }
 }  // namespace clp_s::search

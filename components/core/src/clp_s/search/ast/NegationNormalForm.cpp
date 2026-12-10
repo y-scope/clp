@@ -2,6 +2,7 @@
 
 #include <iterator>
 #include <memory>
+#include <utility>
 #include <vector>
 
 #include <clp_s/search/ast/AndExpr.hpp>
@@ -58,7 +59,7 @@ auto apply_de_morgan(Expression& connective) -> std::shared_ptr<Expression> {
     auto dual{is_and(connective) ? OrExpr::create() : AndExpr::create()};
     dual->get_op_list().splice(dual->op_end(), connective.get_op_list());
     for (auto const& operand : dual->get_op_list()) {
-        auto* const sub_expr{static_cast<Expression*>(operand.get())};
+        auto const sub_expr{std::static_pointer_cast<Expression>(operand)};
         sub_expr->set_parent(dual.get());
         sub_expr->invert();
     }
@@ -90,7 +91,7 @@ auto normalize_operands(Expression& connective, std::vector<Expression*>& pendin
         auto operand{normalize_top(std::static_pointer_cast<Expression>(*it))};
         if (is_connective(*operand) && connective_is_and == is_and(*operand)) {
             for (auto const& nested_operand : operand->get_op_list()) {
-                static_cast<Expression*>(nested_operand.get())->set_parent(&connective);
+                std::static_pointer_cast<Expression>(nested_operand)->set_parent(&connective);
             }
             operands.splice(std::next(it), operand->get_op_list());
             it = operands.erase(it);

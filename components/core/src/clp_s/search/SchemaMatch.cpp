@@ -9,7 +9,6 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
-#include <tuple>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -106,8 +105,8 @@ namespace {
  * @param node_id
  * @return Whether `node_ids` contains `node_id`.
  */
-[[nodiscard]] auto
-contains_node(std::vector<mpt_node_id_t> const& node_ids, mpt_node_id_t node_id) -> bool;
+[[nodiscard]] auto contains_node(std::vector<mpt_node_id_t> const& node_ids, mpt_node_id_t node_id)
+        -> bool;
 
 auto is_and(Expression const& expr) -> bool {
     return nullptr != dynamic_cast<AndExpr const*>(&expr);
@@ -272,14 +271,12 @@ auto SchemaMatch::build_filter_plan(FilterExpr const& filter) -> FilterPlan {
             )};
         }
         if (query.has_value()) {
-            plan.text_filters.push_back(
-                    get_text_filter_plan(
-                            node_id,
-                            query.value(),
-                            is_shape_query,
-                            filter.get_operand()->has_wildcard()
-                    )
-            );
+            plan.text_filters.push_back(get_text_filter_plan(
+                    node_id,
+                    query.value(),
+                    is_shape_query,
+                    filter.get_operand()->has_wildcard()
+            ));
         }
     }
 
@@ -335,8 +332,7 @@ auto SchemaMatch::add_interpretations(
         bool has_wildcard,
         TextFilterPlan& plan
 ) -> void {
-    if (NodeType::StructurizedText == m_tree->get_node(node_id).get_type()
-        && false == has_wildcard)
+    if (NodeType::StructurizedText == m_tree->get_node(node_id).get_type() && false == has_wildcard)
     {
         // Every StructurizedText's text satisfies `should_structurize`, so a query without
         // wildcards that doesn't can equal none of them.
@@ -526,7 +522,7 @@ auto SchemaMatch::lower_leaf_operands(
         frame.add_lowered_operand(std::move(lowered_operand));
     }
     while (false == frame.decided && frame.connective->op_end() != frame.next_operand) {
-        auto* const operand{static_cast<Expression*>((frame.next_operand++)->get())};
+        auto* const operand{std::static_pointer_cast<Expression>(*frame.next_operand++).get()};
         if (is_connective(*operand)) {
             return operand;
         }
@@ -708,7 +704,9 @@ auto SchemaMatch::build_array_filter(
                     ? FilterExpr::create(column, operation)
                     : FilterExpr::create(column, operation, operand)
     };
-    static_cast<FilterExpr&>(*array_filter).get_column()->set_unresolved_tokens(remaining_tokens);
+    std::static_pointer_cast<FilterExpr>(array_filter)
+            ->get_column()
+            ->set_unresolved_tokens(remaining_tokens);
     return array_filter;
 }
 
@@ -768,8 +766,8 @@ auto SchemaMatch::build_leaf_filter(
     auto column{get_node_column(node_id.value())};
     auto operand{constraint.operand};
     auto leaf_filter{FilterExpr::create(column, FilterOperation::EQ, operand)};
-    static_cast<FilterExpr&>(*leaf_filter)
-            .get_column()
+    std::static_pointer_cast<FilterExpr>(leaf_filter)
+            ->get_column()
             ->pin_to_leaf(occurrence_idx, constraint.leaf_position);
     return leaf_filter;
 }
@@ -805,7 +803,7 @@ auto SchemaMatch::count_filters(Expression const& expr) -> uint64_t {
             continue;
         }
         for (auto it{cur->op_begin()}; cur->op_end() != it; ++it) {
-            pending.push_back(static_cast<Expression const*>(it->get()));
+            pending.push_back(std::static_pointer_cast<Expression>(*it).get());
         }
     }
     return num_filters;

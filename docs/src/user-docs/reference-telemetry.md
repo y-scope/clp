@@ -113,7 +113,6 @@ The termination stage can be one of:
 | `range_index_matching`                        | Early termination after examining the archive's range index                      |
 | `time_range_matching`                         | Early termination after examining the archive's time-range                       |
 | `schema_matching`                             | Early termination after resolving the query against the archive's schema         |
-| `time_range_matching_after_column_resolution` | Early termination after re-examining the archive's time-range                    |
 | `dictionary_search`                           | Early termination after searching the archive's dictionaries                     |
 | `ert_scan`                                    | Termination after decompressing and scanning the archive's encoded-record tables |
 

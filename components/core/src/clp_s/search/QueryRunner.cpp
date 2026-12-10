@@ -23,9 +23,7 @@
 #include <clp_s/DictionaryEntry.hpp>
 #include <clp_s/ErrorCode.hpp>
 #include <clp_s/ReaderUtils.hpp>
-#include <clp_s/Schema.hpp>
 #include <clp_s/search/ast/EmptyExpr.hpp>
-#include <clp_s/search/string_storage_utils.hpp>
 
 #include "../../clp/Defs.h"
 #include "../../clp/GrepCore.hpp"
@@ -43,7 +41,6 @@
 #include "ast/OrExpr.hpp"
 #include "ast/SearchUtils.hpp"
 #include "ColumnScan.hpp"
-#include "EvaluateTimestampIndex.hpp"
 
 using clp_s::search::ast::AndExpr;
 using clp_s::search::ast::DescriptorList;
@@ -390,10 +387,9 @@ bool QueryRunner::filter(uint64_t cur_message) {
     return EvaluatedValue::True == evaluate();
 }
 
-auto QueryRunner::EvaluationFrame::add_operand_value(
-        EvaluationNode::Kind kind,
-        EvaluatedValue value
-) -> bool {
+auto
+QueryRunner::EvaluationFrame::add_operand_value(EvaluationNode::Kind kind, EvaluatedValue value)
+        -> bool {
     switch (kind) {
         case EvaluationNode::Kind::And:
             is_decided = EvaluatedValue::False == value;
@@ -483,7 +479,11 @@ auto QueryRunner::compile_expression(Expression& expr) -> void {
             }
             return;
         }
-        pending.push_back({cur, cur->op_begin(), m_evaluation_nodes.size() - 1});
+        pending.push_back(
+                {.connective = cur,
+                 .next_operand = cur->op_begin(),
+                 .node_idx = m_evaluation_nodes.size() - 1}
+        );
     }};
 
     add_node(&expr);
@@ -494,7 +494,7 @@ auto QueryRunner::compile_expression(Expression& expr) -> void {
             pending.pop_back();
             continue;
         }
-        add_node(static_cast<Expression*>((connective.next_operand++)->get()));
+        add_node(std::static_pointer_cast<Expression>(*connective.next_operand++).get());
     }
 }
 
@@ -1214,7 +1214,7 @@ auto QueryRunner::fold_dictionary_constants(Expression& root) -> std::optional<b
             frames.back().add_operand_value(value);
             continue;
         }
-        auto& operand{static_cast<Expression&>(**frame.next_operand)};
+        auto& operand{*std::static_pointer_cast<Expression>(*frame.next_operand)};
         if (is_leaf_expression(operand)) {
             frame.add_operand_value(fold_filter(operand));
             continue;

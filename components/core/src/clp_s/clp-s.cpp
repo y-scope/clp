@@ -677,7 +677,6 @@ bool search_archive(
     // output result
     Output output(
             match_pass,
-            expr,
             archive_reader,
             std::move(output_handler.value()),
             command_line_arguments.get_ignore_case()

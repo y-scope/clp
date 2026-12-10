@@ -502,74 +502,57 @@ TEST_CASE("Test parsing KQL", "[KQL]") {
     }
 }
 
-TEST_CASE("ColumnDescriptor preserves and resets occurrence bindings", "[ColumnDescriptor]") {
+TEST_CASE(
+        "ColumnDescriptor keeps its node binding and leaf pin when copied",
+        "[ColumnDescriptor]"
+) {
     using clp_s::search::ast::LiteralType;
 
     constexpr clp_s::mpt_node_id_t cNodeId{42};
     constexpr clp_s::mpt_node_id_t cOtherNodeId{43};
-    constexpr int32_t cSchemaId{7};
     constexpr size_t cLeafPosition{3};
     constexpr size_t cOccurrenceIdx{1};
     constexpr size_t cOtherOccurrenceIdx{2};
 
-    auto column{ColumnDescriptor::create_from_escaped_tokens({"message", "value"}, "")};
-    column->set_matching_type(LiteralType::IntegerT);
-    column->bind_as_decomposed_leaf(cNodeId, cLeafPosition, cOccurrenceIdx, {cSchemaId});
+    auto const unbound{ColumnDescriptor::create_from_escaped_tokens({"message", "value"}, "")};
+    REQUIRE_FALSE(unbound->is_bound());
+    REQUIRE_FALSE(unbound->get_leaf_position().has_value());
+    REQUIRE_FALSE(unbound->get_structurized_text_occurrence_idx().has_value());
 
+    auto column{unbound->copy_bound_to(cNodeId, LiteralType::IntegerT)};
+    column->pin_to_leaf(cOccurrenceIdx, cLeafPosition);
+
+    REQUIRE_FALSE(unbound->is_bound());
     REQUIRE(column->is_bound());
-    REQUIRE(column->is_bound_by_decomposition());
     REQUIRE(cNodeId == column->get_bound_node_id());
+    REQUIRE(column->matches_exactly(LiteralType::IntegerT));
     REQUIRE(cLeafPosition == column->get_leaf_position());
     REQUIRE(cOccurrenceIdx == column->get_structurized_text_occurrence_idx());
+    REQUIRE_FALSE(*unbound == *column);
 
     SECTION("Different occurrences of the same leaf compare unequal") {
         auto other{column->copy()};
         REQUIRE(*column == *other);
 
-        other->bind_as_decomposed_leaf(cNodeId, cLeafPosition, cOtherOccurrenceIdx, {cSchemaId});
+        other->pin_to_leaf(cOtherOccurrenceIdx, cLeafPosition);
         REQUIRE_FALSE(*column == *other);
     }
 
-    SECTION("Copy preserves the leaf, occurrence, and resolved nodes") {
+    SECTION("Copy preserves the node, leaf and occurrence") {
         auto copied{column->copy()};
         REQUIRE(copied.get() != column.get());
         REQUIRE(*column == *copied);
-        REQUIRE(copied->is_bound_by_decomposition());
         REQUIRE(cNodeId == copied->get_bound_node_id());
         REQUIRE(cLeafPosition == copied->get_leaf_position());
         REQUIRE(cOccurrenceIdx == copied->get_structurized_text_occurrence_idx());
-        REQUIRE(column->resolved_nodes().schema_to_node_ids
-                == copied->resolved_nodes().schema_to_node_ids);
     }
 
-    SECTION("Rebinding preserves the leaf and occurrence but clears resolved nodes") {
-        auto rebound{column->copy_bound_to(cOtherNodeId, LiteralType::IntegerT)};
-        REQUIRE(rebound->is_bound());
-        REQUIRE(rebound->is_bound_by_decomposition());
+    SECTION("Rebinding preserves the leaf and occurrence") {
+        auto rebound{column->copy_bound_to(cOtherNodeId, LiteralType::FloatT)};
         REQUIRE(cOtherNodeId == rebound->get_bound_node_id());
-        REQUIRE(rebound->matches_exactly(LiteralType::IntegerT));
+        REQUIRE(rebound->matches_exactly(LiteralType::FloatT));
         REQUIRE(cLeafPosition == rebound->get_leaf_position());
         REQUIRE(cOccurrenceIdx == rebound->get_structurized_text_occurrence_idx());
-        REQUIRE(rebound->resolved_nodes().schema_to_node_ids.empty());
-        REQUIRE(rebound->resolved_nodes().wildcard_node_ids.empty());
+        REQUIRE(cNodeId == column->get_bound_node_id());
     }
-
-    SECTION("Unbound copy clears both the leaf and occurrence") {
-        auto unbound{column->copy_unbound()};
-        REQUIRE_FALSE(unbound->is_bound());
-        REQUIRE_FALSE(unbound->is_bound_by_decomposition());
-        REQUIRE_FALSE(unbound->get_leaf_position().has_value());
-        REQUIRE_FALSE(unbound->get_structurized_text_occurrence_idx().has_value());
-        REQUIRE(unbound->resolved_nodes().schema_to_node_ids.empty());
-        REQUIRE(unbound->resolved_nodes().wildcard_node_ids.empty());
-
-        auto expected{ColumnDescriptor::create_from_escaped_tokens({"message", "value"}, "")};
-        expected->set_matching_type(LiteralType::IntegerT);
-        REQUIRE(*expected == *unbound);
-    }
-
-    REQUIRE(cNodeId == column->get_bound_node_id());
-    REQUIRE(cLeafPosition == column->get_leaf_position());
-    REQUIRE(cOccurrenceIdx == column->get_structurized_text_occurrence_idx());
-    REQUIRE(std::vector{cNodeId} == column->resolved_nodes().schema_to_node_ids.at(cSchemaId));
 }

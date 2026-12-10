@@ -17,7 +17,8 @@ auto AnyOccurrenceExpr::create(bool has_defined_occurrence) -> std::shared_ptr<E
 }
 
 auto AnyOccurrenceExpr::copy() const -> std::shared_ptr<Expression> {
-    auto copied{std::shared_ptr<Expression>(static_cast<Expression*>(new AnyOccurrenceExpr{*this}))
+    auto copied{
+            std::shared_ptr<Expression>(static_cast<Expression*>(new AnyOccurrenceExpr{*this}))
     };
     for (auto it{copied->op_begin()}; copied->op_end() != it; ++it) {
         std::static_pointer_cast<Expression>(*it)->copy_replace(copied.get(), it);

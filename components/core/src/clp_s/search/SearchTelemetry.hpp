@@ -15,9 +15,6 @@
 namespace clp_s::search {
 constexpr std::string_view cTerminationStageRangeIndexMatching{"range_index_matching"};
 constexpr std::string_view cTerminationStageTimeRangeMatching{"time_range_matching"};
-constexpr std::string_view cTerminationStageTimeRangeMatchingAfterColumnResolution{
-        "time_range_matching_after_column_resolution"
-};
 constexpr std::string_view cTerminationStageSchemaMatching{"schema_matching"};
 constexpr std::string_view cTerminationStageErtScan{"ert_scan"};
 constexpr std::string_view cTerminationStageDictionarySearch{"dictionary_search"};

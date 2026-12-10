@@ -47,12 +47,10 @@ public:
     // Constructors
     QueryRunner(
             std::shared_ptr<SchemaMatch> const& match,
-            std::shared_ptr<ast::Expression> const& expr,
             std::shared_ptr<ArchiveReader> const& archive_reader,
             bool ignore_case
     )
             : m_archive_reader(archive_reader),
-              m_expr(expr),
               m_schema_expressions(match->release_schema_expressions()),
               m_ignore_case(ignore_case),
               m_schema_tree(m_archive_reader->get_schema_tree()) {}
@@ -275,7 +273,8 @@ private:
      * Folds what the dictionaries decide about the string filters of the current schema's
      * expression, and sets up the string matching state (`m_expr_clp_query` and
      * `m_expr_var_match_map`) of the string filters that are left.
-     * @param root The current schema's expression; operands that can't affect the result are erased.
+     * @param root The current schema's expression; operands that can't affect the result are
+     * erased.
      * @return The expression's value if it is the same for every record.
      * @return std::nullopt if the expression must be evaluated per record.
      * @throws Forwards `fold_filter`'s exceptions.

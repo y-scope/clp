@@ -449,13 +449,8 @@ auto search_archive(
     auto [match_pass, archive_expr]{run_schema_match(expr, ignore_case, archive_reader)};
 
     auto output_handler = std::make_unique<clp_s::VectorOutputHandler>(results);
-    clp_s::search::Output output_pass(
-            match_pass,
-            archive_expr,
-            archive_reader,
-            std::move(output_handler),
-            ignore_case
-    );
+    clp_s::search::Output
+            output_pass(match_pass, archive_reader, std::move(output_handler), ignore_case);
     output_pass.filter();
 }
 
@@ -1384,7 +1379,8 @@ TEST_CASE("clp-s-search-clpp-mixed-type-columns", "[clp-s][search][clpp]") {
             {R"aa(NOT msg: "two words")aa", {0, 6}},
             {R"aa(NOT *.msg: "Msg 0*")aa", {3, 6, 7}},
             // idx 1, 4 and 5 have no value compatible with a string (idx 5's array has no string
-            // element), so a string-pattern filter is undefined on them and `NOT *: ...` drops them.
+            // element), so a string-pattern filter is undefined on them and `NOT *: ...` drops
+            // them.
             {R"aa(NOT *: "Msg 0*")aa", {2, 3, 6, 7}},
             {R"aa(NOT *: plain)aa", {0, 2, 3, 7}},
             {R"aa(NOT *: "two words")aa", {0, 2, 3, 6}},
@@ -1937,7 +1933,6 @@ TEST_CASE("clp-s-search-reads-only-required-dictionaries", "[clp-s][search]") {
 
             clp_s::search::Output output_pass(
                     match_pass,
-                    archive_expr,
                     archive_reader,
                     std::make_unique<clp_s::VectorOutputHandler>(results),
                     false

@@ -193,7 +193,8 @@ private:
     auto build_filter_plans(std::shared_ptr<ast::Expression> const& expr) -> void;
 
     /**
-     * Resolves a filter's column and, for the decomposable nodes it matches, decomposes its operand.
+     * Resolves a filter's column and, for the decomposable nodes it matches, decomposes its
+     * operand.
      * @param filter
      * @return The filter's plan.
      * @throws std::runtime_error if a `shape()` column matches no decomposable node, or `filter`
