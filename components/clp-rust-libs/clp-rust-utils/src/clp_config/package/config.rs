@@ -138,16 +138,8 @@ impl SpiderTaskExecutorConfig {
         clp_home: &Path,
         dataset: &DatasetName,
     ) -> String {
-        match &self.archive_output.storage {
-            ArchiveOutputStorage::Fs { .. } => self
-                .abs_archive_output_staging(clp_home)
-                .join(dataset.as_str())
-                .to_string_lossy()
-                .into_owned(),
-            ArchiveOutputStorage::S3 { .. } => self
-                .archive_output
-                .dataset_archive_storage_directory(dataset),
-        }
+        self.archive_output
+            .abs_dataset_archive_storage_directory(clp_home, dataset)
     }
 }
 
@@ -572,6 +564,30 @@ impl ArchiveOutput {
             .into_owned()
     }
 
+    /// Derives the archive storage directory for a dataset, with a filesystem `directory` resolved
+    /// against `clp_home`.
+    ///
+    /// # Returns
+    ///
+    /// The filesystem `directory` resolved against `clp_home` (unchanged if it is already absolute;
+    /// otherwise, joined with `clp_home`), or the S3 key prefix, joined with `dataset`.
+    #[must_use]
+    pub fn abs_dataset_archive_storage_directory(
+        &self,
+        clp_home: &Path,
+        dataset: &DatasetName,
+    ) -> String {
+        match &self.storage {
+            ArchiveOutputStorage::Fs { directory } => {
+                make_config_path_absolute(clp_home, directory)
+                    .join(dataset.as_str())
+                    .to_string_lossy()
+                    .into_owned()
+            }
+            ArchiveOutputStorage::S3 { .. } => self.dataset_archive_storage_directory(dataset),
+        }
+    }
+
     /// Derives the S3 object key of an archive in a dataset.
     ///
     /// # Returns
@@ -949,6 +965,52 @@ mod tests {
             archive_output.dataset_archive_storage_directory(&DatasetName::default()),
             "prefix/default"
         );
+    }
+
+    #[test]
+    fn abs_dataset_archive_storage_directory_joins_relative_fs_directory() {
+        let archive_output = ArchiveOutput {
+            storage: ArchiveOutputStorage::Fs {
+                directory: "var/data/archives".to_owned(),
+            },
+            ..ArchiveOutput::default()
+        };
+        let dataset = DatasetName::try_from("logs".to_owned()).expect("valid dataset name");
+
+        assert_eq!(
+            archive_output.abs_dataset_archive_storage_directory(Path::new("/opt/clp"), &dataset),
+            "/opt/clp/var/data/archives/logs"
+        );
+    }
+
+    #[test]
+    fn abs_dataset_archive_storage_directory_leaves_absolute_fs_directory_unchanged() {
+        let archive_output = ArchiveOutput {
+            storage: ArchiveOutputStorage::Fs {
+                directory: "/var/data/archives".to_owned(),
+            },
+            ..ArchiveOutput::default()
+        };
+        let dataset = DatasetName::try_from("logs".to_owned()).expect("valid dataset name");
+
+        assert_eq!(
+            archive_output.abs_dataset_archive_storage_directory(Path::new("/opt/clp"), &dataset),
+            "/var/data/archives/logs"
+        );
+    }
+
+    #[test]
+    fn abs_dataset_archive_storage_directory_leaves_s3_key_prefix_unresolved() {
+        let archive_output = s3_config_with_staging_directory("var/staged-archives").archive_output;
+        let dataset = DatasetName::try_from("logs".to_owned()).expect("valid dataset name");
+
+        for clp_home in ["/opt/clp", "/home/clp"] {
+            assert_eq!(
+                archive_output.abs_dataset_archive_storage_directory(Path::new(clp_home), &dataset),
+                "prefix/logs",
+                "the key prefix should not be resolved against {clp_home}"
+            );
+        }
     }
 
     #[test]
