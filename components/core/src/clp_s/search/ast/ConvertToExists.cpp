@@ -5,15 +5,15 @@
 #include "EmptyExpr.hpp"
 #include "FilterExpr.hpp"
 #include "Literal.hpp"
+#include "NegationNormalForm.hpp"
 #include "OrExpr.hpp"
-#include "OrOfAndForm.hpp"
 
 namespace clp_s::search::ast {
 std::shared_ptr<Expression> ConvertToExists::run(std::shared_ptr<Expression>& expr) {
     expr = convert(expr);
 
     if (m_needs_standard_form) {
-        OrOfAndForm pass;
+        NegationNormalForm pass;
         expr = pass.run(expr);
     }
 

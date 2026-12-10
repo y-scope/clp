@@ -5,6 +5,8 @@ set(
     CLP_S_AST_SOURCES
     AndExpr.cpp
     AndExpr.hpp
+    AnyOccurrenceExpr.cpp
+    AnyOccurrenceExpr.hpp
     ColumnDescriptor.cpp
     ColumnDescriptor.hpp
     ConstantProp.cpp
@@ -21,14 +23,12 @@ set(
     FilterExpr.hpp
     FilterOperation.hpp
     Literal.hpp
-    NarrowSchemasExpr.cpp
-    NarrowSchemasExpr.hpp
     NarrowTypes.cpp
     NarrowTypes.hpp
+    NegationNormalForm.cpp
+    NegationNormalForm.hpp
     OrExpr.cpp
     OrExpr.hpp
-    OrOfAndForm.cpp
-    OrOfAndForm.hpp
     SearchUtils.cpp
     SearchUtils.hpp
     SetTimestampLiteralPrecision.cpp

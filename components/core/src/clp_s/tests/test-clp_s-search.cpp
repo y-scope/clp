@@ -43,8 +43,8 @@
 #include "../src/clp_s/search/ast/Expression.hpp"
 #include "../src/clp_s/search/ast/FilterExpr.hpp"
 #include "../src/clp_s/search/ast/NarrowTypes.hpp"
+#include "../src/clp_s/search/ast/NegationNormalForm.hpp"
 #include "../src/clp_s/search/ast/OrExpr.hpp"
-#include "../src/clp_s/search/ast/OrOfAndForm.hpp"
 #include "../src/clp_s/search/ast/ValueLiteral.hpp"
 #include "../src/clp_s/search/EvaluateRangeIndexFilters.hpp"
 #include "../src/clp_s/search/EvaluateTimestampIndex.hpp"
@@ -125,7 +125,7 @@ auto search_archive(
  * Runs schema matching for `query` on every archive in `cTestSearchArchiveDirectory`, and checks
  * that, for every matched schema:
  * - every filter pinned to a leaf position is bound to the node the schema stores at that position;
- * - every column reported as searched is a node the schema contains.
+ * - every filter bound to a node is bound to one the schema contains.
  * @param query
  */
 auto check_decomposed_leaf_bindings(std::string const& query) -> void;
@@ -306,7 +306,7 @@ auto standardize_query(std::shared_ptr<clp_s::search::ast::Expression> expr)
     REQUIRE(nullptr != expr);
     REQUIRE(nullptr == std::dynamic_pointer_cast<clp_s::search::ast::EmptyExpr>(expr));
 
-    clp_s::search::ast::OrOfAndForm standardize_pass;
+    clp_s::search::ast::NegationNormalForm standardize_pass;
     expr = standardize_pass.run(expr);
     REQUIRE(nullptr != expr);
 
@@ -398,10 +398,11 @@ auto check_decomposed_leaf_bindings(std::string const& query) -> void {
                         schema_node_ids.insert(node_id);
                     }
             );
-            for (auto const& node : schema_tree->get_nodes()) {
-                if (match_pass->schema_searches_against_column(schema_id, node.get_id())) {
-                    CAPTURE(node.get_id());
-                    CHECK(schema_node_ids.contains(node.get_id()));
+            for (auto const& filter : collect_filters(schema_expr)) {
+                auto const& column{*filter->get_column()};
+                if (column.is_bound()) {
+                    CAPTURE(column.get_bound_node_id());
+                    CHECK(schema_node_ids.contains(column.get_bound_node_id()));
                 }
             }
 
@@ -913,15 +914,11 @@ TEST_CASE("clp-s-search", "[clp-s][search]") {
     auto structurize_arrays = GENERATE(true, false);
     auto single_file_archive = GENERATE(true, false);
 
-    // Records 7 (`arr: [{"a": 999}, {"b": 1001}]`) and 14 (`o: [0, 5]`) have arrays with no element
-    // compatible with a string, so the filter is undefined on them and `NOT` doesn't match. With
-    // structurized arrays their schemas resolve `*` to no string-compatible node and are still
-    // folded to a match under inversion.
+    // Records 7, 8, 13 and 14 have no value compatible with a string, whether their arrays are
+    // structurized or not, so the filter is undefined on them and `NOT` doesn't match.
     queries_and_results.emplace_back(
             R"aa(NOT *: "zzz")aa",
-            structurize_arrays
-                    ? std::vector<int64_t>{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14}
-                    : std::vector<int64_t>{0, 1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 12, 13}
+            std::vector<int64_t>{0, 1, 2, 3, 4, 5, 6, 9, 10, 11, 12}
     );
 
     TestOutputCleaner const test_cleanup{{std::string{cTestSearchArchiveDirectory}}};
@@ -1315,9 +1312,9 @@ TEST_CASE("clp-s-search-clpp", "[clp-s][search][clpp]") {
             // StructurizedText, so it is resolved without decomposition.
             {R"aa(msg: "xxx")aa", {}},
             {R"aa(NOT msg: "xxx")aa", {1, 2, 3, 4, 5, 6}},
-            // Records 7 and 14 have unstructured arrays with no element compatible with a string,
-            // so the filter is undefined on them and `NOT` doesn't match.
-            {R"aa(NOT *: "zzz")aa", {0, 1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 12, 13}},
+            // Records 7, 8, 13 and 14 have no value compatible with a string, so the filter is
+            // undefined on them and `NOT` doesn't match.
+            {R"aa(NOT *: "zzz")aa", {0, 1, 2, 3, 4, 5, 6, 9, 10, 11, 12}},
             {R"aa(idx: 0 OR NOT msg: "xxx")aa", {0, 1, 2, 3, 4, 5, 6}}
     };
     std::vector<std::pair<std::string, std::vector<int64_t>>> const decomposed_queries_and_results{
@@ -1386,11 +1383,11 @@ TEST_CASE("clp-s-search-clpp-mixed-type-columns", "[clp-s][search][clpp]") {
             {R"aa(NOT (msg: "Msg 0*" OR msg: "Msg 1*"))aa", {6, 7}},
             {R"aa(NOT msg: "two words")aa", {0, 6}},
             {R"aa(NOT *.msg: "Msg 0*")aa", {3, 6, 7}},
-            // idx 5's only `msg`-shaped occurrence is an unstructured array with no string
-            // element, so a string-pattern filter is undefined on it and `NOT *: ...` drops it.
-            {R"aa(NOT *: "Msg 0*")aa", {1, 2, 3, 4, 6, 7}},
-            {R"aa(NOT *: plain)aa", {0, 1, 2, 3, 4, 7}},
-            {R"aa(NOT *: "two words")aa", {0, 1, 2, 3, 4, 6}},
+            // idx 1, 4 and 5 have no value compatible with a string (idx 5's array has no string
+            // element), so a string-pattern filter is undefined on them and `NOT *: ...` drops them.
+            {R"aa(NOT *: "Msg 0*")aa", {2, 3, 6, 7}},
+            {R"aa(NOT *: plain)aa", {0, 2, 3, 7}},
+            {R"aa(NOT *: "two words")aa", {0, 2, 3, 6}},
     };
     auto const single_file_archive = GENERATE(true, false);
     TestOutputCleaner const test_cleanup{{std::string{cTestSearchArchiveDirectory}}};

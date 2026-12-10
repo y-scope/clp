@@ -286,6 +286,40 @@ public:
     auto get_descriptor_list() -> DescriptorList& { return m_descriptors; }
 
     /**
+     * @return The list of descriptors.
+     */
+    [[nodiscard]] auto get_descriptor_list() const -> DescriptorList const& {
+        return m_descriptors;
+    }
+
+    /**
+     * Sets the key path left to resolve inside the unstructured array this column is bound to.
+     * @param tokens The keys to follow from the array's elements; empty to match the elements
+     * themselves, or a single wildcard token to match every value nested in the array.
+     */
+    auto set_unresolved_tokens(DescriptorList tokens) -> void {
+        m_unresolved_tokens = std::move(tokens);
+    }
+
+    /**
+     * @return Whether this column matches every value nested at any depth in the unstructured
+     * array it is bound to.
+     */
+    [[nodiscard]] auto matches_any_array_value() const -> bool {
+        return 1 == m_unresolved_tokens.size() && m_unresolved_tokens.front().wildcard();
+    }
+
+    /**
+     * Pins this column to one leaf placeholder of one StructurizedText occurrence.
+     * @param occurrence_idx The same-node StructurizedText occurrence index in document order.
+     * @param leaf_position The StructurizedText-relative leaf placeholder position.
+     */
+    auto pin_to_leaf(size_t occurrence_idx, size_t leaf_position) -> void {
+        m_pinned_leaf
+                = LeafPosition{.occurrence_idx = occurrence_idx, .leaf_position = leaf_position};
+    }
+
+    /**
      * Set the unresolved tokens for this column descriptor to a suffix of the descriptor list.
      * Used for array searches.
      * FIXME: this is incredibly confusing to use

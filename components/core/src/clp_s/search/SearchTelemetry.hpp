@@ -81,11 +81,14 @@ struct SearchResultMetrics {
     uint64_t num_archive_records_matching_query{};
     uint64_t num_archive_schemas{};
     uint64_t num_bytes_output{};
+    uint64_t num_clpp_decompositions{};
     uint64_t num_clpp_interpretations{};
     uint64_t num_column_scan_filters{};
     uint64_t num_matched_schemas{};
     uint64_t num_messages_evaluated{};
     uint64_t num_query_runner_filters{};
+    // The number of filters in the expressions schema matching built for the matched schemas.
+    uint64_t num_schema_filters{};
     uint64_t num_schemas_scanned{};
     uint64_t num_schemas_with_matches{};
 };

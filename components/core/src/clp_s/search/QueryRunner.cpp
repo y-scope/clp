@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -33,6 +34,7 @@
 #include "../SchemaTree.hpp"
 #include "../Utils.hpp"
 #include "ast/AndExpr.hpp"
+#include "ast/AnyOccurrenceExpr.hpp"
 #include "ast/ColumnDescriptor.hpp"
 #include "ast/Expression.hpp"
 #include "ast/FilterExpr.hpp"
@@ -109,6 +111,18 @@ auto wildcard_matches_number(T value, std::string_view pattern, bool ignore_case
  */
 [[nodiscard]] auto rewrite_nexists_array_op(ast::FilterOperation& op) -> bool;
 
+/**
+ * @param value
+ * @return `value` with True and False swapped; Unknown stays Unknown.
+ */
+[[nodiscard]] auto invert_value(EvaluatedValue value) -> EvaluatedValue;
+
+/**
+ * @param expr
+ * @return Whether `expr` is a filter or a constant.
+ */
+[[nodiscard]] auto is_leaf_expression(Expression const& expr) -> bool;
+
 template <typename T>
 auto evaluate_numeric_wildcard_filter(
         ast::FilterOperation op,
@@ -182,47 +196,39 @@ auto rewrite_nexists_array_op(ast::FilterOperation& op) -> bool {
     return true;
 }
 
-/**
- * Folds a string equality filter that no compatible value can match. Before inversion `EQ` is False
- * and `NEQ` is True.
- * @param filter
- * @return The filter's value, with the filter's inversion applied.
- * @throws ReaderUtils::OperationFailed if the filter's operation is not `EQ` or `NEQ`.
- */
-[[nodiscard]] auto fold_unmatchable_string_filter(ast::FilterExpr const& filter) -> EvaluatedValue {
-    switch (filter.get_operation()) {
-        case ast::FilterOperation::EQ:
-            return filter.is_inverted() ? EvaluatedValue::True : EvaluatedValue::False;
-        case ast::FilterOperation::NEQ:
-            return filter.is_inverted() ? EvaluatedValue::False : EvaluatedValue::True;
-        case ast::FilterOperation::LT:
-        case ast::FilterOperation::GT:
-        case ast::FilterOperation::LTE:
-        case ast::FilterOperation::GTE:
-        case ast::FilterOperation::EXISTS:
-        case ast::FilterOperation::NEXISTS:
+auto invert_value(EvaluatedValue value) -> EvaluatedValue {
+    switch (value) {
+        case EvaluatedValue::True:
+            return EvaluatedValue::False;
+        case EvaluatedValue::False:
+            return EvaluatedValue::True;
+        case EvaluatedValue::Unknown:
             break;
     }
-    throw ReaderUtils::OperationFailed(ErrorCodeUnsupported, __FILENAME__, __LINE__);
+    return EvaluatedValue::Unknown;
+}
+
+auto is_leaf_expression(Expression const& expr) -> bool {
+    return nullptr != dynamic_cast<FilterExpr const*>(&expr)
+           || ast::EmptyExpr::as_constant(expr).has_value();
 }
 }  // namespace
-
-void QueryRunner::global_init() {
-    populate_internal_columns();
-}
 
 auto QueryRunner::schema_init(int32_t schema_id) -> EvaluatedValue {
     PROFILE_SCOPE("schema_init");
     m_expr_clp_query.clear();
     m_expr_var_match_map.clear();
-    m_wildcard_to_searched_basic_columns.clear();
-    m_wildcard_string_storage.clear();
-    m_wildcard_type_mask = 0;
+    m_evaluation_nodes.clear();
+    m_searched_columns.clear();
     m_expr = m_schema_expressions.at(schema_id);
-    m_schema = schema_id;
-    populate_searched_wildcard_columns(m_expr);
 
-    m_expression_value = constant_propagate(m_expr);
+    auto const constant{fold_dictionary_constants(*m_expr)};
+    if (constant.has_value()) {
+        m_expression_value = defined_value(constant.value());
+        return m_expression_value;
+    }
+    m_expression_value = EvaluatedValue::Unknown;
+    compile_expression(*m_expr);
     return m_expression_value;
 }
 
@@ -236,11 +242,7 @@ void QueryRunner::clear_readers() {
 }
 
 void QueryRunner::initialize_reader(int32_t column_id, BaseColumnReader* column_reader) {
-    if ((0
-         != (m_wildcard_type_mask
-             & SchemaNode::node_to_literal_type(m_schema_tree->get_node(column_id).get_type())))
-        || m_match->schema_searches_against_column(m_schema, column_id))
-    {
+    if (m_searched_columns.contains(column_id)) {
         if (auto* const clp_reader = dynamic_cast<ClpStringColumnReader*>(column_reader);
             nullptr != clp_reader && NodeType::ClpString == clp_reader->get_type())
         {
@@ -276,33 +278,28 @@ void QueryRunner::init(SchemaReader* reader, std::vector<BaseColumnReader*> cons
         initialize_reader(column_id, column_reader);
     }
 
-    populate_positional_readers(m_expr, column_readers);
+    populate_positional_readers(column_readers);
 }
 
-auto QueryRunner::populate_positional_readers(
-        std::shared_ptr<Expression> const& expr,
-        std::vector<BaseColumnReader*> const& column_readers
-) -> void {
-    if (expr->has_only_expression_operands()) {
-        for (auto const& op : expr->get_op_list()) {
-            populate_positional_readers(std::static_pointer_cast<Expression>(op), column_readers);
+auto QueryRunner::populate_positional_readers(std::vector<BaseColumnReader*> const& column_readers)
+        -> void {
+    for (auto const& node : m_evaluation_nodes) {
+        if (EvaluationNode::Kind::Filter != node.kind
+            || false == node.filter->get_column()->get_leaf_position().has_value())
+        {
+            continue;
         }
-        return;
-    }
-    auto filter{std::dynamic_pointer_cast<FilterExpr>(expr)};
-    if (nullptr == filter || false == filter->get_column()->get_leaf_position().has_value()) {
-        return;
-    }
-    auto* const reader{find_positional_reader(*filter->get_column(), column_readers)};
-    if (nullptr == reader) {
-        return;
-    }
-    if (auto* const var_reader{dynamic_cast<VariableStringColumnReader*>(reader)};
-        nullptr != var_reader)
-    {
-        m_positional_readers.var_string[filter.get()].push_back(var_reader);
-    } else {
-        m_positional_readers.basic[filter.get()].push_back(reader);
+        auto* const reader{find_positional_reader(*node.filter->get_column(), column_readers)};
+        if (nullptr == reader) {
+            continue;
+        }
+        if (auto* const var_reader{dynamic_cast<VariableStringColumnReader*>(reader)};
+            nullptr != var_reader)
+        {
+            m_positional_readers.var_string[node.filter].push_back(var_reader);
+        } else {
+            m_positional_readers.basic[node.filter].push_back(reader);
+        }
     }
 }
 
@@ -385,214 +382,186 @@ std::string& QueryRunner::get_cached_decompressed_unstructured_array(int32_t col
 }
 
 bool QueryRunner::filter(uint64_t cur_message) {
-    m_cur_message = cur_message;
-    m_extracted_unstructured_arrays.clear();
-    return evaluate(m_expr.get(), m_schema);
-}
-
-bool QueryRunner::evaluate(Expression* expr, int32_t schema) {
-    if (m_expression_value == EvaluatedValue::True) {
+    if (EvaluatedValue::True == m_expression_value) {
         return true;
     }
+    m_cur_message = cur_message;
+    m_extracted_unstructured_arrays.clear();
+    return EvaluatedValue::True == evaluate();
+}
 
-    Expression* cur = expr;
-    ExpressionType cur_type = ExpressionType::Filter;
-    bool ret = false;
-
-    if (dynamic_cast<AndExpr*>(cur)) {
-        cur_type = ExpressionType::And;
-        m_expression_state.emplace(cur_type, cur->op_begin());
-        ret = true;
-    } else if (dynamic_cast<OrExpr*>(cur)) {
-        cur_type = ExpressionType::Or;
-        m_expression_state.emplace(cur_type, cur->op_begin());
-        ret = false;
+auto QueryRunner::EvaluationFrame::add_operand_value(
+        EvaluationNode::Kind kind,
+        EvaluatedValue value
+) -> bool {
+    switch (kind) {
+        case EvaluationNode::Kind::And:
+            is_decided = EvaluatedValue::False == value;
+            has_unknown_operand |= EvaluatedValue::Unknown == value;
+            break;
+        case EvaluationNode::Kind::Or:
+            is_decided = EvaluatedValue::True == value;
+            has_unknown_operand |= EvaluatedValue::Unknown == value;
+            break;
+        case EvaluationNode::Kind::AnyOccurrence:
+            is_decided = EvaluatedValue::True == value;
+            has_false_operand |= EvaluatedValue::False == value;
+            break;
+        case EvaluationNode::Kind::Filter:
+        case EvaluationNode::Kind::Constant:
+            break;
     }
-
-    do {
-        switch (cur_type) {
-            case ExpressionType::And:
-                if (false == ret || m_expression_state.top().second == cur->op_end()) {
-                    m_expression_state.pop();
-                    break;
-                } else {
-                    cur = static_cast<Expression*>((m_expression_state.top().second++)->get());
-                    if (dynamic_cast<FilterExpr*>(cur)) {
-                        cur_type = ExpressionType::Filter;
-                    } else {
-                        // must be an OR-expr because AST would have been simplified
-                        // to eliminate nested AND
-                        cur_type = ExpressionType::Or;
-                        m_expression_state.emplace(cur_type, cur->op_begin());
-                        ret = false;
-                    }
-                    continue;
-                }
-            case ExpressionType::Filter:
-                ret = evaluate_inverted_filter(static_cast<FilterExpr*>(cur), schema);
-                break;
-            case ExpressionType::Or:
-                if (ret || m_expression_state.top().second == cur->op_end()) {
-                    m_expression_state.pop();
-                    break;
-                } else {
-                    cur = static_cast<Expression*>((m_expression_state.top().second++)->get());
-                    if (dynamic_cast<FilterExpr*>(cur)) {
-                        cur_type = ExpressionType::Filter;
-                    } else {
-                        // must be an AND-expr because AST would have been simplified
-                        // to eliminate nested OR
-                        cur_type = ExpressionType::And;
-                        m_expression_state.emplace(cur_type, cur->op_begin());
-                        ret = true;
-                    }
-                    continue;
-                }
-        }
-
-        if (ExpressionType::Filter != cur_type && cur->is_inverted()) {
-            ret = !ret;
-        }
-        if (false == m_expression_state.empty()) {
-            cur_type = m_expression_state.top().first;
-        }
-        cur = cur->get_parent();
-    } while (cur != nullptr);
-
-    return ret;
+    return is_decided;
 }
 
-auto QueryRunner::evaluate_inverted_filter(FilterExpr* expr, int32_t schema) -> bool {
-    auto const value{
-            expr->get_column()->is_pure_wildcard() ? evaluate_wildcard_filter(expr, schema)
-                                                   : evaluate_filter(expr, schema)
-    };
-    return EvaluatedValue::Unknown != value
-           && (EvaluatedValue::True == value) != expr->is_inverted();
-}
-
-auto QueryRunner::evaluate_wildcard_filter(FilterExpr* expr, int32_t schema) -> EvaluatedValue {
-    bool any_defined{false};
-    bool any_unknown{false};
-    auto const collect{[&any_defined, &any_unknown](EvaluatedValue const value) -> bool {
-        any_defined |= EvaluatedValue::Unknown != value;
-        any_unknown |= EvaluatedValue::Unknown == value;
-        return EvaluatedValue::True == value;
-    }};
-    auto literal = expr->get_operand();
-    auto* column = expr->get_column().get();
-    auto op = expr->get_operation();
-    auto const& subtree_type{column->get_subtree_type()};
-    auto const matches_metadata{
-            subtree_type.has_value() && constants::cMetadataSubtreeType == subtree_type.value()
-    };
-    auto const& storage{m_wildcard_string_storage.at(column)};
-    if (storage.clp) {
-        if (can_never_equal_stored_string(*literal, NodeType::ClpString)) {
-            any_defined = true;
-        } else {
-            auto* const q{m_expr_clp_query.at(expr)};
-            for (auto const& entry : m_clp_string_readers) {
-                if (false == matches_metadata && m_metadata_columns.contains(entry.first)) {
-                    continue;
-                }
-                if (collect(defined_value(evaluate_clp_string_filter(op, q, entry.second)))) {
-                    return EvaluatedValue::True;
-                }
+auto QueryRunner::EvaluationFrame::get_value(EvaluationNode const& node) const -> EvaluatedValue {
+    auto value{EvaluatedValue::Unknown};
+    switch (node.kind) {
+        case EvaluationNode::Kind::And:
+            if (is_decided) {
+                value = EvaluatedValue::False;
+            } else if (false == has_unknown_operand) {
+                value = EvaluatedValue::True;
             }
-        }
+            break;
+        case EvaluationNode::Kind::Or:
+            if (is_decided) {
+                value = EvaluatedValue::True;
+            } else if (false == has_unknown_operand) {
+                value = EvaluatedValue::False;
+            }
+            break;
+        case EvaluationNode::Kind::AnyOccurrence:
+            if (is_decided) {
+                value = EvaluatedValue::True;
+            } else if (node.flag || has_false_operand) {
+                value = EvaluatedValue::False;
+            }
+            break;
+        case EvaluationNode::Kind::Filter:
+        case EvaluationNode::Kind::Constant:
+            break;
     }
+    return node.inverted ? invert_value(value) : value;
+}
 
-    if (storage.var || storage.text) {
-        if (storage.var && false == storage.text
-            && can_never_equal_stored_string(*literal, NodeType::VarString))
+auto QueryRunner::compile_expression(Expression& expr) -> void {
+    struct PendingConnective {
+        Expression* connective;
+        OpList::iterator next_operand;
+        size_t node_idx;
+    };
+
+    m_evaluation_nodes.clear();
+    std::vector<PendingConnective> pending;
+    auto const add_node{[&](Expression* cur) -> void {
+        EvaluationNode node{.inverted = cur->is_inverted()};
+        if (auto* const filter{dynamic_cast<FilterExpr*>(cur)}; nullptr != filter) {
+            node.kind = EvaluationNode::Kind::Filter;
+            node.filter = filter;
+        } else if (auto const constant{ast::EmptyExpr::as_constant(*cur)}; constant.has_value()) {
+            node.kind = EvaluationNode::Kind::Constant;
+            node.inverted = false;
+            node.flag = constant.value();
+        } else if (nullptr != dynamic_cast<AndExpr*>(cur)) {
+            node.kind = EvaluationNode::Kind::And;
+        } else if (nullptr != dynamic_cast<OrExpr*>(cur)) {
+            node.kind = EvaluationNode::Kind::Or;
+        } else if (auto const* const any_occurrence{dynamic_cast<ast::AnyOccurrenceExpr*>(cur)};
+                   nullptr != any_occurrence)
         {
-            any_defined = true;
+            node.kind = EvaluationNode::Kind::AnyOccurrence;
+            node.flag = any_occurrence->has_defined_occurrence();
         } else {
-            auto* const matching_vars{m_expr_var_match_map.at(expr)};
-            for (auto const& entry : m_var_string_readers) {
-                if (false == matches_metadata && m_metadata_columns.contains(entry.first)) {
-                    continue;
-                }
-                if (collect(defined_value(
-                            evaluate_var_string_filter(op, entry.second, matching_vars)
-                    )))
-                {
-                    return EvaluatedValue::True;
-                }
-            }
+            throw ReaderUtils::OperationFailed(ErrorCodeUnsupported, __FILENAME__, __LINE__);
         }
-    }
-
-    if (column->matches_type(LiteralType::TimestampT)) {
-        if (nullptr != m_deprecated_datestring_reader) {
-            if (collect(defined_value(
-                        evaluate_epoch_date_filter(op, m_deprecated_datestring_reader, literal)
-                )))
-            {
-                return EvaluatedValue::True;
+        m_evaluation_nodes.push_back(node);
+        if (node.is_leaf()) {
+            m_evaluation_nodes.back().end = m_evaluation_nodes.size();
+            if (nullptr != node.filter) {
+                m_searched_columns.emplace(node.filter->get_column()->get_bound_node_id());
             }
-        } else {
-            for (auto entry : m_timestamp_readers) {
-                if (false == matches_metadata && m_metadata_columns.contains(entry.first)) {
-                    continue;
-                }
-                if (collect(defined_value(evaluate_timestamp_filter(op, entry.second, literal)))) {
-                    return EvaluatedValue::True;
-                }
-            }
+            return;
         }
-    }
+        pending.push_back({cur, cur->op_begin(), m_evaluation_nodes.size() - 1});
+    }};
 
-    for (int32_t column_id : m_wildcard_to_searched_basic_columns[column]) {
-        if (false == matches_metadata && m_metadata_columns.contains(column_id)) {
+    add_node(&expr);
+    while (false == pending.empty()) {
+        auto& connective{pending.back()};
+        if (connective.connective->op_end() == connective.next_operand) {
+            m_evaluation_nodes[connective.node_idx].end = m_evaluation_nodes.size();
+            pending.pop_back();
             continue;
         }
-        if (collect(evaluate_wildcard_basic_column(op, column_id, literal))) {
-            return EvaluatedValue::True;
+        add_node(static_cast<Expression*>((connective.next_operand++)->get()));
+    }
+}
+
+auto QueryRunner::evaluate() -> EvaluatedValue {
+    m_evaluation_frames.clear();
+    size_t node_idx{0};
+    while (true) {
+        // The value of the expression that was just evaluated, if any.
+        std::optional<EvaluatedValue> value;
+        auto const& node{m_evaluation_nodes[node_idx]};
+        if (node.is_leaf()) {
+            value = evaluate_leaf(node);
+            node_idx = node.end;
+        } else {
+            m_evaluation_frames.push_back({.node_idx = node_idx});
+            ++node_idx;
+        }
+
+        while (true) {
+            if (m_evaluation_frames.empty()) {
+                return value.value();
+            }
+            auto& frame{m_evaluation_frames.back()};
+            auto const& connective{m_evaluation_nodes[frame.node_idx]};
+            bool const is_decided{
+                    value.has_value() && frame.add_operand_value(connective.kind, value.value())
+            };
+            if (false == is_decided && node_idx < connective.end) {
+                break;
+            }
+            value = frame.get_value(connective);
+            node_idx = connective.end;
+            m_evaluation_frames.pop_back();
         }
     }
-
-    return any_defined || false == any_unknown ? EvaluatedValue::False : EvaluatedValue::Unknown;
 }
 
-auto QueryRunner::evaluate_wildcard_basic_column(
-        FilterOperation op,
-        int32_t column_id,
-        std::shared_ptr<Literal> const& literal
-) -> EvaluatedValue {
-    switch (SchemaNode::node_to_literal_type(m_schema_tree->get_node(column_id).get_type())) {
-        case LiteralType::IntegerT:
-            return defined_value(evaluate_int_filter(op, m_basic_readers.at(column_id), literal));
-        case LiteralType::FloatT:
-            return defined_value(evaluate_float_filter(op, m_basic_readers.at(column_id), literal));
-        case LiteralType::BooleanT:
-            return defined_value(evaluate_bool_filter(op, m_basic_readers.at(column_id), literal));
-        case LiteralType::ArrayT:
-            return evaluate_wildcard_array_filter(
-                    op,
-                    get_cached_decompressed_unstructured_array(column_id),
-                    literal
-            );
-        default:
-            return EvaluatedValue::False;
+auto QueryRunner::evaluate_leaf(EvaluationNode const& node) -> EvaluatedValue {
+    if (EvaluationNode::Kind::Constant == node.kind) {
+        return defined_value(node.flag);
     }
+    auto const value{evaluate_filter(node.filter)};
+    return node.inverted ? invert_value(value) : value;
 }
 
-auto QueryRunner::evaluate_filter(FilterExpr* expr, int32_t schema) -> EvaluatedValue {
-    auto const& column{expr->get_column()};
-    if (LiteralType::ArrayT == column->get_literal_type()) {
-        return evaluate_array_filter(
+auto QueryRunner::evaluate_filter(FilterExpr* expr) -> EvaluatedValue {
+    auto const column{expr->get_column()};
+    if (LiteralType::ArrayT != column->get_literal_type()) {
+        return defined_value(evaluate_scalar_filter(expr));
+    }
+    auto& array_text{get_cached_decompressed_unstructured_array(column->get_bound_node_id())};
+    if (column->matches_any_array_value()) {
+        return evaluate_wildcard_array_filter(
                 expr->get_operation(),
-                column->get_unresolved_tokens(),
-                get_cached_decompressed_unstructured_array(column->get_bound_node_id()),
+                array_text,
                 expr->get_operand()
         );
     }
-    return defined_value(evaluate_scalar_filter(expr, schema));
+    return evaluate_array_filter(
+            expr->get_operation(),
+            column->get_unresolved_tokens(),
+            array_text,
+            expr->get_operand()
+    );
 }
 
-auto QueryRunner::evaluate_scalar_filter(FilterExpr* expr, int32_t schema) -> bool {
+auto QueryRunner::evaluate_scalar_filter(FilterExpr* expr) -> bool {
     auto* column = expr->get_column().get();
     auto const node_id{column->get_bound_node_id()};
     auto literal = expr->get_operand();
@@ -1189,252 +1158,104 @@ auto QueryRunner::get_or_build_var_matches(std::string const& query_string)
     return &matching_vars;
 }
 
-void QueryRunner::populate_internal_columns() {
-    int32_t metadata_subtree_root_node_id = m_schema_tree->get_metadata_subtree_node_id();
-    if (-1 == metadata_subtree_root_node_id) {
+auto QueryRunner::FoldingFrame::add_operand_value(std::optional<bool> value) -> void {
+    if (false == value.has_value()) {
+        ++next_operand;
         return;
     }
+    if (deciding_value == value.value()) {
+        is_decided = true;
+        return;
+    }
+    if (auto* const any_occurrence{dynamic_cast<ast::AnyOccurrenceExpr*>(connective)};
+        nullptr != any_occurrence)
+    {
+        // Every constant operand of an `AnyOccurrenceExpr` is a defined occurrence.
+        any_occurrence->set_has_defined_occurrence();
+    }
+    next_operand = connective->get_op_list().erase(next_operand);
+}
 
-    // This code assumes that the metadata subtree contains no nested structures
-    auto& metadata_node = m_schema_tree->get_node(metadata_subtree_root_node_id);
-    for (auto child_id : metadata_node.get_children_ids()) {
-        m_metadata_columns.insert(child_id);
+auto QueryRunner::FoldingFrame::get_value() const -> std::optional<bool> {
+    if (is_decided) {
+        return deciding_value != connective->is_inverted();
+    }
+    if (0 == connective->get_num_operands()) {
+        return deciding_value == connective->is_inverted();
+    }
+    return std::nullopt;
+}
+
+auto QueryRunner::fold_dictionary_constants(Expression& root) -> std::optional<bool> {
+    if (is_leaf_expression(root)) {
+        return fold_filter(root);
+    }
+    auto const new_frame{[](Expression& connective) -> FoldingFrame {
+        bool const is_and{nullptr != dynamic_cast<AndExpr*>(&connective)};
+        if (false == is_and && nullptr == dynamic_cast<OrExpr*>(&connective)
+            && nullptr == dynamic_cast<ast::AnyOccurrenceExpr*>(&connective))
+        {
+            throw ReaderUtils::OperationFailed(ErrorCodeUnsupported, __FILENAME__, __LINE__);
+        }
+        return {.connective = &connective,
+                .next_operand = connective.op_begin(),
+                .deciding_value = false == is_and};
+    }};
+
+    std::vector<FoldingFrame> frames{new_frame(root)};
+    while (true) {
+        auto& frame{frames.back()};
+        if (frame.is_decided || frame.connective->op_end() == frame.next_operand) {
+            auto const value{frame.get_value()};
+            frames.pop_back();
+            if (frames.empty()) {
+                return value;
+            }
+            frames.back().add_operand_value(value);
+            continue;
+        }
+        auto& operand{static_cast<Expression&>(**frame.next_operand)};
+        if (is_leaf_expression(operand)) {
+            frame.add_operand_value(fold_filter(operand));
+            continue;
+        }
+        frames.push_back(new_frame(operand));
     }
 }
 
-void QueryRunner::populate_searched_wildcard_columns(std::shared_ptr<Expression> const& expr) {
-    if (expr->has_only_expression_operands()) {
-        for (auto const& op : expr->get_op_list()) {
-            populate_searched_wildcard_columns(std::static_pointer_cast<Expression>(op));
-        }
-    } else if (auto filter = std::dynamic_pointer_cast<FilterExpr>(expr)) {
-        auto col = filter->get_column().get();
-        if (false == col->is_pure_wildcard()) {
-            return;
-        }
-        auto& storage{m_wildcard_string_storage.try_emplace(col).first->second};
-        literal_type_bitmask_t matching_types{0};
-        (*m_schemas)[m_schema].get_view().for_each_node_id([&](mpt_node_id_t node) -> void {
-            if (m_metadata_columns.contains(node)) {
-                return;
-            }
-            auto const& tree_node{m_schema_tree->get_node(node)};
-            auto const tree_node_type{tree_node.get_type()};
-            // Decomposable nodes have no column reader; schema matching has already expanded the
-            // filter over them.
-            if (tree_node.is_decomposable()) {
-                return;
-            }
-            auto const literal_type{SchemaNode::node_to_literal_type(tree_node_type)};
-            if (false == col->matches_type(literal_type)) {
-                return;
-            }
-            matching_types |= literal_type;
-            switch (tree_node_type) {
-                case NodeType::ClpString:
-                    storage.clp = true;
-                    break;
-                case NodeType::VarString:
-                    storage.var = true;
-                    break;
-                case NodeType::UnstructurizedText:
-                    storage.text = true;
-                    break;
-                case NodeType::DeprecatedDateString:
-                    break;
-                default:
-                    m_wildcard_to_searched_basic_columns[col].insert(node);
-                    break;
-            }
-        });
-        col->set_matching_types(matching_types);
-        m_wildcard_type_mask |= matching_types;
+auto QueryRunner::fold_filter(Expression& leaf) -> std::optional<bool> {
+    if (auto const constant{ast::EmptyExpr::as_constant(leaf)}; constant.has_value()) {
+        return constant;
     }
-}
-
-EvaluatedValue QueryRunner::constant_propagate(std::shared_ptr<Expression> const& expr) {
-    if (std::dynamic_pointer_cast<OrExpr>(expr)) {
-        bool any_unknown = false;
-        std::vector<OpList::iterator> to_delete;
-        for (auto it = expr->op_begin(); it != expr->op_end(); it++) {
-            auto sub_expr = std::static_pointer_cast<Expression>(*it);
-            EvaluatedValue ret = constant_propagate(sub_expr);
-            if (ret == EvaluatedValue::True) {
-                return expr->is_inverted() ? EvaluatedValue::False : EvaluatedValue::True;
-            } else if (ret == EvaluatedValue::False) {
-                // no need to add this sub expression to used expression set
-                // but mark it for deletion
-                to_delete.push_back(it);
-            } else /*if (ret == EvaluatedValue::Unknown)*/ {
-                any_unknown = true;
-            }
-        }
-
-        if (any_unknown) {
-            // some unknowns -- delete guaranteed false entries, and
-            // propagate unknown
-            for (OpList::iterator& it : to_delete) {
-                expr->get_op_list().erase(it);
-            }
-            return EvaluatedValue::Unknown;
-        } else {
-            // no unknowns, and didn't early exit, so before inversion the evaluated
-            // value must be False
-            return expr->is_inverted() ? EvaluatedValue::True : EvaluatedValue::False;
-        }
-    } else if (std::dynamic_pointer_cast<AndExpr>(expr)) {
-        bool any_unknown = true;
-        std::vector<OpList::iterator> to_delete;
-        for (auto it = expr->op_begin(); it != expr->op_end(); it++) {
-            auto subExpr = std::static_pointer_cast<Expression>(*it);
-
-            EvaluatedValue ret = constant_propagate(subExpr);
-
-            if (ret == EvaluatedValue::False) {
-                return expr->is_inverted() ? EvaluatedValue::True : EvaluatedValue::False;
-            } else if (ret == EvaluatedValue::True) {
-                // no need to add this sub expression to used expression set
-                // but mark it for deletion
-                to_delete.push_back(it);
-            } else /*if (ret == EvaluatedValue::Unknown)*/ {
-                any_unknown = true;
-            }
-        }
-
-        if (any_unknown) {
-            // some unknowns -- delete guaranteed true entries, and
-            // propagate unknown
-            for (OpList::iterator& it : to_delete) {
-                expr->get_op_list().erase(it);
-            }
-            return EvaluatedValue::Unknown;
-        } else {
-            // no unknowns, and didn't early exit, so before inversion the evaluated
-            // value must be True
-            return expr->is_inverted() ? EvaluatedValue::False : EvaluatedValue::True;
-        }
-        return EvaluatedValue::Unknown;
-    } else if (auto const constant{ast::EmptyExpr::as_constant(*expr)}; constant.has_value()) {
-        return constant.value() ? EvaluatedValue::True : EvaluatedValue::False;
-    } else if (auto filter = std::dynamic_pointer_cast<FilterExpr>(expr)) {
-        if (filter->get_operation() == FilterOperation::EXISTS
-            || filter->get_operation() == FilterOperation::NEXISTS)
-        {
-            auto const& column{filter->get_column()};
-            bool const requires_array_scan{
-                    column->has_unresolved_tokens() && false == column->is_pure_wildcard()
-                    && column->matches_exactly(LiteralType::ArrayT) && column->is_bound()
-            };
-            if (false == requires_array_scan) {
-                // Schema matching has already restricted this schema to ones in which the
-                // existence filter holds (including for pure wildcard columns), so it holds for
-                // every record.
-                return EvaluatedValue::True;
-            }
-        } else if (filter->get_column()->is_pure_wildcard()
-                   && false == filter->get_column()->matches_any(ast::cAllTypes))
-        {
-            // No node this column can match in the schema is compatible with the filter, so it is
-            // False before inversion on every record, as in `evaluate_wildcard_filter`.
-            return filter->is_inverted() ? EvaluatedValue::True : EvaluatedValue::False;
-        } else if (filter->get_column()->is_pure_wildcard()
-                   && filter->get_column()->matches_type(LiteralType::StringT))
-        {
-            return propagate_pure_wildcard_string_filter(expr, filter);
-        } else if (filter->get_column()->matches_type(LiteralType::StringT)) {
-            std::string query_string;
-            if (false == filter->get_operand()->as_string(query_string, filter->get_operation())) {
-                return EvaluatedValue::Unknown;
-            }
-            auto const node_type{
-                    m_schema_tree->get_node(filter->get_column()->get_bound_node_id()).get_type()
-            };
-            if (can_never_equal_stored_string(*filter->get_operand(), node_type)) {
-                return fold_unmatchable_string_filter(*filter);
-            }
-            bool can_match{};
-            if (NodeType::ClpString == node_type) {
-                auto* const query{get_or_build_clp_query(query_string)};
-                m_expr_clp_query.try_emplace(expr.get(), query);
-                can_match = nullptr != query;
-            } else {
-                auto* const matching_vars{get_or_build_var_matches(query_string)};
-                m_expr_var_match_map.try_emplace(expr.get(), matching_vars);
-                can_match = false == matching_vars->empty();
-            }
-            if (can_match) {
-                return EvaluatedValue::Unknown;
-            }
-            return fold_unmatchable_string_filter(*filter);
-        } else {
-            return EvaluatedValue::Unknown;
-        }
+    auto& filter{dynamic_cast<FilterExpr&>(leaf)};
+    auto const column{filter.get_column()};
+    if (LiteralType::StringT != column->get_literal_type()) {
+        return std::nullopt;
     }
-
-    return EvaluatedValue::Unknown;
-}
-
-auto QueryRunner::propagate_pure_wildcard_string_filter(
-        std::shared_ptr<Expression> const& expr,
-        std::shared_ptr<FilterExpr> const& filter
-) -> EvaluatedValue {
-    auto* const wildcard{filter->get_column().get()};
-    auto const& storage{m_wildcard_string_storage.at(wildcard)};
-    bool const has_clp_storage{storage.clp};
-    bool const has_var_storage{storage.var || storage.text};
-    bool matches_clp_string{false};
-    bool matches_var_string{false};
-    constexpr literal_type_bitmask_t cOtherTypes = LiteralType::ArrayT | ast::cIntegralTypes
-                                                   | LiteralType::NullT | LiteralType::BooleanT
-                                                   | LiteralType::TimestampT;
-    bool const has_other = wildcard->matches_any(cOtherTypes);
-    std::string filter_string;
-    if (false == filter->get_operand()->as_string(filter_string, filter->get_operation())) {
+    auto const op{filter.get_operation()};
+    if (FilterOperation::EQ != op && FilterOperation::NEQ != op) {
+        throw ReaderUtils::OperationFailed(ErrorCodeUnsupported, __FILENAME__, __LINE__);
+    }
+    std::string query_string;
+    if (false == filter.get_operand()->as_string(query_string, op)) {
         throw ReaderUtils::OperationFailed(ErrorCodeBadParam, __FILENAME__, __LINE__);
     }
-    if (has_clp_storage) {
-        if (can_never_equal_stored_string(*filter->get_operand(), NodeType::ClpString)) {
-            m_expr_clp_query.try_emplace(expr.get(), nullptr);
-        } else {
-            auto* const query{get_or_build_clp_query(filter_string)};
-            m_expr_clp_query.try_emplace(expr.get(), query);
-            matches_clp_string = nullptr != query;
-        }
-    }
-    if (has_var_storage) {
-        if (storage.var && false == storage.text
-            && can_never_equal_stored_string(*filter->get_operand(), NodeType::VarString))
-        {
-            m_expr_var_match_map.try_emplace(expr.get(), m_empty_var_match_set.get());
-        } else {
-            auto* const matching_vars{get_or_build_var_matches(filter_string)};
-            m_expr_var_match_map.try_emplace(expr.get(), matching_vars);
-            matches_var_string = false == matching_vars->empty();
-        }
-    }
 
-    bool const any_string_type{has_clp_storage || has_var_storage};
-    bool const no_string_matches{false == matches_clp_string && false == matches_var_string};
-    if (filter->get_operation() == FilterOperation::EQ) {
-        if (false == has_other && any_string_type && no_string_matches) {
-            return filter->is_inverted() ? EvaluatedValue::True : EvaluatedValue::False;
-        }
-        return EvaluatedValue::Unknown;
+    bool can_match{};
+    if (NodeType::ClpString == m_schema_tree->get_node(column->get_bound_node_id()).get_type()) {
+        auto* const query{get_or_build_clp_query(query_string)};
+        m_expr_clp_query.try_emplace(&filter, query);
+        can_match = nullptr != query;
+    } else {
+        auto const* const matching_vars{get_or_build_var_matches(query_string)};
+        m_expr_var_match_map.try_emplace(&filter, matching_vars);
+        can_match = false == matching_vars->empty();
     }
-    if (filter->get_operation() == FilterOperation::NEQ) {
-        bool const some_string_unmatched{
-                (has_clp_storage && false == matches_clp_string)
-                || (has_var_storage && false == matches_var_string)
-        };
-        if (some_string_unmatched) {
-            return filter->is_inverted() ? EvaluatedValue::False : EvaluatedValue::True;
-        }
-        if (false == any_string_type && false == has_other) {
-            return EvaluatedValue::False;
-        }
-        return EvaluatedValue::Unknown;
+    if (can_match) {
+        return std::nullopt;
     }
-    throw ReaderUtils::OperationFailed(ErrorCodeUnsupported, __FILENAME__, __LINE__);
+    // No stored string equals the operand, so `EQ` is false and `NEQ` is true for every record.
+    return (FilterOperation::NEQ == op) != filter.is_inverted();
 }
 
 bool QueryRunner::evaluate_epoch_date_filter(

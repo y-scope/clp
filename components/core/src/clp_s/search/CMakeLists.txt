@@ -10,6 +10,8 @@ set(
         ColumnScan.hpp
         ClppMatcher.cpp
         ClppMatcher.hpp
+        ColumnResolver.cpp
+        ColumnResolver.hpp
         EvaluateRangeIndexFilters.cpp
         EvaluateRangeIndexFilters.hpp
         EvaluateTimestampIndex.cpp
