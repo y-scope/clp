@@ -9,6 +9,7 @@ pub mod job_config;
 pub mod logging;
 pub mod logs_input;
 pub mod s3;
+pub mod search_results;
 pub mod serde;
 pub mod sqs;
 pub mod task_io;
