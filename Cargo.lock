@@ -963,6 +963,7 @@ dependencies = [
  "chrono",
  "clp-db-macros",
  "clp-rust-utils",
+ "secrecy",
  "sqlx",
  "thiserror",
  "tracing",

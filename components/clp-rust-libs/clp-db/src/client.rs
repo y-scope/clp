@@ -1,12 +1,17 @@
 //! The CLP database client and the connection and transaction handles it hands out.
 
+use std::num::NonZeroU32;
 use std::sync::Arc;
 
 use clp_rust_utils::clp_config::package::config::Database as DatabaseConfig;
 use clp_rust_utils::clp_config::package::config::MetadataTables;
+use clp_rust_utils::clp_config::package::credentials::Database as DatabaseCredentials;
+use secrecy::ExposeSecret;
 use sqlx::MySql;
 use sqlx::MySqlConnection;
 use sqlx::MySqlPool;
+use sqlx::mysql::MySqlConnectOptions;
+use sqlx::mysql::MySqlPoolOptions;
 use sqlx::pool::PoolConnection;
 
 use crate::error::Error;
@@ -38,6 +43,38 @@ impl ClpDbClient {
                 tables: config.metadata_tables(),
             }),
         }
+    }
+
+    /// Factory function.
+    ///
+    /// Connects to the CLP database that `config` configures with `credentials`, through a new pool
+    /// of at most `max_connections` connections.
+    ///
+    /// # Returns
+    ///
+    /// A client that runs its operations on the new pool on success.
+    ///
+    /// # Errors
+    ///
+    /// ## Forwarded from calls
+    ///
+    /// * [`MySqlPoolOptions::connect_with`]'s errors.
+    pub async fn connect(
+        config: &DatabaseConfig,
+        credentials: &DatabaseCredentials,
+        max_connections: NonZeroU32,
+    ) -> Result<Self, Error> {
+        let connect_options = MySqlConnectOptions::new()
+            .host(&config.host)
+            .port(config.port)
+            .database(&config.names.clp)
+            .username(&credentials.user)
+            .password(credentials.password.expose_secret());
+        let pool = MySqlPoolOptions::new()
+            .max_connections(max_connections.get())
+            .connect_with(connect_options)
+            .await?;
+        Ok(Self::new(pool, config))
     }
 
     /// Creates the shared metadata tables that don't exist yet. Only the table creator calls it.
