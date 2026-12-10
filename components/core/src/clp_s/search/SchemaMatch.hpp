@@ -138,8 +138,10 @@ private:
      *
      * An interpretation holds when every leaf query matches, so its negation holds when any leaf
      * query fails to match. The expression is returned in De Morgan'd form (an OrExpr over leaves,
-     * each an AndExpr of inverted equality filters, one per MPT node the leaf resolves to), so
-     * inversion is carried only by leaf filters.
+     * each an OrExpr of inverted equality filters, one per type variant the leaf resolves to), so
+     * inversion is carried only by leaf filters. The type variants of a leaf are bound to disjoint
+     * sets of schemas, so a leaf fails to match in a schema exactly when that schema's variant
+     * does.
      *
      * @param column The original column descriptor triggering query decomposition.
      * @param decomposition_root The decomposable node where the query's decomposition is rooted.
@@ -148,6 +150,7 @@ private:
      * @param matched_schema_ids Schemas to register the leaf columns against.
      * @return The expression.
      * @return std::nullopt if a leaf column cannot be resolved in the MPT.
+     * @throw Forwards `build_leaf_filters`'s exceptions.
      */
     auto build_negated_leaf_query_expr(
             std::shared_ptr<ast::ColumnDescriptor> const& column,
@@ -159,16 +162,22 @@ private:
 
     /**
      * Resolves a single leaf query to its MPT nodes and builds one equality filter per node, each
-     * on a column bound to the node, pinned to the leaf's position, and mapped to
-     * `matched_schema_ids` only.
+     * on a column bound to the node and pinned to the leaf's position.
+     *
+     * Each filter is mapped only to the schemas in `matched_schema_ids` storing its node at the
+     * leaf's position, so the filters are mapped to disjoint subsets of `matched_schema_ids`;
+     * `build_negated_leaf_query_expr` relies on this. Nodes no matched schema stores at the leaf's
+     * position get no filter.
      * @param column The original column descriptor triggering query decomposition.
      * @param decomposition_root The decomposable node where the query's decomposition is rooted.
      * @param leaf The leaf query.
      * @param occurrence_idx The same-node StructurizedText occurrence to pin the leaf to.
      * @param matched_schema_ids Schemas to map the leaf columns to.
      * @param is_inverted Whether each equality filter is inverted.
-     * @return One filter per resolved node.
+     * @return One filter per node stored at the leaf's position by a matched schema.
      * @return std::nullopt if the leaf cannot be resolved in the MPT.
+     * @throw std::runtime_error if a matched schema has no leaf at the leaf's position, or stores
+     * it as a node the leaf doesn't resolve to.
      */
     auto build_leaf_filters(
             std::shared_ptr<ast::ColumnDescriptor> const& column,
