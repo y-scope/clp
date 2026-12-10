@@ -1,9 +1,7 @@
 //! `db-table-creator`: creates the shared metadata tables of the CLP database, and the `default`
 //! dataset with the package-wide defaults, if they don't exist yet.
 
-use std::env::var;
 use std::num::NonZeroU32;
-use std::path::Path;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -95,7 +93,6 @@ async fn run(config: &Config) -> anyhow::Result<Option<anyhow::Result<()>>> {
 /// ## Forwarded from calls
 ///
 /// * [`DatabaseCredentials::from_env`]'s errors.
-/// * [`std::env::var`]'s errors, which mean that `CLP_HOME` isn't set or isn't valid Unicode.
 /// * [`ClpDbClient::connect`]'s errors.
 /// * [`ClpDbClient::create_tables`]'s errors.
 /// * [`ClpDbClient::acquire`]'s errors.
@@ -111,7 +108,6 @@ async fn run(config: &Config) -> anyhow::Result<Option<anyhow::Result<()>>> {
 async fn create_tables_and_default_dataset(config: &Config) -> anyhow::Result<()> {
     let credentials =
         DatabaseCredentials::from_env().context("failed to read the database credentials")?;
-    let clp_home = var("CLP_HOME").context("failed to read `CLP_HOME`")?;
     let client = ClpDbClient::connect(&config.database, &credentials, MAX_NUM_DB_CONNECTIONS)
         .await
         .context("failed to connect to the CLP database")?;
@@ -122,7 +118,7 @@ async fn create_tables_and_default_dataset(config: &Config) -> anyhow::Result<()
         .context("failed to create the metadata tables")?;
     tracing::info!("The metadata tables exist.");
 
-    let dataset = default_dataset(&config.archive_output, Path::new(&clp_home));
+    let dataset = default_dataset(&config.archive_output);
     let mut connection = client
         .acquire()
         .await
@@ -176,14 +172,12 @@ fn tolerate_default_dataset_error(error: &clp_db::Error, configured: &DatasetCon
 /// # Returns
 ///
 /// The `default` dataset with the package-wide defaults: its archives are stored in
-/// `archive_output`'s storage directory for it, with a filesystem directory resolved against
-/// `clp_home`, and it has no retention period of its own.
-fn default_dataset(archive_output: &ArchiveOutput, clp_home: &Path) -> NewDataset {
+/// `archive_output`'s storage directory for it, and it has no retention period of its own.
+fn default_dataset(archive_output: &ArchiveOutput) -> NewDataset {
     let name = DatasetName::default();
     NewDataset {
         config: DatasetConfig {
-            archive_storage_path: archive_output
-                .abs_dataset_archive_storage_directory(clp_home, &name),
+            archive_storage_path: archive_output.dataset_archive_storage_directory(&name),
             retention_period_minutes: None,
         },
         name,
@@ -193,7 +187,6 @@ fn default_dataset(archive_output: &ArchiveOutput, clp_home: &Path) -> NewDatase
 #[cfg(test)]
 mod tests {
     use std::num::NonZeroU32;
-    use std::path::Path;
 
     use clp_rust_utils::archive::ArchiveUuid;
     use clp_rust_utils::clp_config::AwsAuthentication;
@@ -265,53 +258,40 @@ mod tests {
     }
 
     #[test]
-    fn default_dataset_stores_fs_archives_in_the_dataset_directory_under_clp_home() {
-        let cases = [
-            ("var/data/archives", "/opt/clp/var/data/archives/default"),
-            ("/var/data/archives", "/var/data/archives/default"),
-        ];
-        for (directory, expected_archive_storage_path) in cases {
-            let dataset = default_dataset(
-                &ArchiveOutput {
-                    storage: ArchiveOutputStorage::Fs {
-                        directory: directory.to_owned(),
-                    },
-                    ..ArchiveOutput::default()
-                },
-                Path::new("/opt/clp"),
-            );
-            assert_eq!(dataset.name, DatasetName::default());
-            assert_eq!(
-                dataset.config,
-                DatasetConfig {
-                    archive_storage_path: expected_archive_storage_path.to_owned(),
-                    retention_period_minutes: None,
-                },
-                "directory: {directory}"
-            );
-        }
+    fn default_dataset_stores_fs_archives_in_the_dataset_directory() {
+        let dataset = default_dataset(&ArchiveOutput {
+            storage: ArchiveOutputStorage::Fs {
+                directory: "/var/data/archives".to_owned(),
+            },
+            ..ArchiveOutput::default()
+        });
+        assert_eq!(dataset.name, DatasetName::default());
+        assert_eq!(
+            dataset.config,
+            DatasetConfig {
+                archive_storage_path: "/var/data/archives/default".to_owned(),
+                retention_period_minutes: None,
+            }
+        );
     }
 
     #[test]
     fn default_dataset_stores_s3_archives_under_the_dataset_key_prefix() {
-        let dataset = default_dataset(
-            &ArchiveOutput {
-                storage: ArchiveOutputStorage::S3 {
-                    staging_directory: "/var/data/staged-archives".to_owned(),
-                    s3_config: S3Config {
-                        bucket: NonEmptyString::new("bucket".to_owned())
-                            .expect("bucket should be non-empty"),
-                        region_code: None,
-                        key_prefix: NonEmptyString::new("prefix".to_owned())
-                            .expect("key prefix should be non-empty"),
-                        endpoint_url: None,
-                        aws_authentication: AwsAuthentication::Default,
-                    },
+        let dataset = default_dataset(&ArchiveOutput {
+            storage: ArchiveOutputStorage::S3 {
+                staging_directory: "/var/data/staged-archives".to_owned(),
+                s3_config: S3Config {
+                    bucket: NonEmptyString::new("bucket".to_owned())
+                        .expect("bucket should be non-empty"),
+                    region_code: None,
+                    key_prefix: NonEmptyString::new("prefix".to_owned())
+                        .expect("key prefix should be non-empty"),
+                    endpoint_url: None,
+                    aws_authentication: AwsAuthentication::Default,
                 },
-                ..ArchiveOutput::default()
             },
-            Path::new("/opt/clp"),
-        );
+            ..ArchiveOutput::default()
+        });
         assert_eq!(dataset.name, DatasetName::default());
         assert_eq!(
             dataset.config,
