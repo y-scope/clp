@@ -1154,7 +1154,10 @@ mod tests {
             }),
         )
         .expect_err("a count task requires count-by-time aggregation");
-        assert!(error.to_string().contains("count-by-time"));
+        assert_eq!(
+            error.to_string(),
+            "the clp-s count task requires count-by-time aggregation"
+        );
     }
 
     #[test]
