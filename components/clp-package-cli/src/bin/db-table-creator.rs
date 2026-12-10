@@ -2,7 +2,6 @@
 //! dataset with the package-wide defaults, if they don't exist yet.
 
 use std::num::NonZeroU32;
-use std::path::Path;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -45,7 +44,10 @@ struct Args {
 fn main() -> ExitCode {
     let args = Args::parse();
     set_up_logging(env!("CARGO_CRATE_NAME"), false);
-    match run_on_runtime(run(&args.config)) {
+    let outcome = clp_rust_utils::serde::yaml::from_path(&args.config)
+        .with_context(|| format!("failed to read {}", args.config.display()))
+        .and_then(|config| run_on_runtime(run(&config)));
+    match outcome {
         Ok(Ok(Some(Ok(())))) => ExitCode::SUCCESS,
         Ok(Ok(None)) => {
             tracing::warn!("The table creator was interrupted.");
@@ -61,8 +63,8 @@ fn main() -> ExitCode {
     }
 }
 
-/// Runs [`create_tables_and_default_dataset`] on the package config at `config_path`, until it ends
-/// or SIGINT or SIGTERM interrupts it.
+/// Runs [`create_tables_and_default_dataset`] on the package config `config`, until it ends or
+/// SIGINT or SIGTERM interrupts it.
 ///
 /// # Returns
 ///
@@ -73,15 +75,15 @@ fn main() -> ExitCode {
 /// ## Forwarded from calls
 ///
 /// * [`TerminationSignals::listen`]'s errors.
-async fn run(config_path: &Path) -> anyhow::Result<Option<anyhow::Result<()>>> {
+async fn run(config: &Config) -> anyhow::Result<Option<anyhow::Result<()>>> {
     let mut signals = TerminationSignals::listen()?;
     Ok(signals
-        .until_signal(create_tables_and_default_dataset(config_path))
+        .until_signal(create_tables_and_default_dataset(config))
         .await)
 }
 
 /// Creates the shared metadata tables, and the `default` dataset with the package-wide defaults, in
-/// the CLP database that the package config at `config_path` configures, if they don't exist yet.
+/// the CLP database that the package config `config` configures, if they don't exist yet.
 ///
 /// A `default` dataset that is marked as deleted, or that exists with other settings, is logged as
 /// a warning instead of failing.
@@ -90,16 +92,20 @@ async fn run(config_path: &Path) -> anyhow::Result<Option<anyhow::Result<()>>> {
 ///
 /// ## Forwarded from calls
 ///
-/// * [`clp_rust_utils::serde::yaml::from_path`]'s errors.
 /// * [`DatabaseCredentials::from_env`]'s errors.
 /// * [`ClpDbClient::connect`]'s errors.
 /// * [`ClpDbClient::create_tables`]'s errors.
 /// * [`ClpDbClient::acquire`]'s errors.
 /// * [`DatasetManagement::create_or_get_dataset`]'s errors, except the ones that
 ///   [`tolerate_default_dataset_error`] tolerates.
-async fn create_tables_and_default_dataset(config_path: &Path) -> anyhow::Result<()> {
-    let config: Config = clp_rust_utils::serde::yaml::from_path(config_path)
-        .with_context(|| format!("failed to read {}", config_path.display()))?;
+///
+/// # Cancel safety
+///
+/// Dropping the future keeps the tables and the `default` dataset that are already created: each
+/// `CREATE TABLE IF NOT EXISTS`, and the `INSERT` that creates the dataset, is a statement of its
+/// own that commits on its own. A statement in flight may still complete on the server. A rerun
+/// creates only the rest.
+async fn create_tables_and_default_dataset(config: &Config) -> anyhow::Result<()> {
     let credentials =
         DatabaseCredentials::from_env().context("failed to read the database credentials")?;
     let client = ClpDbClient::connect(&config.database, &credentials, MAX_NUM_DB_CONNECTIONS)
@@ -182,6 +188,7 @@ fn default_dataset(archive_output: &ArchiveOutput) -> NewDataset {
 mod tests {
     use std::num::NonZeroU32;
 
+    use clp_rust_utils::archive::ArchiveUuid;
     use clp_rust_utils::clp_config::AwsAuthentication;
     use clp_rust_utils::clp_config::S3Config;
     use clp_rust_utils::clp_config::package::config::ArchiveOutput;
@@ -225,10 +232,29 @@ mod tests {
             archive_storage_path: "/var/data/archives/default".to_owned(),
             retention_period_minutes: None,
         };
-        assert!(!tolerate_default_dataset_error(
-            &clp_db::Error::DatasetNotFound,
-            &configured
-        ));
+        let cases = [
+            ("a missing dataset", clp_db::Error::DatasetNotFound),
+            (
+                "an ambiguous archive UUID",
+                clp_db::Error::AmbiguousArchiveUuid {
+                    uuid: ArchiveUuid::from_bytes([0xa; 16]),
+                },
+            ),
+            (
+                "a corrupted database state",
+                clp_db::Error::CorruptedDbState(Box::from("invalid stored settings")),
+            ),
+            (
+                "an sqlx error",
+                clp_db::Error::Sqlx(sqlx::Error::PoolTimedOut),
+            ),
+        ];
+        for (description, error) in cases {
+            assert!(
+                !tolerate_default_dataset_error(&error, &configured),
+                "{description} should be rejected"
+            );
+        }
     }
 
     #[test]
