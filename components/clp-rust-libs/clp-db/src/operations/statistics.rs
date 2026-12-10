@@ -24,10 +24,8 @@ pub trait MetadataStatistics {
     ///
     /// ## Returned directly
     ///
-    /// * [`Error::CorruptedDbState`] if:
-    ///   * the smallest stored begin timestamp exceeds the largest stored end timestamp; or
-    ///   * a dataset's stored archives have a smallest begin timestamp but no largest end
-    ///     timestamp.
+    /// * [`Error::CorruptedDbState`] if the smallest stored begin timestamp exceeds the largest
+    ///   stored end timestamp.
     /// * [`Error::Sqlx`] if a statement fails or a row can't be decoded.
     async fn get_timestamp_bounds(
         &mut self,
