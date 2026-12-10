@@ -39,6 +39,7 @@
 #include <clp_s/search/string_storage_utils.hpp>
 #include <clp_s/Utils.hpp>
 #include <clpp/Interpretation.hpp>
+#include <clpp/ParsingSpecCache.hpp>
 
 using clp_s::search::ast::AndExpr;
 using clp_s::search::ast::AnyOccurrenceExpr;
@@ -168,13 +169,17 @@ auto contains_node(std::vector<mpt_node_id_t> const& node_ids, mpt_node_id_t nod
 }
 }  // namespace
 
-SchemaMatch::SchemaMatch(std::shared_ptr<ArchiveReader> archive_reader, bool case_sensitive)
+SchemaMatch::SchemaMatch(
+        std::shared_ptr<ArchiveReader> archive_reader,
+        bool case_sensitive,
+        std::shared_ptr<clpp::ParsingSpecCache> parsing_spec_cache
+)
         : m_archive_reader{std::move(archive_reader)},
           m_tree{m_archive_reader->get_schema_tree()},
           m_schemas{m_archive_reader->get_schema_map()},
           m_timestamp_dict{m_archive_reader->get_timestamp_dictionary()},
           m_column_resolver{m_tree},
-          m_clpp_matcher{m_archive_reader.get(), case_sensitive} {}
+          m_clpp_matcher{m_archive_reader.get(), case_sensitive, std::move(parsing_spec_cache)} {}
 
 auto SchemaMatch::run(std::shared_ptr<Expression>& expr) -> std::shared_ptr<Expression> {
     PROFILE_SCOPE("schema_match");

@@ -29,6 +29,7 @@
 #include <clp_s/search/ColumnResolver.hpp>
 #include <clp_s/TimestampDictionaryReader.hpp>
 #include <clpp/Interpretation.hpp>
+#include <clpp/ParsingSpecCache.hpp>
 
 namespace clp_s::search {
 /**
@@ -52,7 +53,17 @@ namespace clp_s::search {
 class SchemaMatch : public ast::Transformation {
 public:
     // Constructors
-    SchemaMatch(std::shared_ptr<ArchiveReader> archive_reader, bool case_sensitive);
+    /**
+     * @param archive_reader
+     * @param case_sensitive Whether string matching is case sensitive.
+     * @param parsing_spec_cache The cache to take the archive's clp+ parsing spec from, or null to
+     * build the spec for this archive alone.
+     */
+    SchemaMatch(
+            std::shared_ptr<ArchiveReader> archive_reader,
+            bool case_sensitive,
+            std::shared_ptr<clpp::ParsingSpecCache> parsing_spec_cache = nullptr
+    );
 
     // Methods implementing Transformation
     /**
