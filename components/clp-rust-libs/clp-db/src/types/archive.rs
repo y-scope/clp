@@ -111,7 +111,7 @@ pub struct ArchiveForView {
 
 /// The metadata of an archive selected for a query.
 #[derive(Debug)]
-pub struct ArchiveForQuery {
+pub struct ArchiveToQuery {
     pub id: ArchiveId,
     pub uuid: ArchiveUuid,
     pub num_uncompressed_bytes: u64,
