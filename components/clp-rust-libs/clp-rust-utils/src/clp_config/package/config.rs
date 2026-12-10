@@ -519,6 +519,7 @@ pub struct LogIngestor {
     pub host: String,
     pub port: u16,
     pub logging_level: String,
+    pub database_connection_pool_size: NonZeroU32,
 }
 
 impl Default for LogIngestor {
@@ -527,6 +528,8 @@ impl Default for LogIngestor {
             host: "localhost".to_owned(),
             port: 3002,
             logging_level: "INFO".to_owned(),
+            database_connection_pool_size: NonZeroU32::new(10)
+                .expect("default database connection pool size should not be zero"),
         }
     }
 }

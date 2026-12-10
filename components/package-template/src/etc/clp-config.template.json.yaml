@@ -25,6 +25,7 @@ telemetry:
 #  host: "localhost"
 #  port: 3002
 #  logging_level: "INFO"
+#  database_connection_pool_size: 10
 
 ## Location (e.g., directory) containing any logs you wish to compress. Must be reachable by all
 ## workers.
