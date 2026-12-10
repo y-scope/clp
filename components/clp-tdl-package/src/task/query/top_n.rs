@@ -79,7 +79,9 @@ pub(super) async fn publish_hits(
 /// * [`TaskContext::create_child_job_submission`]'s errors.
 /// * [`TopNSearch::build_timeline_graph`]'s errors.
 /// * [`TopNSearch::build_hit_graph`]'s errors.
+/// * [`TopNSearch::validate_combined_root_depth`]'s errors.
 pub(super) fn start_search(ctx: &TaskContext, search: TopNSearch) -> anyhow::Result<()> {
+    search.validate_combined_root_depth()?;
     let (timeline_graph, timeline_inputs) = search.build_timeline_graph()?;
     let (hit_graph, hit_inputs) = search.build_hit_graph(true)?;
     ctx.create_child_job_submission(&hit_graph, &hit_inputs)?;
@@ -203,6 +205,7 @@ async fn read_hit_progress(
 
 #[cfg(test)]
 mod tests {
+    use std::num::NonZeroUsize;
 
     use clp_rust_utils::task_io::top_n::TopNSearch;
     use spider_tdl::TaskContextBuilder;
@@ -217,7 +220,8 @@ mod tests {
         use spider_core::task::TaskGraph;
 
         let (ctx, submissions) = TaskContextBuilder::index(0).build()?;
-        start_search(&ctx, search(&[3, 2, 1]))?;
+        let max_batches = NonZeroUsize::new(2).expect("2 is positive");
+        start_search(&ctx, search(&[3, 2, 1], max_batches))?;
 
         let children = submissions.take();
         let [hits, timeline] = children.as_slice() else {
@@ -249,13 +253,36 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    fn start_search_rejects_an_over_budget_combined_root_before_submitting_children()
+    -> anyhow::Result<()> {
+        use clp_rust_utils::task_io::top_n::Error;
+
+        let (ctx, submissions) = TaskContextBuilder::index(0).build()?;
+        let error = start_search(&ctx, search(&[], NonZeroUsize::MAX))
+            .expect_err("the over-budget root must be rejected before graph construction");
+        assert!(
+            matches!(
+                error.downcast_ref::<Error>(),
+                Some(Error::BatchDepthExceeded {
+                    batches_left: usize::MAX,
+                    ..
+                })
+            ),
+            "unexpected error: {error:#}"
+        );
+        assert_eq!(submissions.take(), []);
+        Ok(())
+    }
+
     #[tokio::test]
     async fn finish_hit_batch_returns_the_query_id_without_submitting_an_empty_suffix()
     -> anyhow::Result<()> {
         use clp_rust_utils::clp_config::package::config::ResultsCache;
 
         let (ctx, submissions) = TaskContextBuilder::index(1).build()?;
-        let search = search(&[]);
+        let max_batches = NonZeroUsize::new(2).expect("2 is positive");
+        let search = search(&[], max_batches);
         let query_job_id = search.job_id();
         assert_eq!(
             finish_hit_batch(&ctx, search, &ResultsCache::default()).await?,
@@ -310,9 +337,8 @@ mod tests {
     /// # Panics
     ///
     /// Panics if an upper bound cannot be represented as a nonnegative twelve-digit UUID suffix.
-    fn search(upper_bounds: &[i64]) -> TopNSearch {
+    fn search(upper_bounds: &[i64], max_batches: NonZeroUsize) -> TopNSearch {
         use std::num::NonZeroU32;
-        use std::num::NonZeroUsize;
 
         use clp_rust_utils::dataset::DatasetName;
         use clp_rust_utils::dataset::NonEmptyDatasetNames;
@@ -353,7 +379,7 @@ mod tests {
                 bucket_size_millisecs: PositiveI64::new(60_000).expect("60,000 is positive"),
             }),
             NonZeroUsize::MIN,
-            NonZeroUsize::new(2).expect("2 is positive"),
+            max_batches,
         )
     }
 }

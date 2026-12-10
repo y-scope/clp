@@ -33,6 +33,12 @@ pub enum Error {
     #[error("cannot build a hit graph with no remaining batch levels")]
     ExhaustedDepth,
 
+    #[error("hit batch budget {batches_left} exceeds the limit of {max_batches}")]
+    BatchDepthExceeded {
+        batches_left: usize,
+        max_batches: usize,
+    },
+
     #[error("cannot build a timeline graph without an aggregation")]
     MissingAggregation,
 
@@ -133,6 +139,23 @@ impl TopNSearch {
         self.archives.len()
     }
 
+    /// Checks whether the hit batch budget fits below the combined root.
+    ///
+    /// # Errors
+    ///
+    /// ## Returned directly
+    ///
+    /// * [`Error::BatchDepthExceeded`] if the remaining budget exceeds the combined root's limit.
+    pub const fn validate_combined_root_depth(&self) -> Result<(), Error> {
+        if self.batches_left > MAX_COMBINED_ROOT_BATCHES {
+            return Err(Error::BatchDepthExceeded {
+                batches_left: self.batches_left,
+                max_batches: MAX_COMBINED_ROOT_BATCHES,
+            });
+        }
+        Ok(())
+    }
+
     /// Updates the eligible archive suffix and the next hit batch width from observed progress.
     pub fn adapt_batch(&mut self, progress: &HitProgress) {
         const MAX_GROWTH_MULTIPLIER: usize = 4;
@@ -181,6 +204,7 @@ impl TopNSearch {
     ///
     /// * [`Error::EmptySelection`] if there are no remaining archives.
     /// * [`Error::ExhaustedDepth`] if there are no remaining batch levels.
+    /// * [`Error::BatchDepthExceeded`] if the remaining budget exceeds the hit root's limit.
     ///
     /// ## Forwarded from calls
     ///
@@ -205,6 +229,12 @@ impl TopNSearch {
         }
         if self.batches_left == 0 {
             return Err(Error::ExhaustedDepth);
+        }
+        if self.batches_left > MAX_HIT_ROOT_BATCHES {
+            return Err(Error::BatchDepthExceeded {
+                batches_left: self.batches_left,
+                max_batches: MAX_HIT_ROOT_BATCHES,
+            });
         }
 
         let commit = publish_hits.then(|| TerminationTaskDescriptor {
@@ -426,6 +456,9 @@ impl TopNSearch {
     }
 }
 
+const MAX_COMBINED_ROOT_BATCHES: usize = spider_storage::limits::MAX_DEPTH as usize;
+const MAX_HIT_ROOT_BATCHES: usize = MAX_COMBINED_ROOT_BATCHES + 1;
+
 /// # Returns
 ///
 /// The TDL context for a task function in the CLP package.
@@ -454,6 +487,7 @@ mod tests {
     use std::num::NonZeroUsize;
 
     use spider_core::types::io::TaskGraphInput;
+    use spider_storage::limits::MAX_DEPTH;
 
     use super::HitProgress;
     use super::TopNSearch;
@@ -686,6 +720,50 @@ mod tests {
         assert_eq!(last.get_commit_task_descriptor(), None);
         assert_eq!(last.get_task_graph_output_indices(), Vec::<usize>::new());
         Ok(())
+    }
+
+    #[test]
+    fn hit_graph_accepts_the_maximum_budget_but_rejects_one_more() -> anyhow::Result<()> {
+        use super::Error;
+
+        let max_batches = MAX_DEPTH as usize + 1;
+        let mut at_limit = search(&[130, 110, 105]);
+        at_limit.batches_left = max_batches;
+        at_limit.build_hit_graph(false)?;
+
+        let mut above_limit = search(&[130, 110, 105]);
+        above_limit.batches_left = max_batches + 1;
+        let error = above_limit
+            .build_hit_graph(false)
+            .expect_err("the hit-root budget exceeds the Spider depth limit");
+        assert!(
+            matches!(error, Error::BatchDepthExceeded { batches_left, max_batches: maximum }
+            if batches_left == max_batches + 1 && maximum == max_batches),
+            "unexpected error: {error:?}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn combined_root_accepts_the_maximum_budget_but_rejects_one_more() {
+        use super::Error;
+
+        let max_batches = MAX_DEPTH as usize;
+        let mut search = search(&[130, 110, 105]);
+        search.batches_left = max_batches;
+        search
+            .validate_combined_root_depth()
+            .expect("the budget fits below the combined root");
+
+        search.batches_left = max_batches + 1;
+        let error = search
+            .validate_combined_root_depth()
+            .expect_err("the budget exceeds the combined-root limit");
+        assert!(
+            matches!(error, Error::BatchDepthExceeded { batches_left, max_batches: maximum }
+            if batches_left == max_batches + 1 && maximum == max_batches),
+            "unexpected error: {error:?}"
+        );
     }
 
     #[test]
