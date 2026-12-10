@@ -64,46 +64,17 @@ impl<HandleType: ClpDbHandle> MetadataStatistics for HandleType {
             max_begin_floor = i64::MIN.saturating_add_unsigned(MAX_SPAN_MILLISECS),
             max_span_millisecs = MAX_SPAN_MILLISECS
         );
-        let mut min_begin_timestamp_millisecs: Option<i64> = None;
-        let mut max_end_timestamp_millisecs: Option<i64> = None;
+        let mut rows = Vec::with_capacity(live_ids.len());
         for dataset_id in live_ids {
-            let TimestampBoundsRow {
-                min_begin: Some(dataset_min_begin_timestamp_millisecs),
-                max_recent_end,
-                max_long_span_end,
-            } = sqlx::query_as::<_, TimestampBoundsRow>(&timestamp_bounds_query)
+            let row = sqlx::query_as::<_, TimestampBoundsRow>(&timestamp_bounds_query)
                 .bind(dataset_id)
                 .bind(dataset_id)
                 .bind(dataset_id)
                 .fetch_one(&mut *connection)
-                .await?
-            else {
-                continue;
-            };
-            let Some(dataset_max_end_timestamp_millisecs) = max_recent_end.max(max_long_span_end)
-            else {
-                continue;
-            };
-            min_begin_timestamp_millisecs = Some(min_begin_timestamp_millisecs.map_or(
-                dataset_min_begin_timestamp_millisecs,
-                |begin_timestamp_millisecs| {
-                    begin_timestamp_millisecs.min(dataset_min_begin_timestamp_millisecs)
-                },
-            ));
-            max_end_timestamp_millisecs =
-                max_end_timestamp_millisecs.max(Some(dataset_max_end_timestamp_millisecs));
+                .await?;
+            rows.push((dataset_id, row));
         }
-
-        let (Some(begin_timestamp_millisecs), Some(end_timestamp_millisecs)) =
-            (min_begin_timestamp_millisecs, max_end_timestamp_millisecs)
-        else {
-            return Ok(None);
-        };
-        ArchiveTimestampRange::new(begin_timestamp_millisecs, end_timestamp_millisecs)
-            .map(Some)
-            .map_err(|source| {
-                Error::CorruptedDbState(Box::new(InvalidTimestampBoundsError { source }))
-            })
+        merge_timestamp_bounds(rows)
     }
 
     async fn get_space_savings(&mut self) -> Result<SpaceSavings, Error> {
@@ -190,11 +161,76 @@ struct InvalidTimestampBoundsError {
     source: InvalidArchiveTimestampRangeError,
 }
 
+/// An error returned when a dataset's stored archives have a smallest begin timestamp but no
+/// largest end timestamp.
+#[derive(Debug, thiserror::Error)]
+#[error("dataset {dataset_id} has a smallest begin timestamp but no largest end timestamp")]
+struct MissingMaxEndTimestampError {
+    dataset_id: DatasetId,
+}
+
 /// An error returned when a stored column name isn't valid UTF-8.
 #[derive(Debug, thiserror::Error)]
 #[error("a stored column name isn't valid UTF-8: {source}")]
 struct NonUtf8ColumnNameError {
     source: FromUtf8Error,
+}
+
+/// Merges the timestamp bounds of the given datasets into one range.
+///
+/// # Returns
+///
+/// The range from the smallest begin timestamp to the largest end timestamp over the datasets with
+/// archives, or `None` if none has any, on success.
+///
+/// # Errors
+///
+/// ## Returned directly
+///
+/// * [`Error::CorruptedDbState`] if a dataset's row has a smallest begin timestamp but no largest
+///   end timestamp.
+///
+/// ## Forwarded from calls
+///
+/// * [`ArchiveTimestampRange::new`]'s errors, as [`Error::CorruptedDbState`].
+fn merge_timestamp_bounds(
+    rows: impl IntoIterator<Item = (DatasetId, TimestampBoundsRow)>,
+) -> Result<Option<ArchiveTimestampRange>, Error> {
+    let mut min_begin_timestamp_millisecs: Option<i64> = None;
+    let mut max_end_timestamp_millisecs: Option<i64> = None;
+    for (dataset_id, row) in rows {
+        let TimestampBoundsRow {
+            min_begin: Some(dataset_min_begin_timestamp_millisecs),
+            max_recent_end,
+            max_long_span_end,
+        } = row
+        else {
+            continue;
+        };
+        let Some(dataset_max_end_timestamp_millisecs) = max_recent_end.max(max_long_span_end)
+        else {
+            return Err(Error::CorruptedDbState(Box::new(
+                MissingMaxEndTimestampError { dataset_id },
+            )));
+        };
+        min_begin_timestamp_millisecs = Some(min_begin_timestamp_millisecs.map_or(
+            dataset_min_begin_timestamp_millisecs,
+            |begin_timestamp_millisecs| {
+                begin_timestamp_millisecs.min(dataset_min_begin_timestamp_millisecs)
+            },
+        ));
+        max_end_timestamp_millisecs =
+            max_end_timestamp_millisecs.max(Some(dataset_max_end_timestamp_millisecs));
+    }
+
+    let (Some(begin_timestamp_millisecs), Some(end_timestamp_millisecs)) =
+        (min_begin_timestamp_millisecs, max_end_timestamp_millisecs)
+    else {
+        return Ok(None);
+    };
+    ArchiveTimestampRange::new(begin_timestamp_millisecs, end_timestamp_millisecs)
+        .map(Some)
+        .map_err(|source| Error::CorruptedDbState(Box::new(InvalidTimestampBoundsError { source })))
 }
 
 /// Validates a stored column name.
@@ -215,11 +251,132 @@ fn column_name(stored: Vec<u8>) -> Result<String, Error> {
 
 #[cfg(test)]
 mod tests {
+    use clp_rust_utils::dataset::DatasetId;
+
+    use super::InvalidTimestampBoundsError;
+    use super::MissingMaxEndTimestampError;
     use super::NonUtf8ColumnNameError;
     use super::SpaceSavingsRow;
+    use super::TimestampBoundsRow;
     use super::column_name;
+    use super::merge_timestamp_bounds;
     use crate::error::Error;
+    use crate::types::ArchiveTimestampRange;
     use crate::types::SpaceSavings;
+
+    const NO_ARCHIVES: TimestampBoundsRow = TimestampBoundsRow {
+        min_begin: None,
+        max_recent_end: None,
+        max_long_span_end: None,
+    };
+
+    #[test]
+    fn merge_timestamp_bounds_spans_the_datasets_with_archives() -> anyhow::Result<()> {
+        let cases = [
+            ("no rows", vec![], None),
+            (
+                "only datasets without archives",
+                vec![
+                    (DatasetId::new(1), NO_ARCHIVES),
+                    (DatasetId::new(2), NO_ARCHIVES),
+                ],
+                None,
+            ),
+            (
+                "the smallest begin and the largest long-span end from different datasets",
+                vec![
+                    (
+                        DatasetId::new(1),
+                        TimestampBoundsRow {
+                            min_begin: Some(5),
+                            max_recent_end: Some(10),
+                            ..NO_ARCHIVES
+                        },
+                    ),
+                    (
+                        DatasetId::new(2),
+                        TimestampBoundsRow {
+                            min_begin: Some(1),
+                            max_recent_end: Some(3),
+                            max_long_span_end: Some(20),
+                        },
+                    ),
+                ],
+                Some(ArchiveTimestampRange::new(1, 20)?),
+            ),
+            (
+                "a dataset without archives next to one with archives",
+                vec![
+                    (DatasetId::new(1), NO_ARCHIVES),
+                    (
+                        DatasetId::new(2),
+                        TimestampBoundsRow {
+                            min_begin: Some(9),
+                            max_recent_end: Some(12),
+                            ..NO_ARCHIVES
+                        },
+                    ),
+                ],
+                Some(ArchiveTimestampRange::new(9, 12)?),
+            ),
+        ];
+        for (description, rows, expected) in cases {
+            assert_eq!(merge_timestamp_bounds(rows)?, expected, "{description}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn merge_timestamp_bounds_rejects_a_begin_after_the_end_as_corrupted_db_state() {
+        let result = merge_timestamp_bounds([(
+            DatasetId::new(1),
+            TimestampBoundsRow {
+                min_begin: Some(10),
+                max_recent_end: Some(5),
+                ..NO_ARCHIVES
+            },
+        )]);
+        assert!(
+            matches!(
+                &result,
+                Err(Error::CorruptedDbState(source))
+                    if source.downcast_ref::<InvalidTimestampBoundsError>().is_some()
+            ),
+            "unexpected result: {result:?}"
+        );
+    }
+
+    #[test]
+    fn merge_timestamp_bounds_rejects_a_begin_without_an_end_as_corrupted_db_state() {
+        let dataset_id = DatasetId::new(3);
+        let result = merge_timestamp_bounds([
+            (
+                DatasetId::new(1),
+                TimestampBoundsRow {
+                    min_begin: Some(1),
+                    max_recent_end: Some(2),
+                    ..NO_ARCHIVES
+                },
+            ),
+            (
+                dataset_id,
+                TimestampBoundsRow {
+                    min_begin: Some(7),
+                    ..NO_ARCHIVES
+                },
+            ),
+        ]);
+        assert!(
+            matches!(
+                &result,
+                Err(Error::CorruptedDbState(source))
+                    if source
+                        .downcast_ref::<MissingMaxEndTimestampError>()
+                        .is_some_and(|error| error.dataset_id == dataset_id)
+            ),
+            "unexpected result: {result:?}"
+        );
+    }
 
     #[test]
     fn space_savings_from_row_keeps_both_sizes() {
