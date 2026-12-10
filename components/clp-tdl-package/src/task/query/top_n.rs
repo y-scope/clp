@@ -24,7 +24,9 @@ use crate::task::query::results_cache::parse_results_cache_uri;
 ///
 /// ## Returned directly
 ///
-/// * [`TdlError::ExecutionError`] if the outputs are absent or do not contain exactly one element.
+/// * [`TdlError::ExecutionError`] if:
+///   * `outputs` is `None`; or
+///   * `outputs` doesn't contain exactly one element.
 ///
 /// ## Forwarded from calls
 ///
