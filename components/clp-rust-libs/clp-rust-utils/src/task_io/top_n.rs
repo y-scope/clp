@@ -245,7 +245,8 @@ impl TopNSearch {
         let mut inputs = TaskGraphInputBuilder::new();
         let batch_len = self.batch_len();
         let adjusted_query;
-        let query = if let Some(cutoff) = self.cutoff_timestamp {
+        // Nonpositive cutoffs can leave zero-bound archives that cannot apply time filters.
+        let query = if let Some(cutoff) = self.cutoff_timestamp.filter(|&cutoff| cutoff > 0) {
             let range = self.query.time_range;
             adjusted_query = SearchQuery {
                 time_range: TimeRange::new(
@@ -821,6 +822,23 @@ mod tests {
                     })
                 );
             }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn nonpositive_cutoffs_leave_zero_bound_archives_unbounded() -> anyhow::Result<()> {
+        for nth_timestamp in [0, -1] {
+            let mut search = search(&[0]);
+            search.adapt_batch(&HitProgress::AtLimit { nth_timestamp });
+            let (_, inputs) = search.build_hit_graph(false)?;
+            let values = inputs.into_positional_inputs(identity);
+            let query: SearchQuery = rmp_serde::from_slice(&values[1])?;
+            assert_eq!(
+                query.time_range,
+                TimeRange::default(),
+                "cutoff {nth_timestamp}"
+            );
         }
         Ok(())
     }
