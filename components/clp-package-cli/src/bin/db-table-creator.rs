@@ -11,11 +11,12 @@ use clap::Parser;
 use clp_db::ClpDbClient;
 use clp_db::DatasetManagement;
 use clp_db::NewDataset;
+use clp_package_cli::INTERRUPTED_EXIT_CODE;
+use clp_package_cli::TerminationSignals;
 use clp_package_cli::run_on_runtime;
 use clp_package_cli::set_up_logging;
 use clp_rust_utils::clp_config::package::config::ArchiveOutput;
 use clp_rust_utils::clp_config::package::config::Config;
-use clp_rust_utils::clp_config::package::config::StorageEngine;
 use clp_rust_utils::clp_config::package::credentials::Database as DatabaseCredentials;
 use clp_rust_utils::dataset::DatasetConfig;
 use clp_rust_utils::dataset::DatasetName;
@@ -39,14 +40,18 @@ struct Args {
 
 /// # Returns
 ///
-/// The exit code of the table creator: 0 if it succeeds, and 1 if it fails. Invalid arguments exit
-/// with code 2.
+/// The exit code of the table creator: 0 if it succeeds, 1 if it fails, and
+/// [`INTERRUPTED_EXIT_CODE`] if a signal interrupts it. Invalid arguments exit with code 2.
 fn main() -> ExitCode {
     let args = Args::parse();
     set_up_logging(env!("CARGO_CRATE_NAME"), false);
-    match run_on_runtime(create_tables_and_default_dataset(&args.config)) {
-        Ok(Ok(())) => ExitCode::SUCCESS,
-        Ok(Err(error)) | Err(error) => {
+    match run_on_runtime(run(&args.config)) {
+        Ok(Ok(Some(Ok(())))) => ExitCode::SUCCESS,
+        Ok(Ok(None)) => {
+            tracing::warn!("The table creator was interrupted.");
+            ExitCode::from(INTERRUPTED_EXIT_CODE)
+        }
+        Ok(Ok(Some(Err(error))) | Err(error)) | Err(error) => {
             tracing::error!(
                 error = % format_args!("{error:#}"),
                 "Failed to create the metadata tables and the `default` dataset."
@@ -54,6 +59,25 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// Runs [`create_tables_and_default_dataset`] on the package config at `config_path`, until it ends
+/// or SIGINT or SIGTERM interrupts it.
+///
+/// # Returns
+///
+/// [`create_tables_and_default_dataset`]'s result, or `None` if a signal interrupts it, on success.
+///
+/// # Errors
+///
+/// ## Forwarded from calls
+///
+/// * [`TerminationSignals::listen`]'s errors.
+async fn run(config_path: &Path) -> anyhow::Result<Option<anyhow::Result<()>>> {
+    let mut signals = TerminationSignals::listen()?;
+    Ok(signals
+        .until_signal(create_tables_and_default_dataset(config_path))
+        .await)
 }
 
 /// Creates the shared metadata tables, and the `default` dataset with the package-wide defaults, in
@@ -64,10 +88,6 @@ fn main() -> ExitCode {
 ///
 /// # Errors
 ///
-/// ## Returned directly
-///
-/// * [`anyhow::Error`] if the package config's storage engine isn't [`StorageEngine::ClpS`].
-///
 /// ## Forwarded from calls
 ///
 /// * [`clp_rust_utils::serde::yaml::from_path`]'s errors.
@@ -75,14 +95,11 @@ fn main() -> ExitCode {
 /// * [`ClpDbClient::connect`]'s errors.
 /// * [`ClpDbClient::create_tables`]'s errors.
 /// * [`ClpDbClient::acquire`]'s errors.
-/// * [`DatasetManagement::create_or_get_dataset`]'s errors, except
-///   [`clp_db::Error::DatasetDeleted`] and [`clp_db::Error::DatasetConfigMismatch`].
+/// * [`DatasetManagement::create_or_get_dataset`]'s errors, except the ones that
+///   [`tolerate_default_dataset_error`] tolerates.
 async fn create_tables_and_default_dataset(config_path: &Path) -> anyhow::Result<()> {
     let config: Config = clp_rust_utils::serde::yaml::from_path(config_path)
         .with_context(|| format!("failed to read {}", config_path.display()))?;
-    if config.package.storage_engine != StorageEngine::ClpS {
-        anyhow::bail!("the table creator only supports the clp-s storage engine");
-    }
     let credentials =
         DatabaseCredentials::from_env().context("failed to read the database credentials")?;
     let client = ClpDbClient::connect(&config.database, &credentials, MAX_NUM_DB_CONNECTIONS)
@@ -104,24 +121,46 @@ async fn create_tables_and_default_dataset(config_path: &Path) -> anyhow::Result
         Ok(dataset_id) => {
             tracing::info!(dataset_id = % dataset_id, "The `default` dataset exists.");
         }
-        Err(clp_db::Error::DatasetDeleted) => {
-            tracing::warn!(
-                "The `default` dataset is marked as deleted, so compression into it will fail."
-            );
-        }
-        Err(clp_db::Error::DatasetConfigMismatch { existing }) => {
-            tracing::warn!(
-                stored_archive_storage_path = % existing.archive_storage_path,
-                configured_archive_storage_path = % dataset.config.archive_storage_path,
-                "The `default` dataset exists with other settings than the configured ones, so \
-                 compression into it will fail."
-            );
-        }
         Err(error) => {
-            return Err(error).context("failed to create or get the `default` dataset");
+            if !tolerate_default_dataset_error(&error, &dataset.config) {
+                return Err(error).context("failed to create or get the `default` dataset");
+            }
         }
     }
     Ok(())
+}
+
+/// Logs `error`, returned by creating or getting the `default` dataset with the `configured`
+/// settings, as a warning if it only fails compression into the dataset: the dataset is marked as
+/// deleted, or it exists with other settings.
+///
+/// # Returns
+///
+/// Whether `error` is tolerated, i.e., logged as a warning.
+fn tolerate_default_dataset_error(error: &clp_db::Error, configured: &DatasetConfig) -> bool {
+    match error {
+        clp_db::Error::DatasetDeleted => {
+            tracing::warn!(
+                "The `default` dataset is marked as deleted, so compression into it will fail."
+            );
+            true
+        }
+        clp_db::Error::DatasetConfigMismatch { existing } => {
+            tracing::warn!(
+                stored_archive_storage_path = % existing.archive_storage_path,
+                configured_archive_storage_path = % configured.archive_storage_path,
+                stored_retention_period_minutes = ? existing.retention_period_minutes,
+                configured_retention_period_minutes = ? configured.retention_period_minutes,
+                "The `default` dataset exists with other settings than the configured ones, so \
+                 compression into it will fail."
+            );
+            true
+        }
+        clp_db::Error::DatasetNotFound
+        | clp_db::Error::AmbiguousArchiveUuid { .. }
+        | clp_db::Error::CorruptedDbState(_)
+        | clp_db::Error::Sqlx(_) => false,
+    }
 }
 
 /// # Returns
@@ -141,6 +180,8 @@ fn default_dataset(archive_output: &ArchiveOutput) -> NewDataset {
 
 #[cfg(test)]
 mod tests {
+    use std::num::NonZeroU32;
+
     use clp_rust_utils::clp_config::AwsAuthentication;
     use clp_rust_utils::clp_config::S3Config;
     use clp_rust_utils::clp_config::package::config::ArchiveOutput;
@@ -150,6 +191,45 @@ mod tests {
     use non_empty_string::NonEmptyString;
 
     use super::default_dataset;
+    use super::tolerate_default_dataset_error;
+
+    #[test]
+    fn tolerate_default_dataset_error_tolerates_a_deleted_or_mismatched_dataset() {
+        let configured = DatasetConfig {
+            archive_storage_path: "/var/data/archives/default".to_owned(),
+            retention_period_minutes: None,
+        };
+        let cases = [
+            ("a deleted dataset", clp_db::Error::DatasetDeleted),
+            (
+                "a dataset with another retention period",
+                clp_db::Error::DatasetConfigMismatch {
+                    existing: DatasetConfig {
+                        archive_storage_path: "/var/data/archives/default".to_owned(),
+                        retention_period_minutes: NonZeroU32::new(60),
+                    },
+                },
+            ),
+        ];
+        for (description, error) in cases {
+            assert!(
+                tolerate_default_dataset_error(&error, &configured),
+                "{description} should be tolerated"
+            );
+        }
+    }
+
+    #[test]
+    fn tolerate_default_dataset_error_rejects_another_error() {
+        let configured = DatasetConfig {
+            archive_storage_path: "/var/data/archives/default".to_owned(),
+            retention_period_minutes: None,
+        };
+        assert!(!tolerate_default_dataset_error(
+            &clp_db::Error::DatasetNotFound,
+            &configured
+        ));
+    }
 
     #[test]
     fn default_dataset_stores_fs_archives_in_the_dataset_directory() {
