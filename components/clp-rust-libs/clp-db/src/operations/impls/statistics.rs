@@ -305,6 +305,28 @@ mod tests {
                 Some(ArchiveTimestampRange::new(1, 20)?),
             ),
             (
+                "the smallest begin and the largest end from the first dataset",
+                vec![
+                    (
+                        DatasetId::new(1),
+                        TimestampBoundsRow {
+                            min_begin: Some(1),
+                            max_recent_end: Some(30),
+                            ..NO_ARCHIVES
+                        },
+                    ),
+                    (
+                        DatasetId::new(2),
+                        TimestampBoundsRow {
+                            min_begin: Some(5),
+                            max_recent_end: Some(10),
+                            ..NO_ARCHIVES
+                        },
+                    ),
+                ],
+                Some(ArchiveTimestampRange::new(1, 30)?),
+            ),
+            (
                 "a dataset without archives next to one with archives",
                 vec![
                     (DatasetId::new(1), NO_ARCHIVES),
