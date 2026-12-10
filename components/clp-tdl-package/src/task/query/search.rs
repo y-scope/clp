@@ -22,6 +22,7 @@ use clp_rust_utils::job_config::QueryOutput;
 use clp_rust_utils::job_config::SearchQuery;
 use clp_rust_utils::timeline;
 use clp_rust_utils::types::ArchiveUuid;
+use clp_rust_utils::types::PositiveI64;
 use spider_core::task::TaskIndex;
 use spider_core::types::id::TaskId;
 
@@ -146,6 +147,57 @@ pub(super) fn search(
         "clp-s query task completed successfully.",
     );
     Ok(())
+}
+
+/// Counts matching events by time bucket in one archive.
+///
+/// # Errors
+///
+/// ## Returned directly
+///
+/// * [`anyhow::Error`] if:
+///   * the storage engine isn't [`StorageEngine::ClpS`];
+///   * the query output isn't [`QueryOutput::ResultsCache`]; or
+///   * the output doesn't request [`Aggregation::CountByTime`].
+///
+/// ## Forwarded from calls
+///
+/// * [`ArchiveDescriptor::resolve`]'s errors.
+/// * [`run_clp_s_search`]'s errors.
+pub(super) fn count_timeline(
+    config: &SpiderTaskExecutorConfig,
+    query_job_id: QueryJobId,
+    query: &SearchQuery,
+    archive_uuid: ArchiveUuid,
+    dataset: &DatasetName,
+    output: &QueryOutput,
+) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        StorageEngine::ClpS == config.package.storage_engine,
+        "the clp-s count task requires the `clp-s` storage engine"
+    );
+    let QueryOutput::ResultsCache(output) = output else {
+        anyhow::bail!("the clp-s count task requires results-cache output");
+    };
+    let Some(Aggregation::CountByTime {
+        bucket_size_millisecs,
+    }) = output.aggregation
+    else {
+        anyhow::bail!("the clp-s count task requires count-by-time aggregation");
+    };
+
+    let home = clp_home();
+    let archive_descriptor =
+        ArchiveDescriptor::resolve(&runtime(), home, config, dataset, archive_uuid)?;
+    let command =
+        build_clp_s_query_command(&clp_binary_path(home, "clp-s"), &archive_descriptor, query);
+    run_clp_s_search(&mut build_clp_s_count_command(
+        command,
+        &config.results_cache,
+        query_job_id,
+        dataset.as_str(),
+        bucket_size_millisecs,
+    ))
 }
 
 /// The file that clp-s's `file` output handler writes one archive's query results to, staged under
@@ -334,17 +386,13 @@ fn build_clp_s_commands(
                 bucket_size_millisecs,
             }) = output.aggregation
             {
-                let mut timeline_command = create_query_command();
-                timeline_command
-                    .arg("--count-by-time")
-                    .arg(bucket_size_millisecs.get().to_string())
-                    .args(build_clp_s_results_cache_output_args(
-                        results_cache,
-                        None,
-                        &timeline::collection_name(query_job_id),
-                        dataset,
-                    ));
-                commands.push(timeline_command);
+                commands.push(build_clp_s_count_command(
+                    create_query_command(),
+                    results_cache,
+                    query_job_id,
+                    dataset,
+                    bucket_size_millisecs,
+                ));
             }
             commands
         }
@@ -359,6 +407,28 @@ fn build_clp_s_commands(
             vec![command]
         }
     }
+}
+
+/// # Returns
+///
+/// The query command configured to count all matches by time bucket into the timeline collection.
+fn build_clp_s_count_command(
+    mut command: Command,
+    results_cache: &ResultsCache,
+    query_job_id: QueryJobId,
+    dataset: &str,
+    bucket_size_millisecs: PositiveI64,
+) -> Command {
+    command
+        .arg("--count-by-time")
+        .arg(bucket_size_millisecs.get().to_string())
+        .args(build_clp_s_results_cache_output_args(
+            results_cache,
+            None,
+            &timeline::collection_name(query_job_id),
+            dataset,
+        ));
+    command
 }
 
 /// Builds the clp-s command-line arguments of the `results-cache` output handler.
@@ -559,6 +629,7 @@ mod tests {
     use super::build_clp_s_commands;
     use super::build_clp_s_query_command;
     use super::build_clp_s_results_cache_output_args;
+    use super::count_timeline;
     use super::search;
     use crate::task::query::archive_input::ArchiveDescriptor;
     use crate::task::query::archive_input::base_s3_config;
@@ -1058,6 +1129,32 @@ mod tests {
     }
 
     #[test]
+    fn count_timeline_rejects_non_aggregating_output() {
+        let config = SpiderTaskExecutorConfig {
+            package: Package {
+                storage_engine: StorageEngine::ClpS,
+            },
+            ..SpiderTaskExecutorConfig::default()
+        };
+        let error = count_timeline(
+            &config,
+            42,
+            &unbounded_query(),
+            ARCHIVE_UUID.parse().expect("valid archive UUID"),
+            &DatasetName::default(),
+            &QueryOutput::ResultsCache(ResultsCacheOutput {
+                max_num_results: NonZeroU32::new(7),
+                aggregation: None,
+            }),
+        )
+        .expect_err("a count task requires count-by-time aggregation");
+        assert_eq!(
+            error.to_string(),
+            "the clp-s count task requires count-by-time aggregation"
+        );
+    }
+
+    #[test]
     fn timeline_search_preserves_filters_and_omits_result_limit() -> anyhow::Result<()> {
         let query = SearchQuery {
             time_range: TimeRange::new(Some(-1), Some(120_000))?,
@@ -1150,7 +1247,10 @@ mod tests {
                 .map(|(name, value)| (name, value.to_owned()))
                 .collect(),
         };
-        let query = unbounded_query();
+        let query = SearchQuery {
+            time_range: TimeRange::new(Some(-1), Some(120_000))?,
+            ..unbounded_query()
+        };
         let output = QueryOutput::ResultsCache(ResultsCacheOutput {
             max_num_results: NonZeroU32::new(7),
             aggregation: Some(Aggregation::CountByTime {
@@ -1180,6 +1280,10 @@ mod tests {
             "--auth",
             "s3",
             "level: \"ERROR\"",
+            "--tge",
+            "-1",
+            "--tle",
+            "120000",
             "--count-by-time",
             "9223372036854775807",
             "results-cache",
