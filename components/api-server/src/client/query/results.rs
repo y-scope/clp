@@ -8,6 +8,7 @@ use clp_rust_utils::aws::AWS_DEFAULT_REGION;
 use clp_rust_utils::clp_config::package::config::StreamOutputStorage;
 use clp_rust_utils::job_config::QueryOutput;
 use clp_rust_utils::job_config::ResultsCacheOutput;
+use clp_rust_utils::search_results::search_document_filter;
 use futures::Stream;
 use futures::StreamExt;
 use pin_project_lite::pin_project;
@@ -229,7 +230,7 @@ impl Client {
     /// When `max_num_results` is set, the query is limited to at most that many documents.
     ///
     /// When `raw_docs` is `true`, each search document is serialized to JSON whole; otherwise the
-    /// document's "message" field is extracted. Timeline records are excluded.
+    /// document's "message" field is extracted. Only search event documents are returned.
     ///
     /// When `sorted` is `true`, documents are returned sorted by `timestamp` descending (then `_id`
     /// ascending); otherwise, they're returned in insertion order.
@@ -286,12 +287,7 @@ impl Client {
             });
         }
         let cursor = collection
-            .find(mongodb::bson::doc! {
-                "_id": { "$type": "object" },
-                "_id.log_event_idx": { "$type": ["int", "long"] },
-                "_id.timestamp": { "$exists": false },
-                "count": { "$exists": false },
-            })
+            .find(search_document_filter())
             .with_options(find_options)
             .await?;
 
