@@ -771,16 +771,18 @@ mod tests {
         use crate::job_config::QueryOutput;
         use crate::job_config::ResultsCacheOutput;
 
+        let archive_bounds = [130, 110, 105];
         for (user_start, expected_hit_start) in [(None, 100), (Some(90), 100), (Some(110), 110)] {
-            let mut search = search(&[130, 110, 105]);
+            let mut search = search(&archive_bounds);
             search.query.time_range = TimeRange::new(user_start, Some(150))?;
             search.adapt_batch(&HitProgress::AtLimit { nth_timestamp: 100 });
             let (timeline, inputs) = search.build_timeline_graph()?;
-            assert_eq!(timeline.get_num_tasks(), 3);
+            assert_eq!(timeline.get_num_tasks(), archive_bounds.len());
             assert_eq!(timeline.get_commit_task_descriptor(), None);
             let values = inputs.into_positional_inputs(identity);
             let (archive_inputs, remainder) = values.as_chunks::<5>();
             assert_eq!(remainder, &[] as &[Vec<u8>]);
+            assert_eq!(archive_inputs.len(), archive_bounds.len());
             for (index, inputs) in archive_inputs.iter().enumerate() {
                 let task = timeline
                     .get_task(index)
@@ -804,6 +806,7 @@ mod tests {
             let values = inputs.into_positional_inputs(identity);
             let (archive_inputs, remainder) = values.as_chunks::<5>();
             assert_eq!(remainder, &[] as &[Vec<u8>]);
+            assert_eq!(archive_inputs.len(), archive_bounds.len());
             for inputs in archive_inputs {
                 let query: SearchQuery = rmp_serde::from_slice(&inputs[1])?;
                 assert_eq!(
