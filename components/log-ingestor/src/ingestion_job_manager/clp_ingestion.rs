@@ -175,6 +175,10 @@ impl ClpDbIngestionConnector {
     ///
     /// # Errors
     ///
+    /// ## Returned directly
+    ///
+    /// * [`anyhow::Error`] if `clp_config.log_ingestor` is `None`.
+    ///
     /// ## Forwarded from calls
     ///
     /// * [`clp_rust_utils::database::mysql::create_clp_db_mysql_pool`]'s errors.
@@ -199,10 +203,16 @@ impl ClpDbIngestionConnector {
             }
         };
 
+        let database_connection_pool_size = clp_config
+            .log_ingestor
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("log-ingestor configuration is missing"))?
+            .database_connection_pool_size;
+
         let mysql_pool = clp_rust_utils::database::mysql::create_clp_db_mysql_pool(
             &clp_config.database,
             &clp_credentials.database,
-            100,
+            database_connection_pool_size.get(),
         )
         .await?;
 
