@@ -52,14 +52,14 @@ impl<HandleType: ClpDbHandle> MetadataStatistics for HandleType {
         }
 
         let begin_bounds = format!(
-            "SELECT MIN(`begin_timestamp_millisecs`) AS `mn`, MAX(`begin_timestamp_millisecs`) AS \
-             `mx` FROM `{}` WHERE `dataset_id` = ?",
+            "SELECT MIN(`begin_timestamp_millisecs`) AS `min_begin`, \
+             MAX(`begin_timestamp_millisecs`) AS `max_begin` FROM `{}` WHERE `dataset_id` = ?",
             tables.archives()
         );
         let max_recent_end = format!(
             "SELECT MAX(`end_timestamp_millisecs`) FROM `{archives}` WHERE `dataset_id` = ? AND \
-             `begin_timestamp_millisecs` >= GREATEST(`b`.`mx`, {max_begin_floor}) - \
-             {max_span_millisecs}",
+             `begin_timestamp_millisecs` >= GREATEST(`begin_bounds`.`max_begin`, \
+             {max_begin_floor}) - {max_span_millisecs}",
             archives = tables.archives(),
             max_begin_floor = i64::MIN.saturating_add_unsigned(MAX_SPAN_MILLISECS),
             max_span_millisecs = MAX_SPAN_MILLISECS
@@ -69,9 +69,9 @@ impl<HandleType: ClpDbHandle> MetadataStatistics for HandleType {
             tables.long_span_archives()
         );
         let timestamp_bounds_query = format!(
-            "SELECT `b`.`mn` AS `min_begin`, ({max_recent_end}) AS `max_recent_end`, \
-             ({max_long_span_end}) AS `max_long_span_end` FROM ({begin_bounds}) AS `b` WHERE \
-             `b`.`mn` IS NOT NULL"
+            "SELECT `begin_bounds`.`min_begin`, ({max_recent_end}) AS `max_recent_end`, \
+             ({max_long_span_end}) AS `max_long_span_end` FROM ({begin_bounds}) AS `begin_bounds` \
+             WHERE `begin_bounds`.`min_begin` IS NOT NULL"
         );
         let mut dataset_timestamp_bounds = Vec::with_capacity(live_ids.len());
         for dataset_id in live_ids {
