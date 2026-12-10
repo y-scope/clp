@@ -6,10 +6,12 @@ use std::sync::Arc;
 use clp_rust_utils::clp_config::package::config::Database as DatabaseConfig;
 use clp_rust_utils::clp_config::package::config::MetadataTables;
 use clp_rust_utils::clp_config::package::credentials::Database as DatabaseCredentials;
-use clp_rust_utils::database::mysql::create_clp_db_mysql_pool;
+use secrecy::ExposeSecret;
 use sqlx::MySql;
 use sqlx::MySqlConnection;
 use sqlx::MySqlPool;
+use sqlx::mysql::MySqlConnectOptions;
+use sqlx::mysql::MySqlPoolOptions;
 use sqlx::pool::PoolConnection;
 
 use crate::error::Error;
@@ -56,13 +58,22 @@ impl ClpDbClient {
     ///
     /// ## Forwarded from calls
     ///
-    /// * [`create_clp_db_mysql_pool`]'s errors.
+    /// * [`MySqlPoolOptions::connect_with`]'s errors.
     pub async fn connect(
         config: &DatabaseConfig,
         credentials: &DatabaseCredentials,
         max_connections: NonZeroU32,
-    ) -> Result<Self, clp_rust_utils::Error> {
-        let pool = create_clp_db_mysql_pool(config, credentials, max_connections.get()).await?;
+    ) -> Result<Self, Error> {
+        let connect_options = MySqlConnectOptions::new()
+            .host(&config.host)
+            .port(config.port)
+            .database(&config.names.clp)
+            .username(&credentials.user)
+            .password(credentials.password.expose_secret());
+        let pool = MySqlPoolOptions::new()
+            .max_connections(max_connections.get())
+            .connect_with(connect_options)
+            .await?;
         Ok(Self::new(pool, config))
     }
 
