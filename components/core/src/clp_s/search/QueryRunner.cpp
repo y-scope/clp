@@ -463,19 +463,19 @@ bool QueryRunner::evaluate(Expression* expr, int32_t schema) {
 
 auto QueryRunner::evaluate_inverted_filter(FilterExpr* expr, int32_t schema) -> bool {
     auto const value{
-            expr->get_column()->is_pure_wildcard() ? evaluate_wildcard_filter(expr, schema)
+            expr->get_column()->is_pure_wildcard() ? evaluate_wildcard_filter(expr)
                                                    : evaluate_filter(expr, schema)
     };
-    return EvaluatedValue::Unknown != value
-           && (EvaluatedValue::True == value) != expr->is_inverted();
+    if (EvaluatedValue::Unknown == value) {
+        return expr->get_column()->holds_when_undefined();
+    }
+    return (EvaluatedValue::True == value) != expr->is_inverted();
 }
 
-auto QueryRunner::evaluate_wildcard_filter(FilterExpr* expr, int32_t schema) -> EvaluatedValue {
+auto QueryRunner::evaluate_wildcard_filter(FilterExpr* expr) -> EvaluatedValue {
     bool any_defined{false};
-    bool any_unknown{false};
-    auto const collect{[&any_defined, &any_unknown](EvaluatedValue const value) -> bool {
+    auto const collect{[&any_defined](EvaluatedValue const value) -> bool {
         any_defined |= EvaluatedValue::Unknown != value;
-        any_unknown |= EvaluatedValue::Unknown == value;
         return EvaluatedValue::True == value;
     }};
     auto literal = expr->get_operand();
@@ -552,7 +552,7 @@ auto QueryRunner::evaluate_wildcard_filter(FilterExpr* expr, int32_t schema) -> 
         }
     }
 
-    return any_defined || false == any_unknown ? EvaluatedValue::False : EvaluatedValue::Unknown;
+    return any_defined ? EvaluatedValue::False : EvaluatedValue::Unknown;
 }
 
 auto QueryRunner::evaluate_wildcard_basic_column(
@@ -1251,7 +1251,7 @@ void QueryRunner::populate_searched_wildcard_columns(std::shared_ptr<Expression>
     }
 }
 
-EvaluatedValue QueryRunner::constant_propagate(std::shared_ptr<Expression> const& expr) {
+auto QueryRunner::constant_propagate(std::shared_ptr<Expression> const& expr) -> EvaluatedValue {
     if (std::dynamic_pointer_cast<OrExpr>(expr)) {
         bool any_unknown = false;
         std::vector<OpList::iterator> to_delete;
@@ -1334,8 +1334,9 @@ EvaluatedValue QueryRunner::constant_propagate(std::shared_ptr<Expression> const
                    && false == filter->get_column()->matches_any(ast::cAllTypes))
         {
             // No node this column can match in the schema is compatible with the filter, so it is
-            // False before inversion on every record, as in `evaluate_wildcard_filter`.
-            return filter->is_inverted() ? EvaluatedValue::True : EvaluatedValue::False;
+            // undefined on every record, as in `evaluate_wildcard_filter`.
+            return filter->get_column()->holds_when_undefined() ? EvaluatedValue::True
+                                                                : EvaluatedValue::False;
         } else if (filter->get_column()->is_pure_wildcard()
                    && filter->get_column()->matches_type(LiteralType::StringT))
         {

@@ -484,6 +484,19 @@ public:
     auto set_excludes_decomposable_nodes() -> void { m_excludes_decomposable_nodes = true; }
 
     /**
+     * @return Whether a filter on this column holds, rather than not holding, on a record where
+     * it is undefined (i.e. where the column has no value compatible with the filter).
+     */
+    [[nodiscard]] auto holds_when_undefined() const -> bool { return m_holds_when_undefined; }
+
+    /**
+     * Marks a filter on this column as holding on a record where it is undefined. Used where the
+     * filter is one conjunct of a negated filter expanded over several columns, and another
+     * conjunct guarantees the record has a compatible value.
+     */
+    auto set_holds_when_undefined() -> void { m_holds_when_undefined = true; }
+
+    /**
      * Makes this column a leaf rule column created by query decomposition: bound to `node_id` at
      * leaf position `leaf_position`, and resolved to `node_id` in exactly `schema_ids`. The schemas
      * are chosen by shape matching rather than by which schemas contain `node_id`, so column
@@ -559,6 +572,7 @@ private:
     std::optional<LeafPosition> m_pinned_leaf;
     bool m_bound_by_decomposition{false};
     bool m_excludes_decomposable_nodes{false};
+    bool m_holds_when_undefined{false};
     ResolvedNodes m_resolved_nodes;
 };
 }  // namespace clp_s::search::ast

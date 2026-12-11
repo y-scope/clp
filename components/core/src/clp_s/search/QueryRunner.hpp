@@ -243,7 +243,8 @@ private:
 
     /**
      * Evaluates a filter expression against the current message, applying the filter's inversion.
-     * A filter that is undefined on the message doesn't hold whether or not it is inverted.
+     * A filter that is undefined on the message doesn't hold whether or not it is inverted, unless
+     * its column is marked with `ast::ColumnDescriptor::holds_when_undefined`.
      * @param expr
      * @param schema
      * @return Whether the filter holds.
@@ -277,12 +278,11 @@ private:
      * Evaluates a wildcard filter expression against the current message, before the filter's
      * inversion is applied.
      * @param expr
-     * @param schema
-     * @return `EvaluatedValue::Unknown` if the only columns the wildcard resolves to are
-     * unstructured arrays on which the filter is undefined; otherwise whether the filter holds for
-     * some resolved column.
+     * @return `EvaluatedValue::Unknown` if the filter is undefined on the message, i.e. the
+     * wildcard resolves to no column compatible with the filter, or only to unstructured arrays on
+     * which the filter is undefined; otherwise whether the filter holds for some resolved column.
      */
-    auto evaluate_wildcard_filter(ast::FilterExpr* expr, int32_t schema) -> EvaluatedValue;
+    auto evaluate_wildcard_filter(ast::FilterExpr* expr) -> EvaluatedValue;
 
     /**
      * Evaluates a wildcard filter against one resolved basic (non-string) column of the current

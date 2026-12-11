@@ -1630,13 +1630,17 @@ auto SchemaMatch::build_resolved_node_filter(
 
 auto SchemaMatch::build_non_decomposable_wildcard_filter(
         ast::ColumnDescriptor const& column,
-        ast::FilterExpr const& filter
+        ast::FilterExpr const& filter,
+        bool holds_when_undefined
 ) -> std::shared_ptr<ast::Expression> {
     if (column.is_shape_query()) {
         return nullptr;
     }
     auto non_decomposable_column{column.copy()};
     non_decomposable_column->set_excludes_decomposable_nodes();
+    if (holds_when_undefined) {
+        non_decomposable_column->set_holds_when_undefined();
+    }
     return copy_filter_with_column(std::move(non_decomposable_column), filter);
 }
 
@@ -1646,9 +1650,10 @@ auto SchemaMatch::build_pure_wildcard_expansion(
         std::set<mpt_node_id_t> const& decomposable_node_ids
 ) -> std::shared_ptr<ast::Expression> {
     auto expansion{OrExpr::create()};
-    if (auto non_decomposable_filter{build_non_decomposable_wildcard_filter(column, filter)};
-        nullptr != non_decomposable_filter)
-    {
+    auto const non_decomposable_filter{
+            build_non_decomposable_wildcard_filter(column, filter, false)
+    };
+    if (nullptr != non_decomposable_filter) {
         expansion->add_operand(non_decomposable_filter);
     }
     if (auto decomposable_filters{build_multi_node_filter(column, decomposable_node_ids, filter)};
@@ -1691,9 +1696,10 @@ auto SchemaMatch::build_negated_decomposable_node_group(
     if (auto narrowing{narrow_to_schemas(schema_ids)}; nullptr != narrowing) {
         group->add_operand(narrowing);
     }
-    if (auto non_decomposable_filter{build_non_decomposable_wildcard_filter(column, filter)};
-        nullptr != non_decomposable_filter)
-    {
+    auto const non_decomposable_filter{
+            build_non_decomposable_wildcard_filter(column, filter, false == node_ids.empty())
+    };
+    if (nullptr != non_decomposable_filter) {
         group->add_operand(non_decomposable_filter);
     }
     for (auto const node_id : node_ids) {
