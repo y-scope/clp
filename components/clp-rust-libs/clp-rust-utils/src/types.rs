@@ -134,6 +134,14 @@ pub struct ArchiveUuid {
     value: uuid::Uuid,
 }
 
+impl From<crate::archive::ArchiveUuid> for ArchiveUuid {
+    fn from(value: crate::archive::ArchiveUuid) -> Self {
+        Self {
+            value: uuid::Uuid::from_bytes(*value.as_bytes()),
+        }
+    }
+}
+
 impl FromStr for ArchiveUuid {
     type Err = ParseArchiveUuidError;
 
@@ -460,6 +468,20 @@ mod tests {
         assert!(!<ArchiveUuid as sqlx::Type<sqlx::MySql>>::compatible(
             &<[u8] as sqlx::Type<sqlx::MySql>>::type_info()
         ));
+    }
+
+    #[test]
+    fn archive_uuid_from_stored_archive_uuid_keeps_its_bytes() {
+        let stored = crate::archive::ArchiveUuid::from_bytes([
+            0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e,
+            0x0f, 0x10,
+        ]);
+        assert_eq!(
+            ArchiveUuid::from(stored),
+            "01020304-0506-0708-090a-0b0c0d0e0f10"
+                .parse::<ArchiveUuid>()
+                .expect("valid UUID should parse")
+        );
     }
 
     #[test]

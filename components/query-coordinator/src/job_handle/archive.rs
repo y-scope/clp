@@ -2,6 +2,7 @@
 
 use std::collections::HashSet;
 use std::num::NonZeroU64;
+use std::num::NonZeroUsize;
 
 use clp_rust_utils::clp_config::package::config::Database;
 use clp_rust_utils::dataset::DatasetName;
@@ -51,6 +52,39 @@ pub(super) struct NonEmptyDatasetNameSet<'dataset_lifetime> {
 }
 
 impl<'dataset_lifetime> NonEmptyDatasetNameSet<'dataset_lifetime> {
+    /// Factory function.
+    ///
+    /// Deduplicates the datasets requested by a query job and validates their number.
+    ///
+    /// # Returns
+    ///
+    /// The distinct requested datasets on success.
+    ///
+    /// # Errors
+    ///
+    /// ## Returned directly
+    ///
+    /// * [`Error::InvalidJobConfig`] if the number of distinct datasets exceeds
+    ///   `max_datasets_per_query`.
+    pub(super) fn deduplicate_and_validate(
+        requested_datasets: &'dataset_lifetime NonEmptyDatasetNames,
+        max_datasets_per_query: Option<NonZeroUsize>,
+    ) -> Result<Self, Error> {
+        let datasets = Self::from(requested_datasets);
+
+        if let Some(max_datasets_per_query) = max_datasets_per_query
+            && datasets.len() > max_datasets_per_query.get()
+        {
+            return Err(Error::InvalidJobConfig(format!(
+                "the number of requested datasets ({}) exceeds `max_datasets_per_query` \
+                 ({max_datasets_per_query})",
+                datasets.len()
+            )));
+        }
+
+        Ok(datasets)
+    }
+
     /// # Returns
     ///
     /// An iterator over the distinct dataset names.
@@ -171,10 +205,49 @@ pub(super) fn task_execution_policy(
 #[cfg(test)]
 mod tests {
     use std::num::NonZeroU64;
+    use std::num::NonZeroUsize;
 
+    use clp_rust_utils::dataset::DatasetName;
+    use clp_rust_utils::dataset::NonEmptyDatasetNames;
+
+    use super::NonEmptyDatasetNameSet;
     use super::SEARCH_TIMEOUT_RATES;
     use super::retention_cutoff_millisecs;
     use super::task_execution_policy;
+    use crate::Error;
+
+    #[test]
+    fn duplicate_requested_datasets_count_once_toward_max_datasets_per_query() {
+        let max_datasets_per_query = NonZeroUsize::new(1);
+        let default_dataset = DatasetName::default();
+        let duplicates =
+            NonEmptyDatasetNames::try_from(vec![default_dataset.clone(), default_dataset.clone()])
+                .expect("dataset names should be non-empty");
+        assert_eq!(
+            NonEmptyDatasetNameSet::deduplicate_and_validate(&duplicates, max_datasets_per_query)
+                .expect("duplicate datasets should count once")
+                .iter()
+                .collect::<Vec<_>>(),
+            [&default_dataset]
+        );
+        let other_dataset: DatasetName = "other"
+            .parse()
+            .expect("name should be a valid dataset name");
+        let distinct = NonEmptyDatasetNames::try_from(vec![default_dataset, other_dataset])
+            .expect("dataset names should be non-empty");
+        let error =
+            NonEmptyDatasetNameSet::deduplicate_and_validate(&distinct, max_datasets_per_query)
+                .expect_err("two distinct datasets should exceed the limit");
+        assert!(
+            matches!(
+                &error,
+                Error::InvalidJobConfig(message)
+                    if message == "the number of requested datasets (2) exceeds \
+                                   `max_datasets_per_query` (1)"
+            ),
+            "unexpected error: {error:?}"
+        );
+    }
 
     #[test]
     fn retention_cutoff_is_relative_to_job_creation() {
