@@ -165,24 +165,22 @@ async fn read_hit_progress(
     collection: &Collection<Document>,
     limit: NonZeroU32,
 ) -> anyhow::Result<HitProgress> {
-    use clp_rust_utils::search_results::search_document_filter;
     use futures::TryStreamExt;
-    use serde::Deserialize;
 
-    #[derive(Deserialize)]
+    #[derive(serde::Deserialize)]
     struct Statistics {
         count: u32,
-        nth_timestamp: i64,
+        nth_timestamp_millisecs: i64,
     }
 
     let pipeline = [
-        doc! { "$match": search_document_filter() },
+        doc! { "$match": clp_rust_utils::search_results::search_document_filter() },
         doc! { "$sort": { "timestamp": -1, "_id": 1 } },
         doc! { "$limit": i64::from(limit.get()) },
         doc! { "$group": {
             "_id": null,
             "count": { "$sum": 1 },
-            "nth_timestamp": { "$last": "$timestamp" },
+            "nth_timestamp_millisecs": { "$last": "$timestamp" },
         } },
     ];
     let mut cursor = collection
@@ -194,7 +192,7 @@ async fn read_hit_progress(
     };
     if statistics.count == limit.get() {
         Ok(HitProgress::AtLimit {
-            nth_timestamp: statistics.nth_timestamp,
+            nth_timestamp_millisecs: statistics.nth_timestamp_millisecs,
         })
     } else {
         Ok(HitProgress::BelowLimit {
@@ -278,14 +276,17 @@ mod tests {
     #[tokio::test]
     async fn finish_hit_batch_returns_the_query_id_without_submitting_an_empty_suffix()
     -> anyhow::Result<()> {
-        use clp_rust_utils::clp_config::package::config::ResultsCache;
-
         let (ctx, submissions) = TaskContextBuilder::index(1).build()?;
         let max_batches = NonZeroUsize::new(2).expect("2 is positive");
         let search = search(&[], max_batches);
         let query_job_id = search.job_id();
         assert_eq!(
-            finish_hit_batch(&ctx, search, &ResultsCache::default()).await?,
+            finish_hit_batch(
+                &ctx,
+                search,
+                &clp_rust_utils::clp_config::package::config::ResultsCache::default()
+            )
+            .await?,
             query_job_id
         );
         assert_eq!(submissions.take(), []);
@@ -294,9 +295,7 @@ mod tests {
 
     #[test]
     fn decode_query_job_id_returns_the_sole_id() -> anyhow::Result<()> {
-        use clp_rust_utils::job_config::QueryJobId;
-
-        let query_job_id: QueryJobId = 42;
+        let query_job_id: clp_rust_utils::job_config::QueryJobId = 42;
         let outputs = [rmp_serde::to_vec(&query_job_id)?];
         assert_eq!(decode_query_job_id(Some(&outputs))?, query_job_id);
         Ok(())
@@ -332,51 +331,47 @@ mod tests {
 
     /// # Returns
     ///
-    /// A combined search with archives at the supplied upper bounds.
+    /// A combined search with archives at the supplied timestamp upper bounds.
     ///
     /// # Panics
     ///
-    /// Panics if an upper bound cannot be represented as a nonnegative twelve-digit UUID suffix.
-    fn search(upper_bounds: &[i64], max_batches: NonZeroUsize) -> TopNSearch {
-        use std::num::NonZeroU32;
-
-        use clp_rust_utils::dataset::DatasetName;
-        use clp_rust_utils::dataset::NonEmptyDatasetNames;
-        use clp_rust_utils::job_config::Aggregation;
-        use clp_rust_utils::job_config::SearchQuery;
-        use clp_rust_utils::job_config::TimeRange;
-        use clp_rust_utils::task_io::top_n::SearchArchive;
-        use clp_rust_utils::types::PositiveI64;
+    /// Panics if a timestamp upper bound cannot be represented as a nonnegative twelve-digit UUID
+    /// suffix.
+    fn search(timestamp_upper_bounds_millisecs: &[i64], max_batches: NonZeroUsize) -> TopNSearch {
         use clp_rust_utils::types::non_empty_string::ExpectedNonEmpty;
-        use non_empty_string::NonEmptyString;
-        use spider_core::task::ExecutionPolicy;
 
-        let dataset = DatasetName::default();
-        let query = SearchQuery {
-            datasets: NonEmptyDatasetNames::try_from(vec![dataset.clone()])
-                .expect("the fixture contains one dataset"),
-            query_string: NonEmptyString::from_static_str("*"),
-            time_range: TimeRange::default(),
+        let dataset = clp_rust_utils::dataset::DatasetName::default();
+        let query = clp_rust_utils::job_config::SearchQuery {
+            datasets: clp_rust_utils::dataset::NonEmptyDatasetNames::try_from(vec![
+                dataset.clone(),
+            ])
+            .expect("the fixture contains one dataset"),
+            query_string: non_empty_string::NonEmptyString::from_static_str("*"),
+            time_range: clp_rust_utils::job_config::TimeRange::default(),
             ignore_case: false,
         };
-        let archives = upper_bounds
+        let archives = timestamp_upper_bounds_millisecs
             .iter()
-            .map(|&upper_bound| SearchArchive {
-                dataset: dataset.clone(),
-                uuid: format!("00000000-0000-0000-0000-{upper_bound:012}")
-                    .parse()
-                    .expect("the upper bound must form a valid UUID suffix"),
-                upper_bound,
-                policy: ExecutionPolicy::default(),
+            .map(|&timestamp_upper_bound_millisecs| {
+                clp_rust_utils::task_io::top_n::ArchiveToSearch {
+                    dataset: dataset.clone(),
+                    uuid: format!("00000000-0000-0000-0000-{timestamp_upper_bound_millisecs:012}")
+                        .parse()
+                        .expect("the timestamp upper bound must form a valid UUID suffix"),
+                    timestamp_upper_bound_millisecs,
+                    timeout_policy: spider_core::task::TimeoutPolicy::default(),
+                }
             })
             .collect();
         TopNSearch::new(
             42,
             query,
             archives,
-            NonZeroU32::MIN,
-            Some(Aggregation::CountByTime {
-                bucket_size_millisecs: PositiveI64::new(60_000).expect("60,000 is positive"),
+            0,
+            std::num::NonZeroU32::MIN,
+            Some(clp_rust_utils::job_config::Aggregation::CountByTime {
+                bucket_size_millisecs: clp_rust_utils::types::PositiveI64::new(60_000)
+                    .expect("60,000 is positive"),
             }),
             NonZeroUsize::MIN,
             max_batches,
