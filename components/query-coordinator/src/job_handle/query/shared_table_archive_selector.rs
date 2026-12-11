@@ -128,21 +128,34 @@ impl<'context_lifetime, ClpDbType: DatasetLookup + ArchiveLookup>
 ///
 /// ## Returned directly
 ///
-/// * [`Error::InvalidJobConfig`] if any requested dataset isn't in `dataset_ids`.
+/// * [`Error::InvalidJobConfig`] naming, in the requested order, every requested dataset that isn't
+///   in `dataset_ids`, if there is any.
 fn resolve_dataset_ids(
     requested_datasets: Vec<DatasetName>,
     dataset_ids: &HashMap<DatasetName, DatasetId>,
 ) -> Result<Vec<(DatasetName, DatasetId)>, Error> {
-    requested_datasets
-        .into_iter()
-        .map(|name| {
-            let id = *dataset_ids.get(&name)?;
-            Some((name, id))
-        })
-        .collect::<Option<Vec<_>>>()
-        .ok_or_else(|| {
-            Error::InvalidJobConfig("one or more requested datasets don't exist".to_owned())
-        })
+    let mut resolved_datasets = Vec::with_capacity(requested_datasets.len());
+    let mut missing_datasets = Vec::new();
+    for name in requested_datasets {
+        if let Some(id) = dataset_ids.get(&name) {
+            resolved_datasets.push((name, *id));
+        } else {
+            missing_datasets.push(name);
+        }
+    }
+
+    if !missing_datasets.is_empty() {
+        return Err(Error::InvalidJobConfig(format!(
+            "requested datasets don't exist: {}",
+            missing_datasets
+                .iter()
+                .map(DatasetName::as_str)
+                .collect::<Vec<_>>()
+                .join(", ")
+        )));
+    }
+
+    Ok(resolved_datasets)
 }
 
 #[cfg(test)]
@@ -168,31 +181,37 @@ mod tests {
         for (requested_datasets, expected) in [
             (
                 vec![other.clone(), logs.clone()],
-                Some(vec![
+                Ok(vec![
                     (other.clone(), DatasetId::new(2)),
                     (logs.clone(), DatasetId::new(1)),
                 ]),
             ),
-            (vec![logs, missing.clone(), other], None),
-            (vec![missing, absent], None),
+            (
+                vec![logs, missing.clone(), other],
+                Err("requested datasets don't exist: missing"),
+            ),
+            (
+                vec![missing, absent],
+                Err("requested datasets don't exist: missing, absent"),
+            ),
         ] {
             let result = resolve_dataset_ids(requested_datasets.clone(), &dataset_ids);
-            if let Some(expected) = expected {
-                assert_eq!(
+            match expected {
+                Ok(expected) => assert_eq!(
                     result.expect("every requested dataset should resolve"),
                     expected,
                     "requested datasets: {requested_datasets:?}"
-                );
-            } else {
-                let error = result.expect_err("a missing dataset should fail the resolution");
-                assert!(
-                    matches!(
-                        &error,
-                        Error::InvalidJobConfig(message)
-                            if message == "one or more requested datasets don't exist"
-                    ),
-                    "unexpected error for {requested_datasets:?}: {error:?}"
-                );
+                ),
+                Err(expected_message) => {
+                    let error = result.expect_err("a missing dataset should fail the resolution");
+                    assert!(
+                        matches!(
+                            &error,
+                            Error::InvalidJobConfig(message) if message == expected_message
+                        ),
+                        "unexpected error for {requested_datasets:?}: {error:?}"
+                    );
+                }
             }
         }
     }
