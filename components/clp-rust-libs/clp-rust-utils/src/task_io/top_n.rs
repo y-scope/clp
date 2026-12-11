@@ -457,7 +457,7 @@ impl TopNSearch {
     }
 }
 
-const MAX_COMBINED_ROOT_BATCHES: usize = spider_storage::limits::MAX_DEPTH as usize;
+const MAX_COMBINED_ROOT_BATCHES: usize = spider_core::job::submission::MAX_DEPTH as usize;
 const MAX_HIT_ROOT_BATCHES: usize = MAX_COMBINED_ROOT_BATCHES + 1;
 
 /// # Returns
@@ -487,8 +487,8 @@ mod tests {
     use std::num::NonZeroU32;
     use std::num::NonZeroUsize;
 
+    use spider_core::job::submission::MAX_DEPTH;
     use spider_core::types::io::TaskGraphInput;
-    use spider_storage::limits::MAX_DEPTH;
 
     use super::HitProgress;
     use super::TopNSearch;
