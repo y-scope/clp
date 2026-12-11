@@ -12,7 +12,7 @@ pub struct NewDataset {
 }
 
 /// The metadata of a live dataset, i.e. one not marked as deleted.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct Dataset {
     pub id: DatasetId,
     pub name: DatasetName,

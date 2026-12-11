@@ -30,6 +30,5 @@ tonic = { workspace = true }
 tracing = { workspace = true }
 
 [dev-dependencies]
-clp-db = { workspace = true, features = ["test-utils"] }
 non-empty-string = { workspace = true }
 uuid = { workspace = true }

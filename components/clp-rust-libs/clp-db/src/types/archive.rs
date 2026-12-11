@@ -10,7 +10,7 @@ use clp_rust_utils::dataset::DatasetId;
 /// [`ArchiveTimestampRange::WITHOUT_TIMESTAMPS`], since `clp_archives` stores both timestamps as
 /// `NOT NULL` columns (the begin timestamp is part of its primary and partition keys). An archive
 /// whose events all have timestamp 0 has the same range, so the two can't be told apart.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct ArchiveTimestampRange {
     begin_timestamp_millisecs: i64,
     end_timestamp_millisecs: i64,
@@ -101,7 +101,7 @@ pub struct NewArchive {
 }
 
 /// The metadata of an archive as the archive manager selects it.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct ArchiveForView {
     pub id: ArchiveId,
     pub dataset_id: DatasetId,
@@ -110,7 +110,7 @@ pub struct ArchiveForView {
 }
 
 /// The metadata of an archive selected for a query.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct ArchiveToQuery {
     pub id: ArchiveId,
     pub uuid: ArchiveUuid,

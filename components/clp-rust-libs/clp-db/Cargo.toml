@@ -7,9 +7,6 @@ edition = { workspace = true }
 name = "clp_db"
 path = "src/lib.rs"
 
-[features]
-test-utils = []
-
 [dependencies]
 async-trait = { workspace = true }
 chrono = { workspace = true }
