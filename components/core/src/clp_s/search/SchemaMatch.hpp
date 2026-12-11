@@ -70,8 +70,8 @@ public:
      * Builds the expression to evaluate against each schema that may contain matching records.
      * @param expr The query; normalized in place, and otherwise left as is.
      * @return `expr`, or an `EmptyExpr` if no schema can contain a matching record.
-     * @throws std::runtime_error if a `shape()` column matches no StructurizedText or ParentRule
-     * node, if a `!=` filter matches such a node, or if a query can't be decomposed.
+     * @throws std::runtime_error if a `!=` filter matches a StructurizedText or ParentRule node, or
+     * if a query can't be decomposed.
      */
     auto run(std::shared_ptr<ast::Expression>& expr) -> std::shared_ptr<ast::Expression> override;
 
@@ -206,8 +206,7 @@ private:
      * operand.
      * @param filter
      * @return The filter's plan.
-     * @throws std::runtime_error if a `shape()` column matches no decomposable node, or `filter`
-     * is a `!=` filter matching a decomposable node.
+     * @throws std::runtime_error if `filter` is a `!=` filter matching a decomposable node.
      * @throws Forwards `get_text_filter_plan`'s exceptions.
      */
     [[nodiscard]] auto build_filter_plan(ast::FilterExpr const& filter) -> FilterPlan;

@@ -271,14 +271,6 @@ auto SchemaMatch::build_filter_plan(FilterExpr const& filter) -> FilterPlan {
     plan.is_existence = is_existence_operation(op);
     bool const is_shape_query{column->is_shape_query()};
     auto resolved{m_column_resolver.resolve(*column)};
-    if (is_shape_query && resolved.node_ids.empty()) {
-        throw std::runtime_error{fmt::format(
-                "{}(<col>) can only be applied to StructurizedText or ParentRule columns; no "
-                "StructurizedText or ParentRule nodes match column \"{}\".",
-                ColumnDescriptor::function_to_str(column->get_function()),
-                column->to_string()
-        )};
-    }
 
     auto const query{plan.is_existence ? std::nullopt : operand_as_string(filter)};
     for (auto const node_id : resolved.node_ids) {

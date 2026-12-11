@@ -1347,6 +1347,12 @@ TEST_CASE("clp-s-search-clpp", "[clp-s][search][clpp]") {
             {R"aa(NOT msg: *)aa", {0, 7, 8, 9, 10, 11, 12, 13, 14}},
             {R"aa(shape(msg): *)aa", {1, 2, 3, 4, 5, 6}},
             {R"aa(NOT shape(msg): "xxx")aa", {1, 2, 3, 4, 5, 6}},
+            // A column that is structurized nowhere has no shape, so a `shape()` filter on it is
+            // undefined for every record.
+            {R"aa(shape(idx): *)aa", {}},
+            {R"aa(NOT shape(idx): *)aa", {}},
+            {R"aa(shape(absent_key): *)aa", {}},
+            {R"aa(idx: 0 OR NOT shape(idx): *)aa", {0}},
             // A wildcard-free query the parsing spec wouldn't structurize can't match a
             // StructurizedText, so it is resolved without decomposition.
             {R"aa(msg: "xxx")aa", {}},
