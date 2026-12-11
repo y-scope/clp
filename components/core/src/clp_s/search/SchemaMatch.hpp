@@ -123,6 +123,7 @@ private:
      * @param matched_schema_ids Schemas to register the leaf columns against.
      * @return The expression.
      * @return std::nullopt if a leaf column cannot be resolved in the MPT.
+     * @throw Forwards `build_leaf_filters`'s exceptions.
      */
     auto build_leaf_query_expr(
             std::shared_ptr<ast::ColumnDescriptor> const& column,

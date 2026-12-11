@@ -270,11 +270,10 @@ inline auto SchemaView::find_structurized_texts() const -> std::vector<Unordered
             continue;
         }
         if (NodeType::StructurizedText == obj->type) {
-            auto const length{obj->length};
             if (obj->node_id.has_value() && obj->log_shape_id.has_value()) {
-                texts.emplace_back(std::move(obj.value()));
+                texts.emplace_back(obj.value());
             }
-            i += length;
+            i += obj->length;
             continue;
         }
         i += UnorderedObject::get_num_metadata_entries(obj->type);
