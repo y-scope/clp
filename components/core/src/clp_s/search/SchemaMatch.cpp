@@ -270,6 +270,13 @@ auto SchemaMatch::build_filter_plan(FilterExpr const& filter) -> FilterPlan {
     FilterPlan plan;
     plan.is_existence = is_existence_operation(op);
     bool const is_shape_query{column->is_shape_query()};
+    if (plan.is_existence && column->is_pure_wildcard() && false == is_shape_query
+        && column->matches_exactly(ast::cAllTypes))
+    {
+        // `*` matches zero or more keys, and with zero keys it denotes the record itself.
+        plan.always_present = true;
+        return plan;
+    }
     auto resolved{m_column_resolver.resolve(*column)};
 
     auto const query{plan.is_existence ? std::nullopt : operand_as_string(filter)};
@@ -664,7 +671,8 @@ auto SchemaMatch::lower_existence_filter(
             (FilterOperation::EXISTS == filter.get_operation()) != filter.is_inverted()
     };
     bool const present{
-            std::ranges::any_of(
+            plan.always_present
+            || std::ranges::any_of(
                     schema.node_ids,
                     [&](mpt_node_id_t node_id) -> bool {
                         return contains_node(plan.present_node_ids, node_id);

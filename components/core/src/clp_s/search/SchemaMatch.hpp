@@ -149,6 +149,8 @@ private:
     struct FilterPlan {
         // Whether the filter is an EXISTS or NEXISTS filter.
         bool is_existence{false};
+        // Whether the column exists in every record (an existence filter on an unrestricted `*`).
+        bool always_present{false};
         // The columns the filter applies to, in ascending order.
         std::vector<mpt_node_id_t> scalar_node_ids;
         // The key paths to search inside unstructured arrays, by array node.

@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <exception>
@@ -1040,13 +1041,12 @@ TEST_CASE("clp-s-search-unstructured-array", "[clp-s][search]") {
 }
 
 // Pins the semantics of existence queries on the pure wildcard key `*`:
-// - `*` behaves like any other key: `*: *` matches the records with at least one kv-pair and
-//   `NOT *: *` those with none.
+// - `*` matches zero or more keys and with zero keys denotes the record itself, so `*: *` matches
+//   every record and `NOT *: *` matches none.
 // - `*: null` matches records with a null kv-pair and `NOT *: null` matches records with a non-null
 //   kv-pair.
-// Every record here has a non-null `idx`, so `*: *` and `NOT *: null` match all of them. That
-// `NOT *: *` matches a record without any kv-pairs (e.g. `{}`) can't be tested with this harness,
-// which identifies records by `idx`.
+// Every record here has a non-null `idx`, so `NOT *: null` matches all of them. A record without
+// any kv-pair is covered by "clp-s-search-pure-wildcard-empty-record".
 TEST_CASE("clp-s-search-multiple-archives-in-one-process", "[clp-s][search]") {
     // The queries avoid the timestamp key, since the `search` helper requires the timestamp index
     // to accept every archive.
@@ -1167,14 +1167,22 @@ TEST_CASE("clp-s-search-pure-wildcard-existence", "[clp-s][search]") {
     }
 }
 
-// A record without any kv-pair has no occurrence of `*`, so `*: *` doesn't match it and `NOT *: *`
-// does. The records are compared as JSON, since the empty record has no `idx`.
+// `*` matches zero or more keys, and with zero keys it denotes the record itself, so `*: *` matches
+// a record without any kv-pair and `NOT *: *` matches nothing. The record only counts for
+// existence: it is no occurrence for `NOT *: null`. The records are compared as JSON, since the
+// empty record has no `idx`.
 TEST_CASE("clp-s-search-pure-wildcard-empty-record", "[clp-s][search]") {
     constexpr std::string_view cInputFile{"test_search_empty_record.jsonl"};
-    std::vector<std::pair<std::string, nlohmann::json>> const queries_and_records{
-            {R"aa(*: *)aa", nlohmann::json{{std::string{cTestIdxKey}, 0}}},
-            {R"aa(NOT *: *)aa", nlohmann::json::object()},
-            {R"aa(NOT idx: *)aa", nlohmann::json::object()},
+    // Copy-initialized, since brace-initializing a `nlohmann::json` from another wraps it in an
+    // array.
+    auto const record_with_idx = nlohmann::json{{std::string{cTestIdxKey}, 0}};
+    auto const empty_record = nlohmann::json::object();
+    std::vector<std::pair<std::string, std::vector<nlohmann::json>>> const queries_and_records{
+            {R"aa(*: *)aa", {empty_record, record_with_idx}},
+            {R"aa(NOT *: *)aa", {}},
+            {R"aa(NOT *: null)aa", {record_with_idx}},
+            {R"aa(NOT idx: *)aa", {empty_record}},
+            {R"aa(NOT idx: * AND *: *)aa", {empty_record}},
     };
     auto const structurize_arrays = GENERATE(true, false);
     auto const single_file_archive = GENERATE(true, false);
@@ -1192,15 +1200,19 @@ TEST_CASE("clp-s-search-pure-wildcard-empty-record", "[clp-s][search]") {
             )
     );
 
-    for (auto const& [query, expected_record] : queries_and_records) {
+    for (auto const& [query, expected_records] : queries_and_records) {
         CAPTURE(query);
         auto const expr{standardize_query(parse_query(query))};
         std::vector<clp_s::VectorOutputHandler::QueryResult> results;
         for (auto const& entry : std::filesystem::directory_iterator(cTestSearchArchiveDirectory)) {
             search_archive(expr, false, open_archive_reader(entry.path()), results);
         }
-        REQUIRE(1 == results.size());
-        REQUIRE(expected_record == nlohmann::json::parse(results.front().message));
+        std::vector<nlohmann::json> records;
+        for (auto const& result : results) {
+            records.push_back(nlohmann::json::parse(result.message));
+        }
+        std::ranges::sort(records);
+        REQUIRE(expected_records == records);
     }
 }
 
