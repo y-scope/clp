@@ -2,8 +2,7 @@ import {useQueryResults} from "@webui/api-client/useQueryResults";
 
 import {apiClient} from "../../../../../../api/search";
 import useSearchStore from "../../../../SearchState/index";
-import {SEARCH_UI_STATE} from "../../../../SearchState/typings";
-import {SearchResult} from "./typings";
+import type {SearchResult} from "../typings";
 
 
 interface ClpSearchResultId {
@@ -31,30 +30,22 @@ type RawSearchResult =
 
 
 /**
- * Custom hook to stream search results for the current searchJobId from the API server's SSE
- * endpoint. When the stream ends, the search UI state is updated to `DONE` (or `FAILED` if the
- * stream errors out), unless the query has already been cancelled.
+ * Streams native search results from the API server as soon as they are available.
  *
+ * @param searchJobId
  * @return
  */
-const useSearchResults = () => {
-    const searchJobId = useSearchStore((state) => state.searchJobId);
-
+const useSearchResults = (searchJobId: string | null) => {
     return useQueryResults<SearchResult>(apiClient, searchJobId, {
         // Sort by timestamp (desc) to match the previous MongoDB cursor ordering.
         compareFn: (a, b) => b.timestamp - a.timestamp,
-        onDone: () => {
-            const {searchUiState, updateSearchUiState} = useSearchStore.getState();
-            if (searchUiState === SEARCH_UI_STATE.QUERYING) {
-                updateSearchUiState(SEARCH_UI_STATE.DONE);
-            }
+        earlyHits: true,
+        onDone: (jobId, results) => {
+            useSearchStore.getState().completeNativeOutput(jobId, {type: "hits", results: results});
         },
-        onError: (err) => {
+        onError: (err, jobId) => {
             console.error("Failed to stream search results:", err);
-            const {searchUiState, updateSearchUiState} = useSearchStore.getState();
-            if (searchUiState === SEARCH_UI_STATE.QUERYING) {
-                updateSearchUiState(SEARCH_UI_STATE.FAILED);
-            }
+            useSearchStore.getState().failNativeOutput(jobId);
         },
         parse: (data) => {
             const doc = JSON.parse(data) as RawSearchResult;

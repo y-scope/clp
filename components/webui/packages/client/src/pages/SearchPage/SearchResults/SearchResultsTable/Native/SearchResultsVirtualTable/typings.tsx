@@ -9,27 +9,13 @@ import {
 
 import {SETTINGS_STORAGE_ENGINE} from "../../../../../../config";
 import Message from "../Message";
+import type {SearchResult} from "../typings";
 import {
     formatResultAsJsonl,
     formatTimestamp,
 } from "../utils";
 import ActionsHeader from "./ActionsHeader";
 
-
-/**
- * Structure of search results data displayed in the table.
- */
-interface SearchResult {
-    _id: string;
-    archive_id: string;
-    dataset: string;
-    filePath: string;
-    log_event_idx: number;
-    message: string;
-    orig_file_id: string;
-    orig_file_path: string;
-    timestamp: number;
-}
 
 /**
  * Cell renderer for the Actions column. Renders a per-row copy button.
@@ -110,7 +96,6 @@ const searchResultsTableColumns: NonNullable<TableProps<SearchResult>["columns"]
     },
 ];
 
-export type {SearchResult};
 export {
     formatResultAsJsonl,
     formatTimestamp,

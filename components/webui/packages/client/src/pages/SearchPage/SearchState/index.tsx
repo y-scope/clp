@@ -10,11 +10,11 @@ import {
     DEFAULT_TIME_RANGE_OPTION,
     TIME_RANGE_OPTION,
 } from "../SearchControls/TimeRangeInput/utils";
+import type {SearchResult} from "../SearchResults/SearchResultsTable/Native/typings";
 import {
+    formatExportFilenameTimestamp,
     formatResultAsJsonl,
-    SearchResult,
-} from "../SearchResults/SearchResultsTable/Native/SearchResultsVirtualTable/typings";
-import {formatExportFilenameTimestamp} from "../SearchResults/SearchResultsTable/Native/utils";
+} from "../SearchResults/SearchResultsTable/Native/utils";
 import {computeTimelineConfig} from "../SearchResults/SearchResultsTimeline/utils";
 import {SEARCH_UI_STATE} from "./typings";
 
@@ -24,6 +24,7 @@ import {SEARCH_UI_STATE} from "./typings";
  */
 const SEARCH_STATE_DEFAULT = Object.freeze({
     aggregationJobId: null,
+    hitsComplete: false,
     maxNumResults: DEFAULT_MAX_NUM_SEARCH_RESULTS,
     numSearchResultsMetadata: 0,
     numSearchResultsTable: 0,
@@ -38,14 +39,20 @@ const SEARCH_STATE_DEFAULT = Object.freeze({
     submittedMaxNumResults: DEFAULT_MAX_NUM_SEARCH_RESULTS,
     timeRange: DEFAULT_TIME_RANGE,
     timeRangeOption: DEFAULT_TIME_RANGE_OPTION,
+    timelineComplete: false,
     timelineConfig: computeTimelineConfig(DEFAULT_TIME_RANGE),
 });
+
+type NativeQueryOutput =
+    {type: "hits"; results: SearchResult[]} | {type: "timeline"};
 
 interface SearchState {
     /**
      * Unique ID from the database for the aggregation job.
      */
     aggregationJobId: string | null;
+
+    hitsComplete: boolean;
 
     /**
      * Maximum number of search results to retrieve.
@@ -89,7 +96,7 @@ interface SearchState {
     searchJobId: string | null;
 
     /**
-     * Current search results from the cursor subscription.
+     * Final native search results for export.
      */
     searchResults: SearchResult[] | null;
 
@@ -118,12 +125,17 @@ interface SearchState {
      */
     timeRangeOption: TIME_RANGE_OPTION;
 
+    timelineComplete: boolean;
+
     /**
      * Time range and bucket duration for the timeline. The timeline config should
      * only be updated when queries are submitted and not when the range picker
      * selection is changed.
      */
     timelineConfig: TimelineConfig;
+
+    completeNativeOutput: (jobId: string, output: NativeQueryOutput) => void;
+    failNativeOutput: (jobId: string) => void;
 
     /**
      * Exports all search results as a JSONL file download.
@@ -133,6 +145,7 @@ interface SearchState {
      */
     handleSearchResultsExport: () => void;
 
+    startNativeSearch: () => void;
     updateAggregationJobId: (id: string | null) => void;
     updateMaxNumResults: (max: number) => void;
     updateNumSearchResultsMetadata: (num: number) => void;
@@ -142,7 +155,6 @@ interface SearchState {
     updateQueryIsCaseSensitive: (newValue: boolean) => void;
     updateQueryString: (query: string) => void;
     updateSearchJobId: (id: string | null) => void;
-    updateSearchResults: (results: SearchResult[] | null) => void;
     updateSearchUiState: (state: SEARCH_UI_STATE) => void;
     updateSelectedDatasets: (datasets: string[]) => void;
     updateSubmittedMaxNumResults: (max: number) => void;
@@ -154,9 +166,38 @@ interface SearchState {
 const useSearchStore = create<SearchState>((set, get) => ({
     ...SEARCH_STATE_DEFAULT,
 
+    completeNativeOutput: (jobId, output) => {
+        const state = get();
+        if (jobId !== state.searchJobId) {
+            return;
+        }
+
+        const hitsComplete = state.hitsComplete || "hits" === output.type;
+        const timelineComplete = state.timelineComplete || "timeline" === output.type;
+        const searchUiState = hitsComplete && timelineComplete &&
+            SEARCH_UI_STATE.QUERYING === state.searchUiState ?
+            SEARCH_UI_STATE.DONE :
+            state.searchUiState;
+
+        set({
+            hitsComplete,
+            searchUiState,
+            timelineComplete,
+            ...("hits" === output.type && {
+                numSearchResultsTable: output.results.length,
+                searchResults: output.results,
+            }),
+        });
+    },
+    failNativeOutput: (jobId) => {
+        const {searchJobId, searchUiState} = get();
+        if (jobId === searchJobId && SEARCH_UI_STATE.QUERYING === searchUiState) {
+            set({searchUiState: SEARCH_UI_STATE.FAILED});
+        }
+    },
     handleSearchResultsExport: () => {
-        const {searchResults} = get();
-        if (null === searchResults || 0 === searchResults.length) {
+        const {hitsComplete, searchResults} = get();
+        if (false === hitsComplete || null === searchResults || 0 === searchResults.length) {
             return;
         }
 
@@ -170,6 +211,19 @@ const useSearchStore = create<SearchState>((set, get) => ({
             message.error("Failed to export results");
             console.error(e);
         }
+    },
+    startNativeSearch: () => {
+        set({
+            aggregationJobId: SEARCH_STATE_DEFAULT.aggregationJobId,
+            hitsComplete: SEARCH_STATE_DEFAULT.hitsComplete,
+            numSearchResultsMetadata: SEARCH_STATE_DEFAULT.numSearchResultsMetadata,
+            numSearchResultsTable: SEARCH_STATE_DEFAULT.numSearchResultsTable,
+            numSearchResultsTimeline: SEARCH_STATE_DEFAULT.numSearchResultsTimeline,
+            searchJobId: SEARCH_STATE_DEFAULT.searchJobId,
+            searchResults: SEARCH_STATE_DEFAULT.searchResults,
+            searchUiState: SEARCH_UI_STATE.QUERY_ID_PENDING,
+            timelineComplete: SEARCH_STATE_DEFAULT.timelineComplete,
+        });
     },
     updateAggregationJobId: (id) => {
         set({aggregationJobId: id});
@@ -197,9 +251,6 @@ const useSearchStore = create<SearchState>((set, get) => ({
     },
     updateSearchJobId: (id) => {
         set({searchJobId: id});
-    },
-    updateSearchResults: (results) => {
-        set({searchResults: results});
     },
     updateSearchUiState: (state) => {
         set({searchUiState: state});

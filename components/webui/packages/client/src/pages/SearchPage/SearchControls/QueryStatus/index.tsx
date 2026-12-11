@@ -106,12 +106,15 @@ const QueryStatus = () => {
                     >
                         Failure
                     </Text>
-                    <Text type={"secondary"}>
-                        {` - search job ${searchJobId}`}
-                    </Text>
+                    {null !== searchJobId && (
+                        <Text type={"secondary"}>
+                            {` - search job ${searchJobId}`}
+                        </Text>
+                    )}
                 </>
             )}
-            {(searchUiState === SEARCH_UI_STATE.DEFAULT) && (
+            {(searchUiState === SEARCH_UI_STATE.DEFAULT ||
+                searchUiState === SEARCH_UI_STATE.CANCELLED) && (
                 <>
                     <Results/>
                     {" "}
