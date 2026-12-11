@@ -20,6 +20,7 @@
 #include <clp_s/Defs.hpp>
 #include <clp_s/ErrorCode.hpp>
 #include <clp_s/filter/BitmapView.hpp>
+#include <clp_s/TraceableException.hpp>
 
 #include "ast/AndExpr.hpp"
 #include "ast/Expression.hpp"
@@ -589,7 +590,6 @@ RowFilterEvaluator::RowFilterEvaluator(
           m_num_bits{num_bits},
           m_num_words{(num_bits / cNumBitsPerWord) + (0 == num_bits % cNumBitsPerWord ? 0 : 1)} {}
 
-// NOLINTBEGIN(misc-no-recursion)
 auto RowFilterEvaluator::narrow_or_extend_bitmap_for_node(
         ast::Expression* node,
         bool negate,
@@ -647,13 +647,12 @@ auto RowFilterEvaluator::narrow_or_extend_bitmap_for_node(
                 dynamic_cast<ast::Expression*>(operand.get()),
                 effective_inversion,
                 bitmap,
-                is_effective_and ? BitmapUpdateMode::Intersect : BitmapUpdateMode::Union,
+                node_mode,
                 scratch_depth
         );
     }
 }
 
-// NOLINTEND(misc-no-recursion)
 
 auto RowFilterEvaluator::apply_filter(
         FilterExpr* filter,
