@@ -210,7 +210,7 @@ impl From<NonEmptyDatasetNames> for Vec<DatasetName> {
 pub struct EmptyDatasetNamesError;
 
 /// A dataset's configurable settings, stored in its `clp_datasets` row.
-#[derive(Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct DatasetConfig {
     /// The directory or S3 key prefix that the dataset's archives are written to.
     pub archive_storage_path: String,
