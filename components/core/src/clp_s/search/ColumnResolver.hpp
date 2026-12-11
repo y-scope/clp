@@ -31,6 +31,9 @@ struct ResolvedColumn {
     std::vector<mpt_node_id_t> node_ids;
     // The unstructured arrays whose content the column's path continues into.
     std::vector<ArrayPath> array_paths;
+    // The objects and structurized arrays matching the column's whole path, in ascending order.
+    // They are values of no literal type, so they are occurrences of the column for existence only.
+    std::vector<mpt_node_id_t> container_node_ids;
 };
 
 /**
@@ -48,7 +51,8 @@ public:
      *
      * A wildcard token matches any number of keys, including none. A pure wildcard column matches
      * every node of the subtrees it may expand over, ignoring namespaces and, unless the column
-     * names it, the Metadata subtree. A `shape()` column only matches decomposable nodes.
+     * names it, the Metadata subtree. A `shape()` column only matches decomposable nodes. Any
+     * other column also matches objects and structurized arrays, whatever its types are.
      * @param column
      * @return The nodes `column` resolves to.
      */

@@ -215,6 +215,18 @@ private:
     [[nodiscard]] auto build_filter_plan(ast::FilterExpr const& filter) -> FilterPlan;
 
     /**
+     * Records, in an existence filter's plan, that a record with any of the given objects or
+     * structurized arrays has the filter's column. A container that isn't empty has no column of
+     * its own in a schema, so it is present wherever a value nested in it is.
+     * @param container_node_ids
+     * @param plan Receives the nodes and schemas whose presence makes the column present.
+     */
+    auto add_container_occurrences(
+            std::vector<mpt_node_id_t> const& container_node_ids,
+            FilterPlan& plan
+    ) -> void;
+
+    /**
      * @param node_id A decomposable node.
      * @param query The filter's operand as a string.
      * @param is_shape_query Whether `query` is matched against shapes instead of values.
@@ -326,7 +338,9 @@ private:
      * @param plan `filter`'s plan.
      * @param schema
      * @return `filter` for `schema`: a constant, unless the column's path continues into an
-     * unstructured array that must be searched per record.
+     * unstructured array that must be searched per record. The shape of a column is only defined
+     * where the column is structurized, so a filter on a `shape()` column is false for any other
+     * schema whether or not it is inverted.
      */
     [[nodiscard]] auto lower_existence_filter(
             ast::FilterExpr const& filter,

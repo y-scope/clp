@@ -140,14 +140,10 @@ public:
     [[nodiscard]] auto should_emit_value(SchemaNode const& node) const -> bool;
 
     /**
-     * Resolves all columns for the purpose of projection. This key resolution implementation is
-     * more limited than the one in schema matching. In particular, this version of key resolution
-     * only allows resolving keys that do not contain wildcards and does not allow resolving to
-     * objects within arrays.
-     *
-     * Note: we could try to generalize column resolution code/move it to the schema tree. It is
-     * probably best to write a simpler version dedicated to projection for now since types are
-     * leaf-only. The type-per-token idea solves this problem (in the absence of wildcards).
+     * Resolves all columns for the purpose of projection. Projected keys are resolved more narrowly
+     * than `ColumnResolver` resolves the keys of a query: a projected key has no wildcards, is
+     * looked up in the object subtree of its namespace only, and never resolves to a key inside
+     * an array, since a record can't be emitted with only part of an array's elements.
      *
      * @param tree
      */

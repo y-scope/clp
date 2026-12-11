@@ -53,6 +53,10 @@ shape(<col>) can only be applied to StructurizedText or ParentRule columns; no S
 ParentRule nodes match column "message.block_id.gen_stamp".
 ```
 
+A shape only exists where `column` was structurized, so a `shape()` filter can't match any other log
+event, whether or not it is negated: `NOT shape(message): "*to MEMORY*"` matches the log events
+whose `message` has a shape that doesn't match, and `NOT shape(message): *` matches nothing.
+
 `shape()` may be used both as a filter and as a [projection](#projections).
 
 `shape()` and `decompose()` require an archive compressed with `--flavour clpp`; using them on any

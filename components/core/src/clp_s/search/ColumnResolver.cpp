@@ -95,6 +95,37 @@ auto add_successor_states(
  */
 auto add_array_path(mpt_node_id_t node_id, DescriptorList tokens, ResolvedColumn& resolved) -> void;
 
+/**
+ * @param type
+ * @return Whether nodes of `type` are values holding other values rather than a value of a literal
+ * type.
+ */
+[[nodiscard]] auto is_value_container(NodeType type) -> bool;
+
+/**
+ * Sorts `node_ids` in ascending order and removes its duplicates.
+ * @param node_ids
+ */
+auto sort_and_deduplicate(std::vector<mpt_node_id_t>& node_ids) -> void;
+
+/**
+ * Records a node that a column's whole token path matches, if the column matches its type.
+ * @param column A column that is not a pure wildcard.
+ * @param node A node other than an unstructured array.
+ * @param ends_with_wildcard_token Whether the last token of the path, matched against `node`, is a
+ * wildcard.
+ * @param resolved Receives the match.
+ * @return Whether the path may also match nodes below `node`: `node` isn't a value of a type the
+ * column matches, or a trailing wildcard token continues into the nodes created by structurizing a
+ * text.
+ */
+[[nodiscard]] auto add_path_end(
+        ColumnDescriptor const& column,
+        SchemaNode const& node,
+        bool ends_with_wildcard_token,
+        ResolvedColumn& resolved
+) -> bool;
+
 auto TokenMatch::tokens_left_in_array(DescriptorList const& tokens) const -> DescriptorList {
     // A node without a key name consumes no token, and a trailing wildcard token keeps matching
     // keys inside the array.
@@ -175,6 +206,37 @@ auto add_array_path(mpt_node_id_t node_id, DescriptorList tokens, ResolvedColumn
         resolved.array_paths.push_back({.node_id = node_id, .remaining_tokens = std::move(tokens)});
     }
 }
+
+auto is_value_container(NodeType type) -> bool {
+    return NodeType::Object == type || NodeType::StructurizedArray == type;
+}
+
+auto sort_and_deduplicate(std::vector<mpt_node_id_t>& node_ids) -> void {
+    std::ranges::sort(node_ids);
+    auto const [duplicates_begin, duplicates_end]{std::ranges::unique(node_ids)};
+    node_ids.erase(duplicates_begin, duplicates_end);
+}
+
+auto add_path_end(
+        ColumnDescriptor const& column,
+        SchemaNode const& node,
+        bool ends_with_wildcard_token,
+        ResolvedColumn& resolved
+) -> bool {
+    bool const is_shape_query{column.is_shape_query()};
+    if (false == is_shape_query && is_value_container(node.get_type())) {
+        resolved.container_node_ids.push_back(node.get_id());
+    }
+    if (false == column.matches_type(SchemaNode::node_to_literal_type(node.get_type()))) {
+        return true;
+    }
+    bool const is_decomposable{node.is_decomposable()};
+    if (is_shape_query && false == is_decomposable) {
+        return false;
+    }
+    resolved.node_ids.push_back(node.get_id());
+    return ends_with_wildcard_token && is_decomposable;
+}
 }  // namespace
 
 auto ColumnResolver::resolve(ColumnDescriptor const& column) const -> ResolvedColumn {
@@ -196,9 +258,8 @@ auto ColumnResolver::resolve(ColumnDescriptor const& column) const -> ResolvedCo
             }
         }
     }
-    std::ranges::sort(resolved.node_ids);
-    auto const [duplicates_begin, duplicates_end]{std::ranges::unique(resolved.node_ids)};
-    resolved.node_ids.erase(duplicates_begin, duplicates_end);
+    sort_and_deduplicate(resolved.node_ids);
+    sort_and_deduplicate(resolved.container_node_ids);
     return resolved;
 }
 
@@ -243,6 +304,10 @@ auto ColumnResolver::resolve_pure_wildcard_in_subtree(
         if (is_shape_query && false == node.is_decomposable()) {
             continue;
         }
+        if (is_value_container(node.get_type()) && subtree_root_id != node.get_id()) {
+            resolved.container_node_ids.push_back(node.get_id());
+            continue;
+        }
         if (false == column.matches_type(SchemaNode::node_to_literal_type(node.get_type()))) {
             continue;
         }
@@ -284,17 +349,9 @@ auto ColumnResolver::resolve_path_from(
             continue;
         }
         if (match.path_consumed
-            && column.matches_type(SchemaNode::node_to_literal_type(node.get_type())))
+            && false == add_path_end(column, node, match.is_wildcard_token, resolved))
         {
-            bool const is_decomposable{node.is_decomposable()};
-            if (is_shape_query && false == is_decomposable) {
-                continue;
-            }
-            resolved.node_ids.push_back(node.get_id());
-            // A trailing wildcard token also matches the nodes created by structurizing a text.
-            if (false == (match.is_wildcard_token && is_decomposable)) {
-                continue;
-            }
+            continue;
         }
         add_successor_states(tokens, match, node, pending);
     }

@@ -109,6 +109,13 @@ namespace {
 [[nodiscard]] auto contains_node(std::vector<mpt_node_id_t> const& node_ids, mpt_node_id_t node_id)
         -> bool;
 
+/**
+ * @param column
+ * @return Whether `column` matches values of every type other than null, and with them the objects
+ * and arrays that are values of no literal type.
+ */
+[[nodiscard]] auto matches_every_non_null_type(ColumnDescriptor const& column) -> bool;
+
 auto is_and(Expression const& expr) -> bool {
     return nullptr != dynamic_cast<AndExpr const*>(&expr);
 }
@@ -166,6 +173,11 @@ auto apply_inversion(std::shared_ptr<Expression> expr, bool inverted)
 
 auto contains_node(std::vector<mpt_node_id_t> const& node_ids, mpt_node_id_t node_id) -> bool {
     return std::ranges::binary_search(node_ids, node_id);
+}
+
+auto matches_every_non_null_type(ColumnDescriptor const& column) -> bool {
+    constexpr ast::literal_type_bitmask_t cNonNullTypes{ast::cAllTypes & ~ast::LiteralType::NullT};
+    return cNonNullTypes == (column.get_matching_types() & cNonNullTypes);
 }
 }  // namespace
 
@@ -297,8 +309,34 @@ auto SchemaMatch::build_filter_plan(FilterExpr const& filter) -> FilterPlan {
         }
         plan.array_paths[node_id].push_back(std::move(remaining_tokens));
     }
+    if (plan.is_existence && matches_every_non_null_type(*column)) {
+        add_container_occurrences(resolved.container_node_ids, plan);
+    }
     std::ranges::sort(plan.present_node_ids);
     return plan;
+}
+
+auto SchemaMatch::add_container_occurrences(
+        std::vector<mpt_node_id_t> const& container_node_ids,
+        FilterPlan& plan
+) -> void {
+    std::unordered_set<mpt_node_id_t> visited;
+    std::vector<mpt_node_id_t> pending{container_node_ids};
+    while (false == pending.empty()) {
+        auto const node_id{pending.back()};
+        pending.pop_back();
+        if (false == visited.emplace(node_id).second) {
+            continue;
+        }
+        auto const& node{m_tree->get_node(node_id)};
+        if (node.is_decomposable()) {
+            plan.present_schema_ids.push_back(&get_schemas_with_decomposable_node(node_id));
+            continue;
+        }
+        plan.present_node_ids.push_back(node_id);
+        auto const& children_ids{node.get_children_ids()};
+        pending.insert(pending.end(), children_ids.begin(), children_ids.end());
+    }
 }
 
 auto SchemaMatch::get_text_filter_plan(
@@ -649,6 +687,9 @@ auto SchemaMatch::lower_existence_filter(
     };
     if (present) {
         return EmptyExpr::create_constant(requires_presence);
+    }
+    if (filter.get_column()->is_shape_query()) {
+        return EmptyExpr::create_constant(false);
     }
 
     // The column may still exist inside an unstructured array, which varies between records: it is

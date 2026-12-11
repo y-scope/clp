@@ -874,6 +874,13 @@ TEST_CASE("clp-s-search", "[clp-s][search]") {
             {R"aa(arr.b > 1000)aa", {7, 8}},
             {R"aa(NOT arr.b: *)aa", {0, 1, 2, 3, 4, 5, 6, 9, 10, 11, 12, 13, 14}},
             {R"aa(NOT arr.a: *)aa", {0, 1, 2, 3, 4, 5, 6, 9, 10, 11, 12, 13, 14}},
+            {R"aa(arr: *)aa", {7, 8}},
+            {R"aa(NOT arr: *)aa", {0, 1, 2, 3, 4, 5, 6, 9, 10, 11, 12, 13, 14}},
+            {R"aa(object: *)aa", {9}},
+            {R"aa(NOT object: *)aa", {0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14}},
+            {R"aa(array: *)aa", {9}},
+            {R"aa(NOT array: *)aa", {0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14}},
+            {R"aa(NOT absent_key: *)aa", {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14}},
             {R"aa(var_string: *)aa", {9}},
             {R"aa(clp_string: *)aa", {9}},
             {fmt::format(
@@ -1411,7 +1418,7 @@ TEST_CASE("clp-s-search-clpp-structurized-array-mixed-types", "[clp-s][search][c
             {R"aa(arr.k: *)aa", {0, 1, 2, 3, 4, 5}},
             {R"aa(NOT arr.k: *)aa", {6}},
             {R"aa(shape(arr.k): *)aa", {0, 1, 5}},
-            {R"aa(NOT shape(arr.k): *)aa", {2, 3, 4, 6}},
+            {R"aa(NOT shape(arr.k): *)aa", {}},
             {R"aa(NOT arr.k: plain)aa", {3, 4, 5}},
             {R"aa(NOT arr.k: x)aa", {0, 1, 2, 5}},
             {R"aa(NOT arr.k: 5)aa", {0, 1, 2}},
@@ -1448,7 +1455,7 @@ TEST_CASE("clp-s-search-clpp-structurization-decision", "[clp-s][search][clpp]")
     constexpr std::string_view cInputFile{"test_search_clpp_delimiters.jsonl"};
     std::vector<std::pair<std::string, std::vector<int64_t>>> const queries_and_results{
             {R"aa(shape(kv): *)aa", {0, 1}},
-            {R"aa(NOT shape(kv): *)aa", {2}},
+            {R"aa(NOT shape(kv): *)aa", {}},
             {R"aa(kv: plain)aa", {2}},
             {R"aa(NOT kv: plain)aa", {0, 1}},
             {R"aa(shape(word): *)aa", {2}},
@@ -1522,7 +1529,7 @@ TEST_CASE("clp-s-search-clpp-spec-without-space-delimiter", "[clp-s][search][clp
             {R"aa(NOT kv: "key:value")aa", {1, 2}},
             {R"aa(arr: "key:value")aa", {0}},
             {R"aa(shape(kv): *)aa", {1}},
-            {R"aa(NOT shape(kv): *)aa", {0, 2}},
+            {R"aa(NOT shape(kv): *)aa", {}},
             {R"aa(*: "with space")aa", {2}},
             {R"aa(NOT *: "with space")aa", {0, 1}},
     };
