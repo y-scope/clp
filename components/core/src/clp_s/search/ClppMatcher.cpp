@@ -57,7 +57,8 @@ ClppMatcher::ClppMatcher(ArchiveReader* archive_reader, bool case_sensitive)
         if (schemas.begin()->first < 0) {
             throw std::runtime_error{"ClppMatcher found a negative schema ID"};
         }
-        m_leaf_node_ids.resize(static_cast<size_t>(schemas.rbegin()->first) + 1);
+        m_min_schema_id = schemas.begin()->first;
+        m_leaf_node_ids.resize(get_leaf_node_ids_idx(schemas.rbegin()->first) + 1);
     }
     for (auto const& [schema_id, schema] : schemas) {
         std::unordered_map<mpt_node_id_t, size_t> next_occurrence_idx;
@@ -80,7 +81,7 @@ ClppMatcher::ClppMatcher(ArchiveReader* archive_reader, bool case_sensitive)
 
             // Matches the column order `ArchiveReader::append_unordered_reader_columns` creates.
             auto& optional_occurrences_by_text_id{
-                    m_leaf_node_ids.at(static_cast<size_t>(schema_id))
+                    m_leaf_node_ids.at(get_leaf_node_ids_idx(schema_id))
             };
             if (false == optional_occurrences_by_text_id.has_value()) {
                 optional_occurrences_by_text_id.emplace();
@@ -105,10 +106,12 @@ auto ClppMatcher::find_leaf_node_id(
         size_t occurrence_idx,
         size_t leaf_position
 ) const -> std::optional<mpt_node_id_t> {
-    if (schema_id < 0 || static_cast<size_t>(schema_id) >= m_leaf_node_ids.size()) {
+    if (schema_id < m_min_schema_id || get_leaf_node_ids_idx(schema_id) >= m_leaf_node_ids.size()) {
         return std::nullopt;
     }
-    auto const& optional_occurrences_by_text_id{m_leaf_node_ids.at(static_cast<size_t>(schema_id))};
+    auto const& optional_occurrences_by_text_id{
+            m_leaf_node_ids.at(get_leaf_node_ids_idx(schema_id))
+    };
     if (false == optional_occurrences_by_text_id.has_value()) {
         return std::nullopt;
     }

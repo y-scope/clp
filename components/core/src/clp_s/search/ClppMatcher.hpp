@@ -207,13 +207,25 @@ private:
             OnMatch const& on_match
     ) const -> void;
 
+    /**
+     * @param schema_id A schema ID no less than `m_min_schema_id`.
+     * @return The index of `schema_id`'s entry in `m_leaf_node_ids`.
+     */
+    [[nodiscard]] auto get_leaf_node_ids_idx(int32_t schema_id) const -> size_t {
+        return static_cast<size_t>(schema_id - m_min_schema_id);
+    }
+
     // Data members
     ArchiveReader* m_archive_reader;
     bool m_case_sensitive{false};
     std::vector<std::vector<StructurizedTextRef>> m_structurized_texts_per_log_shape;
-    // Indexed by schema ID: for each `StructurizedText` node, the leaf node IDs of each same-node
-    // occurrence (indexed by occurrence index) in column order. Schemas without a
-    // `StructurizedText` are std::nullopt.
+    // The smallest schema ID in the archive's schema map, or 0 if `m_leaf_node_ids` is empty.
+    // Schema IDs are only guaranteed to be contiguous, not to start from zero, so `m_leaf_node_ids`
+    // is indexed relative to this.
+    int32_t m_min_schema_id{0};
+    // Indexed by `get_leaf_node_ids_idx(schema_id)`: for each `StructurizedText` node, the leaf
+    // node IDs of each same-node occurrence (indexed by occurrence index) in column order. Schemas
+    // without a `StructurizedText` are std::nullopt.
     std::vector<std::optional<
             std::unordered_map<mpt_node_id_t, std::vector<std::vector<mpt_node_id_t>>>
     >>
