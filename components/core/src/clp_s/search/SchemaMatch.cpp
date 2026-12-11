@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -110,6 +111,13 @@ namespace {
         -> bool;
 
 /**
+ * Removes the constants from `expressions`.
+ * @param expressions
+ * @return Whether one of the removed constants was true.
+ */
+[[nodiscard]] auto remove_constants(std::vector<std::shared_ptr<Expression>>& expressions) -> bool;
+
+/**
  * @param column
  * @return Whether `column` matches values of every type other than null, and with them the objects
  * and arrays that are values of no literal type.
@@ -172,7 +180,17 @@ auto apply_inversion(std::shared_ptr<Expression> expr, bool inverted)
 }
 
 auto contains_node(std::vector<mpt_node_id_t> const& node_ids, mpt_node_id_t node_id) -> bool {
-    return std::ranges::binary_search(node_ids, node_id);
+    return std::binary_search(node_ids.begin(), node_ids.end(), node_id);
+}
+
+auto remove_constants(std::vector<std::shared_ptr<Expression>>& expressions) -> bool {
+    bool has_true_constant{false};
+    std::erase_if(expressions, [&](std::shared_ptr<Expression> const& expression) -> bool {
+        auto const constant{EmptyExpr::as_constant(*expression)};
+        has_true_constant |= constant.value_or(false);
+        return constant.has_value();
+    });
+    return has_true_constant;
 }
 
 auto matches_every_non_null_type(ColumnDescriptor const& column) -> bool {
@@ -252,14 +270,6 @@ auto SchemaMatch::build_filter_plan(FilterExpr const& filter) -> FilterPlan {
     FilterPlan plan;
     plan.is_existence = is_existence_operation(op);
     bool const is_shape_query{column->is_shape_query()};
-    if (plan.is_existence && column->is_pure_wildcard() && false == is_shape_query
-        && column->matches_exactly(ast::cAllTypes))
-    {
-        // `*` may match zero kv-pairs, so it exists in every record.
-        plan.always_present = true;
-        return plan;
-    }
-
     auto resolved{m_column_resolver.resolve(*column)};
     if (is_shape_query && resolved.node_ids.empty()) {
         throw std::runtime_error{fmt::format(
@@ -598,20 +608,9 @@ auto SchemaMatch::lower_value_filter(
     // compatible value in.
     std::vector<std::shared_ptr<Expression>> defined_occurrences;
     std::vector<std::shared_ptr<Expression>> array_occurrences;
-    size_t num_defined_occurrences{0};
-    bool holds_for_every_record{false};
-    auto const add_defined_occurrence{[&](std::shared_ptr<Expression> occurrence) -> void {
-        ++num_defined_occurrences;
-        if (auto const constant{EmptyExpr::as_constant(*occurrence)}; constant.has_value()) {
-            holds_for_every_record |= constant.value();
-            return;
-        }
-        defined_occurrences.push_back(std::move(occurrence));
-    }};
-
     for (auto const node_id : schema.node_ids) {
         if (contains_node(plan.scalar_node_ids, node_id)) {
-            add_defined_occurrence(build_column_filter(filter, plan, node_id));
+            defined_occurrences.push_back(build_column_filter(filter, plan, node_id));
         }
         auto const paths_it{plan.array_paths.find(node_id)};
         if (plan.array_paths.end() == paths_it) {
@@ -625,9 +624,11 @@ auto SchemaMatch::lower_value_filter(
     }
     for (auto const& text_filter : plan.text_filters) {
         if (auto occurrence{build_text_filter(*text_filter, schema)}; occurrence.has_value()) {
-            add_defined_occurrence(std::move(occurrence.value()));
+            defined_occurrences.push_back(std::move(occurrence.value()));
         }
     }
+    auto const num_defined_occurrences{defined_occurrences.size()};
+    bool const holds_for_every_record{remove_constants(defined_occurrences)};
 
     bool const inverted{filter.is_inverted()};
     if (0 == num_defined_occurrences && array_occurrences.empty()) {
@@ -671,8 +672,7 @@ auto SchemaMatch::lower_existence_filter(
             (FilterOperation::EXISTS == filter.get_operation()) != filter.is_inverted()
     };
     bool const present{
-            plan.always_present
-            || std::ranges::any_of(
+            std::ranges::any_of(
                     schema.node_ids,
                     [&](mpt_node_id_t node_id) -> bool {
                         return contains_node(plan.present_node_ids, node_id);
@@ -840,16 +840,16 @@ auto SchemaMatch::get_node_column(mpt_node_id_t node_id) -> std::shared_ptr<Colu
 
 auto SchemaMatch::count_filters(Expression const& expr) -> uint64_t {
     uint64_t num_filters{0};
-    std::vector<Expression const*> pending{&expr};
+    std::vector<std::reference_wrapper<Expression const>> pending{expr};
     while (false == pending.empty()) {
-        auto const* const cur{pending.back()};
+        auto const& cur{pending.back().get()};
         pending.pop_back();
-        if (nullptr != dynamic_cast<FilterExpr const*>(cur)) {
+        if (nullptr != dynamic_cast<FilterExpr const*>(&cur)) {
             ++num_filters;
             continue;
         }
-        for (auto it{cur->op_begin()}; cur->op_end() != it; ++it) {
-            pending.push_back(std::static_pointer_cast<Expression>(*it).get());
+        for (auto it{cur.op_begin()}; cur.op_end() != it; ++it) {
+            pending.emplace_back(*std::static_pointer_cast<Expression>(*it));
         }
     }
     return num_filters;

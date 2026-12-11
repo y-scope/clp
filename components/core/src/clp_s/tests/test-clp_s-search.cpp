@@ -1040,13 +1040,13 @@ TEST_CASE("clp-s-search-unstructured-array", "[clp-s][search]") {
 }
 
 // Pins the semantics of existence queries on the pure wildcard key `*`:
-// - An unrestricted `*` may match zero kv-pairs, so `*: *` matches every record and `NOT *: *`
-//   matches none.
-// - A `*` restricted to some types behaves like any other key: `*: null` matches records with a
-//   null kv-pair and `NOT *: null` matches records with a non-null kv-pair.
-// Every record here has a non-null `idx`, so `NOT *: null` matches all of them. That `*: *` also
-// matches a record without any kv-pairs (e.g. `{}`) can't be tested with this harness, which
-// identifies records by `idx`.
+// - `*` behaves like any other key: `*: *` matches the records with at least one kv-pair and
+//   `NOT *: *` those with none.
+// - `*: null` matches records with a null kv-pair and `NOT *: null` matches records with a non-null
+//   kv-pair.
+// Every record here has a non-null `idx`, so `*: *` and `NOT *: null` match all of them. That
+// `NOT *: *` matches a record without any kv-pairs (e.g. `{}`) can't be tested with this harness,
+// which identifies records by `idx`.
 TEST_CASE("clp-s-search-multiple-archives-in-one-process", "[clp-s][search]") {
     // The queries avoid the timestamp key, since the `search` helper requires the timestamp index
     // to accept every archive.
@@ -1164,6 +1164,43 @@ TEST_CASE("clp-s-search-pure-wildcard-existence", "[clp-s][search]") {
     for (auto const& [query, expected_results] : queries_and_results) {
         CAPTURE(query);
         REQUIRE_NOTHROW(search(query, false, expected_results));
+    }
+}
+
+// A record without any kv-pair has no occurrence of `*`, so `*: *` doesn't match it and `NOT *: *`
+// does. The records are compared as JSON, since the empty record has no `idx`.
+TEST_CASE("clp-s-search-pure-wildcard-empty-record", "[clp-s][search]") {
+    constexpr std::string_view cInputFile{"test_search_empty_record.jsonl"};
+    std::vector<std::pair<std::string, nlohmann::json>> const queries_and_records{
+            {R"aa(*: *)aa", nlohmann::json{{std::string{cTestIdxKey}, 0}}},
+            {R"aa(NOT *: *)aa", nlohmann::json::object()},
+            {R"aa(NOT idx: *)aa", nlohmann::json::object()},
+    };
+    auto const structurize_arrays = GENERATE(true, false);
+    auto const single_file_archive = GENERATE(true, false);
+
+    TestOutputCleaner const test_cleanup{{std::string{cTestSearchArchiveDirectory}}};
+
+    REQUIRE_NOTHROW(
+            std::ignore = compress_archive(
+                    get_test_input_local_path(cInputFile),
+                    std::string{cTestSearchArchiveDirectory},
+                    std::nullopt,
+                    false,
+                    single_file_archive,
+                    structurize_arrays
+            )
+    );
+
+    for (auto const& [query, expected_record] : queries_and_records) {
+        CAPTURE(query);
+        auto const expr{standardize_query(parse_query(query))};
+        std::vector<clp_s::VectorOutputHandler::QueryResult> results;
+        for (auto const& entry : std::filesystem::directory_iterator(cTestSearchArchiveDirectory)) {
+            search_archive(expr, false, open_archive_reader(entry.path()), results);
+        }
+        REQUIRE(1 == results.size());
+        REQUIRE(expected_record == nlohmann::json::parse(results.front().message));
     }
 }
 
