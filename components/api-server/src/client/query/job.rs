@@ -2,8 +2,6 @@
 
 use std::num::NonZeroU32;
 use std::ops::ControlFlow;
-use std::sync::Arc;
-use std::sync::OnceLock;
 
 use clp_rust_utils::database::mysql::query_job;
 use clp_rust_utils::job_config::Aggregation;
@@ -15,10 +13,8 @@ use clp_rust_utils::job_config::QueryJobStatus;
 use clp_rust_utils::job_config::QueryOutput;
 use clp_rust_utils::job_config::ResultsCacheOutput;
 use clp_rust_utils::job_config::SearchQuery;
-use clp_rust_utils::search_results::HITS_READY_MARKER_ID;
 use mongodb::Collection;
 use mongodb::bson::Document;
-use mongodb::bson::doc;
 use serde::Deserialize;
 use serde::Serialize;
 use sqlx::Row;
@@ -223,6 +219,12 @@ impl Client {
         query_job_id: u64,
         collection: &Collection<Document>,
     ) -> Result<(), ClientError> {
+        use std::sync::Arc;
+        use std::sync::OnceLock;
+
+        use clp_rust_utils::search_results::HITS_READY_MARKER_ID;
+        use mongodb::bson::doc;
+
         let sql_pool = self.sql_pool.clone();
         let collection = collection.clone();
         let publication = Arc::new(OnceLock::new());
