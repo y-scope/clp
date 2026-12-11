@@ -87,7 +87,7 @@ public:
     ) -> std::optional<ColumnScan>;
 
     // Constructors
-    // Default move constructor.
+    // Default move constructor
     ColumnScan(ColumnScan&&) = default;
 
     // Delete copy constructor
