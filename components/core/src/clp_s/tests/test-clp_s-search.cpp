@@ -1216,6 +1216,41 @@ TEST_CASE("clp-s-search-pure-wildcard-empty-record", "[clp-s][search]") {
     }
 }
 
+// For `null` and existence filters every value at the key is an occurrence, including an object or
+// an array, empty or not. Such a value isn't null, so `NOT k: null` matches it however the array is
+// stored.
+TEST_CASE("clp-s-search-null-against-containers", "[clp-s][search]") {
+    constexpr std::string_view cInputFile{"test_search_null_containers.jsonl"};
+    std::vector<std::pair<std::string, std::vector<int64_t>>> const queries_and_results{
+            {R"aa(k: null)aa", {0}},
+            {R"aa(NOT k: null)aa", {1, 2, 3, 4, 5}},
+            {R"aa(k: *)aa", {0, 1, 2, 3, 4, 5}},
+            {R"aa(NOT k: *)aa", {6}},
+            {R"aa(k.*: *)aa", {0, 1, 2, 3, 4, 5}},
+            {R"aa(NOT k.*: null)aa", {1, 2, 3, 4, 5}},
+    };
+    auto const structurize_arrays = GENERATE(true, false);
+    auto const single_file_archive = GENERATE(true, false);
+
+    TestOutputCleaner const test_cleanup{{std::string{cTestSearchArchiveDirectory}}};
+
+    REQUIRE_NOTHROW(
+            std::ignore = compress_archive(
+                    get_test_input_local_path(cInputFile),
+                    std::string{cTestSearchArchiveDirectory},
+                    std::string{cTestIdxKey},
+                    false,
+                    single_file_archive,
+                    structurize_arrays
+            )
+    );
+
+    for (auto const& [query, expected_results] : queries_and_results) {
+        CAPTURE(query);
+        REQUIRE_NOTHROW(search(query, false, expected_results));
+    }
+}
+
 // Pins how a pure wildcard resolves when no node in the archive has a type it can match: the
 // filter never matches, whether or not it is inverted, just like any other column that resolves to
 // no node. In particular `NOT *: "zzz"` must not be resolved as an always-true constant, which an
