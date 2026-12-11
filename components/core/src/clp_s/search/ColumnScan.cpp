@@ -20,7 +20,7 @@
 #include <clp_s/Defs.hpp>
 #include <clp_s/ErrorCode.hpp>
 #include <clp_s/filter/BitmapView.hpp>
-#include <clp_s/TraceableException.hpp>
+#include <clp_s/TraceableException.hpp>  // IWYU pragma: keep
 
 #include "ast/AndExpr.hpp"
 #include "ast/Expression.hpp"
@@ -398,6 +398,10 @@ auto find_or_throw(MapType const& map, typename MapType::key_type const& key) ->
         typename MapType::mapped_type const& {
     auto const it{map.find(key)};
     if (map.end() == it) {
+        // `__FILENAME__` is also defined (identically) in `clp/TraceableException.hpp`, which is
+        // included transitively after `clp_s/TraceableException.hpp`, so include-cleaner attributes
+        // the macro to the wrong header.
+        // NOLINTNEXTLINE(misc-include-cleaner)
         throw ColumnScan::OperationFailed(ErrorCodeFailure, __FILENAME__, __LINE__);
     }
     return it->second;
