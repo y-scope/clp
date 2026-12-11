@@ -69,6 +69,7 @@ public:
      * @param archive_reader
      * @param case_sensitive Whether matching is case sensitive.
      * @throw std::runtime_error if the log shape dictionary is not valid.
+     * @throw std::runtime_error if a negative schema ID is found.
      */
     ClppMatcher(ArchiveReader* archive_reader, bool case_sensitive);
 
