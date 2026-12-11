@@ -165,7 +165,7 @@ pub(crate) fn launch_top_n_query_subtrees_task(
         task_id = % ctx.task_id(),
         task_instance_id = ctx.task_instance_id(),
         query_job_id,
-        "Started the combined search task."
+        "Started the top-N query subtrees launch task."
     );
     top_n::launch_top_n_query_subtrees(&ctx, search)
         .inspect_err(|error| {
@@ -175,7 +175,7 @@ pub(crate) fn launch_top_n_query_subtrees_task(
                 task_instance_id = ctx.task_instance_id(),
                 query_job_id,
                 error = ? error,
-                "CLP combined search task failed."
+                "CLP top-N query subtrees launch task failed."
             );
         })
         .map_err(into_tdl_error)

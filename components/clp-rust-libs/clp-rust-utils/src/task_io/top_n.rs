@@ -52,6 +52,7 @@ pub enum Error {
 
 /// An archive's identity, conservative timestamp upper bound, and timeout policy.
 #[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct ArchiveToSearch {
     pub dataset: DatasetName,
     pub uuid: ArchiveUuid,
@@ -112,6 +113,7 @@ impl HitBatchConfig {
 
 /// Frozen search inputs and state for the unopened archive suffix.
 #[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct TopNSearch {
     job_id: QueryJobId,
     query: SearchQuery,
@@ -183,18 +185,18 @@ impl TopNSearch {
         self.archives.len()
     }
 
-    /// Checks whether the hit batch budget fits below the combined root.
+    /// Checks whether the hit batch budget fits below the launcher root.
     ///
     /// # Errors
     ///
     /// ## Returned directly
     ///
-    /// * [`Error::BatchDepthExceeded`] if the remaining budget exceeds the combined root's limit.
-    pub const fn validate_combined_root_depth(&self) -> Result<(), Error> {
-        if self.batches_left > MAX_COMBINED_ROOT_BATCHES {
+    /// * [`Error::BatchDepthExceeded`] if the remaining budget exceeds the launcher root's limit.
+    pub const fn validate_launcher_root_depth(&self) -> Result<(), Error> {
+        if self.batches_left > MAX_LAUNCHER_ROOT_BATCHES {
             return Err(Error::BatchDepthExceeded {
                 batches_left: self.batches_left,
-                max_batches: MAX_COMBINED_ROOT_BATCHES,
+                max_batches: MAX_LAUNCHER_ROOT_BATCHES,
             });
         }
         Ok(())
@@ -347,7 +349,9 @@ impl TopNSearch {
             HitProgress::BelowLimit { count } if count > self.previous_hit_count => {
                 let deficit = self.limit.get().saturating_sub(count);
                 let yield_count = count - self.previous_hit_count;
-                let forecast = (u128::from(deficit) * previous_width as u128)
+                let widened_previous_width =
+                    u128::try_from(previous_width).expect("a `usize` always fits in a `u128`");
+                let forecast = (u128::from(deficit) * widened_previous_width)
                     .div_ceil(u128::from(yield_count));
                 (count, usize::try_from(forecast).unwrap_or(usize::MAX))
             }
@@ -596,8 +600,8 @@ impl TopNSearch {
     }
 }
 
-const MAX_COMBINED_ROOT_BATCHES: usize = spider_core::job::submission::MAX_DEPTH as usize;
-const MAX_HIT_ROOT_BATCHES: usize = MAX_COMBINED_ROOT_BATCHES + 1;
+const MAX_LAUNCHER_ROOT_BATCHES: usize = spider_core::job::submission::MAX_DEPTH as usize;
+const MAX_HIT_ROOT_BATCHES: usize = MAX_LAUNCHER_ROOT_BATCHES + 1;
 
 /// # Returns
 ///
@@ -938,18 +942,18 @@ mod tests {
     }
 
     #[test]
-    fn combined_root_accepts_the_maximum_budget_but_rejects_one_more() {
+    fn launcher_root_accepts_the_maximum_budget_but_rejects_one_more() {
         let max_batches = MAX_DEPTH as usize;
         let mut search = search(&[130, 110, 105]);
         search.batches_left = max_batches;
         search
-            .validate_combined_root_depth()
-            .expect("the budget fits below the combined root");
+            .validate_launcher_root_depth()
+            .expect("the budget fits below the launcher root");
 
         search.batches_left = max_batches + 1;
         let error = search
-            .validate_combined_root_depth()
-            .expect_err("the budget exceeds the combined-root limit");
+            .validate_launcher_root_depth()
+            .expect_err("the budget exceeds the launcher-root limit");
         assert!(
             matches!(error, super::Error::BatchDepthExceeded { batches_left, max_batches: maximum }
             if batches_left == max_batches + 1 && maximum == max_batches),
@@ -1068,7 +1072,8 @@ mod tests {
 
     /// # Returns
     ///
-    /// A combined search with archives at the supplied timestamp upper bounds.
+    /// A search with archives at the supplied timestamp upper bounds and a count-by-time
+    /// aggregation.
     ///
     /// # Panics
     ///

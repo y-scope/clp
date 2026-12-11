@@ -80,12 +80,12 @@ pub(super) async fn publish_hits(
 /// * [`TaskContext::create_child_job_submission`]'s errors.
 /// * [`TopNSearch::build_timeline_graph`]'s errors.
 /// * [`TopNSearch::build_first_hit_graph`]'s errors.
-/// * [`TopNSearch::validate_combined_root_depth`]'s errors.
+/// * [`TopNSearch::validate_launcher_root_depth`]'s errors.
 pub(super) fn launch_top_n_query_subtrees(
     ctx: &TaskContext,
     search: TopNSearch,
 ) -> anyhow::Result<()> {
-    search.validate_combined_root_depth()?;
+    search.validate_launcher_root_depth()?;
     let timeline = search.build_timeline_graph()?;
     let (hit_graph, hit_inputs) = search.build_first_hit_graph(true)?;
     ctx.create_child_job_submission(&hit_graph, &hit_inputs)?;
