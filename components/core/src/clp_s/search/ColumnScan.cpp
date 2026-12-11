@@ -94,6 +94,46 @@ clp_string_matches(ClpStringColumnReader* reader, clp::Query const& query, uint6
         -> bool;
 
 /**
+ * Finds the basic-type column readers for a filter, taking the leaf's positional binding into
+ * account.
+ *
+ * @param is_positional Whether the filter is bound to a leaf position.
+ * @param filter
+ * @param node_id
+ * @param positional_readers
+ * @param basic_readers
+ * @return The readers to scan.
+ * @throws ColumnScan::OperationFailed if the corresponding reader map has no entry for the filter.
+ */
+[[nodiscard]] auto find_basic_readers(
+        bool is_positional,
+        FilterExpr* filter,
+        int32_t node_id,
+        ColumnScan::PositionalReaderMaps const& positional_readers,
+        ColumnScan::BasicReaderMap const& basic_readers
+) -> std::vector<BaseColumnReader*> const&;
+
+/**
+ * Finds the variable string column readers for a filter, taking the leaf's positional binding
+ * into account.
+ *
+ * @param is_positional Whether the filter is bound to a leaf position.
+ * @param filter
+ * @param node_id
+ * @param positional_readers
+ * @param var_string_readers
+ * @return The readers to scan.
+ * @throws ColumnScan::OperationFailed if the corresponding reader map has no entry for the filter.
+ */
+[[nodiscard]] auto find_var_string_readers(
+        bool is_positional,
+        FilterExpr* filter,
+        int32_t node_id,
+        ColumnScan::PositionalReaderMaps const& positional_readers,
+        ColumnScan::VarStringReaderMap const& var_string_readers
+) -> std::vector<VariableStringColumnReader*> const&;
+
+/**
  * Applies a filter result that is the same for every row using word-level operations only.
  *
  * @param bitmap The bitmap to update. Returns the bitmap further narrowed to the rows where the
@@ -353,6 +393,16 @@ auto is_equality_operation(FilterOperation operation) -> bool {
     return FilterOperation::EQ == operation || FilterOperation::NEQ == operation;
 }
 
+template <typename MapType>
+auto find_or_throw(MapType const& map, typename MapType::key_type const& key) ->
+        typename MapType::mapped_type const& {
+    auto const it{map.find(key)};
+    if (map.end() == it) {
+        throw ColumnScan::OperationFailed(ErrorCodeFailure, __FILENAME__, __LINE__);
+    }
+    return it->second;
+}
+
 auto
 clp_string_matches(ClpStringColumnReader* reader, clp::Query const& query, uint64_t message_index)
         -> bool {
@@ -377,7 +427,7 @@ clp_string_matches(ClpStringColumnReader* reader, clp::Query const& query, uint6
 
     auto const encoded_id{reader->get_encoded_id(message_index)};
     auto const encoded_vars{reader->get_encoded_vars(message_index)};
-    return std::ranges::any_of(query.get_sub_queries(), [&](auto const& subquery) {
+    return std::ranges::any_of(query.get_sub_queries(), [&](auto const& subquery) -> bool {
         if (false == subquery.matches_logtype(encoded_id)
             || false == subquery.matches_vars(encoded_vars))
         {
@@ -390,29 +440,7 @@ clp_string_matches(ClpStringColumnReader* reader, clp::Query const& query, uint6
     });
 }
 
-template <typename MapType>
-auto find_or_throw(MapType const& map, typename MapType::key_type const& key) ->
-        typename MapType::mapped_type const& {
-    auto const it{map.find(key)};
-    if (map.end() == it) {
-        throw ColumnScan::OperationFailed(ErrorCodeFailure, __FILENAME__, __LINE__);
-    }
-    return it->second;
-}
-
-/**
- * Finds the basic-type column readers for a filter, taking the leaf's positional binding into
- * account.
- *
- * @param is_positional Whether the filter is bound to a leaf position.
- * @param filter
- * @param node_id
- * @param positional_readers
- * @param basic_readers
- * @return The readers to scan.
- * @throws ColumnScan::OperationFailed if the corresponding reader map has no entry for the filter.
- */
-[[nodiscard]] auto find_basic_readers(
+auto find_basic_readers(
         bool is_positional,
         FilterExpr* filter,
         int32_t node_id,
@@ -423,19 +451,7 @@ auto find_or_throw(MapType const& map, typename MapType::key_type const& key) ->
                          : find_or_throw(basic_readers, node_id);
 }
 
-/**
- * Finds the variable string column readers for a filter, taking the leaf's positional binding
- * into account.
- *
- * @param is_positional Whether the filter is bound to a leaf position.
- * @param filter
- * @param node_id
- * @param positional_readers
- * @param var_string_readers
- * @return The readers to scan.
- * @throws ColumnScan::OperationFailed if the corresponding reader map has no entry for the filter.
- */
-[[nodiscard]] auto find_var_string_readers(
+auto find_var_string_readers(
         bool is_positional,
         FilterExpr* filter,
         int32_t node_id,
@@ -496,7 +512,7 @@ auto apply_basic_type_filter(
             mode,
             is_negated,
             [&readers, operation, operand_value](uint64_t row) -> bool {
-                return std::ranges::any_of(readers, [&](BaseColumnReader* reader) {
+                return std::ranges::any_of(readers, [&](BaseColumnReader* reader) -> bool {
                     return compare(
                             operation,
                             std::get<BasicType>(reader->extract_value(row)),
@@ -520,7 +536,7 @@ auto apply_clp_string_filter(
             mode,
             is_negated,
             [&readers, &query, operation](uint64_t row) -> bool {
-                return std::ranges::any_of(readers, [&](ClpStringColumnReader* reader) {
+                return std::ranges::any_of(readers, [&](ClpStringColumnReader* reader) -> bool {
                     return (FilterOperation::EQ == operation)
                            == clp_string_matches(reader, query, row);
                 });
@@ -541,10 +557,13 @@ auto apply_var_string_filter(
             mode,
             is_negated,
             [&readers, &matching_vars, operation](uint64_t row) -> bool {
-                return std::ranges::any_of(readers, [&](VariableStringColumnReader* reader) {
-                    return (FilterOperation::EQ == operation)
-                           == matching_vars.contains(reader->get_variable_id(row));
-                });
+                return std::ranges::any_of(
+                        readers,
+                        [&](VariableStringColumnReader* reader) -> bool {
+                            return (FilterOperation::EQ == operation)
+                                   == matching_vars.contains(reader->get_variable_id(row));
+                        }
+                );
             }
     );
 }
@@ -652,7 +671,6 @@ auto RowFilterEvaluator::narrow_or_extend_bitmap_for_node(
         );
     }
 }
-
 
 auto RowFilterEvaluator::apply_filter(
         FilterExpr* filter,
