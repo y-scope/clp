@@ -33,3 +33,6 @@ pub use types::InvalidArchiveTimestampRangeError;
 pub use types::NewArchive;
 pub use types::NewDataset;
 pub use types::SpaceSavings;
+
+#[cfg(any(test, feature = "test-utils"))]
+pub mod test_utils;

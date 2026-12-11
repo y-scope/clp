@@ -133,14 +133,13 @@ mod tests {
     use std::num::NonZeroU64;
     use std::num::NonZeroUsize;
 
-    use async_trait::async_trait;
-    use clp_db::ArchiveForView;
-    use clp_db::ArchiveLookup;
     use clp_db::ArchiveToQuery;
     use clp_db::Dataset;
-    use clp_db::DatasetLookup;
+    use clp_db::test_utils::Call;
+    use clp_db::test_utils::FakeClpDb;
     use clp_rust_utils::archive::ArchiveId;
     use clp_rust_utils::archive::ArchiveUuid;
+    use clp_rust_utils::dataset::DatasetConfig;
     use clp_rust_utils::dataset::DatasetId;
     use clp_rust_utils::dataset::DatasetName;
     use clp_rust_utils::dataset::NonEmptyDatasetNames;
@@ -156,90 +155,6 @@ mod tests {
     use crate::job_handle::archive::SEARCH_TIMEOUT_RATES;
     use crate::job_handle::archive::task_execution_policy;
 
-    /// The arguments of an [`ArchiveLookup::find_archives_for_query`] call.
-    #[derive(Debug, Eq, PartialEq)]
-    struct ArchiveQuery {
-        dataset_id: DatasetId,
-        time_range: TimeRange,
-        retention_cutoff_millisecs: Option<i64>,
-    }
-
-    /// A CLP database holding the given live datasets and their archives, which records the archive
-    /// queries it receives.
-    #[derive(Default)]
-    struct MockClpDb {
-        dataset_ids: HashMap<DatasetName, DatasetId>,
-
-        /// Each dataset's archives, returned by its first archive query.
-        archives: HashMap<DatasetId, Vec<ArchiveToQuery>>,
-
-        archive_queries: Vec<ArchiveQuery>,
-    }
-
-    #[async_trait]
-    impl DatasetLookup for MockClpDb {
-        async fn get_datasets(&mut self) -> Result<Vec<Dataset>, clp_db::Error> {
-            unreachable!("archive selection doesn't list datasets")
-        }
-
-        async fn get_dataset_by_name(
-            &mut self,
-            _name: &DatasetName,
-        ) -> Result<Option<Dataset>, clp_db::Error> {
-            unreachable!("archive selection doesn't read datasets by name")
-        }
-
-        async fn get_dataset_ids_by_names(
-            &mut self,
-            names: &[DatasetName],
-        ) -> Result<HashMap<DatasetName, DatasetId>, clp_db::Error> {
-            Ok(names
-                .iter()
-                .filter_map(|name| Some((name.clone(), *self.dataset_ids.get(name)?)))
-                .collect())
-        }
-    }
-
-    #[async_trait]
-    impl ArchiveLookup for MockClpDb {
-        async fn find_archives_for_query(
-            &mut self,
-            dataset_id: DatasetId,
-            time_range: &TimeRange,
-            retention_cutoff_millisecs: Option<i64>,
-        ) -> Result<Vec<ArchiveToQuery>, clp_db::Error> {
-            self.archive_queries.push(ArchiveQuery {
-                dataset_id,
-                time_range: *time_range,
-                retention_cutoff_millisecs,
-            });
-            Ok(self.archives.remove(&dataset_id).unwrap_or_default())
-        }
-
-        async fn find_archives_by_time_range(
-            &mut self,
-            _dataset_id: DatasetId,
-            _time_range: &TimeRange,
-        ) -> Result<Vec<ArchiveForView>, clp_db::Error> {
-            unreachable!("archive selection doesn't view archives by time range")
-        }
-
-        async fn find_archives_by_ids(
-            &mut self,
-            _ids: &[ArchiveId],
-        ) -> Result<HashMap<ArchiveId, ArchiveForView>, clp_db::Error> {
-            unreachable!("archive selection doesn't look up archives by ID")
-        }
-
-        async fn find_archive_ids_by_uuids(
-            &mut self,
-            _dataset_id: DatasetId,
-            _uuids: &[ArchiveUuid],
-        ) -> Result<HashMap<ArchiveUuid, ArchiveId>, clp_db::Error> {
-            unreachable!("archive selection doesn't resolve archive UUIDs")
-        }
-    }
-
     /// # Returns
     ///
     /// The dataset name `name`.
@@ -249,6 +164,20 @@ mod tests {
     /// Panics if `name` isn't a valid dataset name.
     fn dataset_name(name: &str) -> DatasetName {
         name.parse().expect("name should be a valid dataset name")
+    }
+
+    /// # Returns
+    ///
+    /// The live dataset `name` with the ID `id`.
+    fn dataset(id: DatasetId, name: DatasetName) -> Dataset {
+        Dataset {
+            id,
+            name,
+            config: DatasetConfig {
+                archive_storage_path: "/var/data/archives".to_owned(),
+                retention_period_minutes: None,
+            },
+        }
     }
 
     /// # Returns
@@ -284,14 +213,31 @@ mod tests {
         }
     }
 
+    /// # Returns
+    ///
+    /// `calls`, with the names of each dataset ID lookup sorted and the archive queries moved last,
+    /// sorted by dataset ID, since the selector looks the datasets up in an unspecified order.
+    fn sorted(mut calls: Vec<Call>) -> Vec<Call> {
+        for call in &mut calls {
+            if let Call::GetDatasetIdsByNames { names } = call {
+                names.sort_by(|lhs, rhs| lhs.as_str().cmp(rhs.as_str()));
+            }
+        }
+        calls.sort_by_key(|call| match call {
+            Call::FindArchivesForQuery { dataset_id, .. } => Some(*dataset_id),
+            _ => None,
+        });
+        calls
+    }
+
     #[tokio::test]
     async fn selection_fails_if_distinct_datasets_exceed_max_datasets_per_query() {
-        let mut clp_db = MockClpDb {
-            dataset_ids: HashMap::from([
-                (DatasetName::default(), DatasetId::new(1)),
-                (dataset_name("other"), DatasetId::new(2)),
-            ]),
-            ..MockClpDb::default()
+        let mut clp_db = FakeClpDb {
+            datasets: vec![
+                dataset(DatasetId::new(1), DatasetName::default()),
+                dataset(DatasetId::new(2), dataset_name("other")),
+            ],
+            ..FakeClpDb::default()
         };
         let options = ArchiveSelectionOptions {
             archive_retention_period_millisecs: None,
@@ -319,15 +265,18 @@ mod tests {
             ),
             "unexpected error: {error:?}"
         );
-        assert_eq!(clp_db.archive_queries, []);
+        assert_eq!(clp_db.calls, []);
     }
 
     #[tokio::test]
     async fn selection_fails_if_any_requested_dataset_does_not_exist() {
-        let mut clp_db = MockClpDb {
-            dataset_ids: HashMap::from([(DatasetName::default(), DatasetId::new(1))]),
-            archives: HashMap::from([(DatasetId::new(1), vec![archive_to_query(1, 1, 200)])]),
-            ..MockClpDb::default()
+        let mut clp_db = FakeClpDb {
+            datasets: vec![dataset(DatasetId::new(1), DatasetName::default())],
+            archives_for_query: HashMap::from([(
+                DatasetId::new(1),
+                vec![archive_to_query(1, 1, 200)],
+            )]),
+            ..FakeClpDb::default()
         };
         let options = ArchiveSelectionOptions {
             archive_retention_period_millisecs: None,
@@ -350,7 +299,12 @@ mod tests {
             ),
             "unexpected error: {error:?}"
         );
-        assert_eq!(clp_db.archive_queries, []);
+        assert_eq!(
+            sorted(clp_db.calls),
+            [Call::GetDatasetIdsByNames {
+                names: vec![DatasetName::default(), dataset_name("missing")],
+            }]
+        );
     }
 
     #[tokio::test]
@@ -365,9 +319,12 @@ mod tests {
         let other = dataset_name("other");
         let logs_id = DatasetId::new(1);
         let other_id = DatasetId::new(2);
-        let mut clp_db = MockClpDb {
-            dataset_ids: HashMap::from([(logs.clone(), logs_id), (other.clone(), other_id)]),
-            archives: HashMap::from([
+        let mut clp_db = FakeClpDb {
+            datasets: vec![
+                dataset(logs_id, logs.clone()),
+                dataset(other_id, other.clone()),
+            ],
+            archives_for_query: HashMap::from([
                 (
                     logs_id,
                     vec![
@@ -383,7 +340,7 @@ mod tests {
                     ],
                 ),
             ]),
-            ..MockClpDb::default()
+            ..FakeClpDb::default()
         };
         let options = ArchiveSelectionOptions {
             archive_retention_period_millisecs: NonZeroU64::new(RETENTION_PERIOD_MILLISECS),
@@ -423,17 +380,18 @@ mod tests {
 
         let expected_cutoff =
             Some(JOB_CREATION_TIMESTAMP_MILLISECS - i64::try_from(RETENTION_PERIOD_MILLISECS)?);
-        let mut archive_queries = clp_db.archive_queries;
-        archive_queries.sort_by_key(|archive_query| archive_query.dataset_id);
         assert_eq!(
-            archive_queries,
+            sorted(clp_db.calls),
             [
-                ArchiveQuery {
+                Call::GetDatasetIdsByNames {
+                    names: vec![logs, other],
+                },
+                Call::FindArchivesForQuery {
                     dataset_id: logs_id,
                     time_range: query.time_range,
                     retention_cutoff_millisecs: expected_cutoff,
                 },
-                ArchiveQuery {
+                Call::FindArchivesForQuery {
                     dataset_id: other_id,
                     time_range: query.time_range,
                     retention_cutoff_millisecs: expected_cutoff,
@@ -445,9 +403,9 @@ mod tests {
 
     #[tokio::test]
     async fn selection_passes_no_retention_cutoff_without_retention_period() -> anyhow::Result<()> {
-        let mut clp_db = MockClpDb {
-            dataset_ids: HashMap::from([(DatasetName::default(), DatasetId::new(1))]),
-            ..MockClpDb::default()
+        let mut clp_db = FakeClpDb {
+            datasets: vec![dataset(DatasetId::new(1), DatasetName::default())],
+            ..FakeClpDb::default()
         };
         let options = ArchiveSelectionOptions {
             archive_retention_period_millisecs: None,
@@ -461,12 +419,17 @@ mod tests {
 
         assert_eq!(selected, []);
         assert_eq!(
-            clp_db.archive_queries,
-            [ArchiveQuery {
-                dataset_id: DatasetId::new(1),
-                time_range: query.time_range,
-                retention_cutoff_millisecs: None,
-            }]
+            clp_db.calls,
+            [
+                Call::GetDatasetIdsByNames {
+                    names: vec![DatasetName::default()],
+                },
+                Call::FindArchivesForQuery {
+                    dataset_id: DatasetId::new(1),
+                    time_range: query.time_range,
+                    retention_cutoff_millisecs: None,
+                },
+            ]
         );
         Ok(())
     }
