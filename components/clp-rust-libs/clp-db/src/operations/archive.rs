@@ -10,8 +10,8 @@ use clp_rust_utils::job_config::CompressionJobId;
 use clp_rust_utils::job_config::TimeRange;
 
 use crate::error::Error;
-use crate::types::ArchiveForQuery;
 use crate::types::ArchiveForView;
+use crate::types::ArchiveToQuery;
 use crate::types::NewArchive;
 
 /// Operations that view archive metadata. They skip the archives of datasets marked as deleted.
@@ -28,20 +28,22 @@ pub trait ArchiveLookup {
     /// # Returns
     ///
     /// The archives of the live dataset that overlap `time_range` and whose end timestamp is at or
-    /// after `retention_cutoff_millisecs` (no bound if `None`), ordered by descending end
-    /// timestamp, on success. Archives without timestamps pass the retention bound and come last.
+    /// after `retention_cutoff_millisecs` (no bound if `None`), on success. Archives without
+    /// timestamps pass the retention bound.
     ///
     /// # Errors
     ///
     /// ## Returned directly
     ///
+    /// * [`Error::CorruptedDbState`] if a selected archive's stored begin timestamp is after its
+    ///   end timestamp.
     /// * [`Error::Sqlx`] if a statement fails or a row can't be decoded.
     async fn find_archives_for_query(
         &mut self,
         dataset_id: DatasetId,
         time_range: &TimeRange,
         retention_cutoff_millisecs: Option<i64>,
-    ) -> Result<Vec<ArchiveForQuery>, Error>;
+    ) -> Result<Vec<ArchiveToQuery>, Error>;
 
     /// # Parameters
     ///
@@ -58,6 +60,9 @@ pub trait ArchiveLookup {
     ///
     /// ## Returned directly
     ///
+    /// * [`Error::CorruptedDbState`] if a selected archive's stored begin timestamp is after its
+    ///   end timestamp. Such an archive is selected only if its begin timestamp is also at or
+    ///   before `time_range`'s end.
     /// * [`Error::Sqlx`] if a statement fails or a row can't be decoded.
     async fn find_archives_by_time_range(
         &mut self,
@@ -80,6 +85,8 @@ pub trait ArchiveLookup {
     ///
     /// ## Returned directly
     ///
+    /// * [`Error::CorruptedDbState`] if a selected archive's stored begin timestamp is after its
+    ///   end timestamp.
     /// * [`Error::Sqlx`] if a statement fails or a row can't be decoded.
     async fn find_archives_by_ids(
         &mut self,
