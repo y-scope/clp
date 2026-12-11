@@ -164,11 +164,17 @@ struct QueryResultsParams {
     #[serde(default)]
     raw_docs: bool,
 
-    /// When `true`, results buffered in `MongoDB` are streamed sorted by timestamp descending;
-    /// otherwise, they're streamed in insertion order. Only applies to query jobs with results
-    /// buffered in `MongoDB`.
+    /// When `true`, streams `MongoDB` results by descending timestamp and ascending event ID.
+    /// Otherwise, the results are streamed without sorting.
     #[serde(default)]
     sorted: bool,
+
+    /// When `true`, a limited results-cache query with a timeline can return its published hits
+    /// before the timeline finishes. Published hits remain readable if the job fails or is
+    /// cancelled.
+    #[serde(default)]
+    #[param(default = false)]
+    early_hits: bool,
 }
 
 /// Generic errors for request handlers.
@@ -435,7 +441,12 @@ async fn query_results(
 ) -> Result<Sse<impl Stream<Item = Result<Event, HandlerError>>>, HandlerError> {
     tracing::info!("Fetching results for query job ID: {}", query_job_id);
     let results_stream = match client
-        .fetch_results(query_job_id, params.raw_docs, params.sorted)
+        .fetch_results(
+            query_job_id,
+            params.raw_docs,
+            params.sorted,
+            params.early_hits,
+        )
         .await
     {
         Ok(stream) => {
