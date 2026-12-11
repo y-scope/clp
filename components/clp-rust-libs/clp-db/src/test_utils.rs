@@ -5,12 +5,14 @@ use std::collections::HashMap;
 use async_trait::async_trait;
 use clp_rust_utils::archive::ArchiveId;
 use clp_rust_utils::archive::ArchiveUuid;
+use clp_rust_utils::dataset::DatasetConfig;
 use clp_rust_utils::dataset::DatasetId;
 use clp_rust_utils::dataset::DatasetName;
 use clp_rust_utils::job_config::TimeRange;
 
 use crate::ArchiveForView;
 use crate::ArchiveLookup;
+use crate::ArchiveTimestampRange;
 use crate::ArchiveToQuery;
 use crate::Dataset;
 use crate::DatasetLookup;
@@ -20,8 +22,7 @@ use crate::Error;
 ///
 /// The datasets in [`Self::datasets`] are the live ones. A lookup returns the canned metadata for
 /// its arguments as it is, without applying the lookup's other conditions, and never fails. A
-/// lookup that returns a dataset or an archive moves it out of the fake, so later lookups don't
-/// find it.
+/// lookup returns copies and leaves the canned metadata unchanged.
 #[derive(Default)]
 pub struct FakeClpDb {
     /// The live datasets.
@@ -48,17 +49,17 @@ pub struct FakeClpDb {
 impl DatasetLookup for FakeClpDb {
     async fn get_datasets(&mut self) -> Result<Vec<Dataset>, Error> {
         self.calls.push(Call::GetDatasets);
-        Ok(std::mem::take(&mut self.datasets))
+        Ok(self.datasets.iter().map(copy_dataset).collect())
     }
 
     async fn get_dataset_by_name(&mut self, name: &DatasetName) -> Result<Option<Dataset>, Error> {
         self.calls
             .push(Call::GetDatasetByName { name: name.clone() });
-        let index = self
+        Ok(self
             .datasets
             .iter()
-            .position(|dataset| dataset.name == *name);
-        Ok(index.map(|index| self.datasets.remove(index)))
+            .find(|dataset| dataset.name == *name)
+            .map(copy_dataset))
     }
 
     async fn get_dataset_ids_by_names(
@@ -92,8 +93,11 @@ impl ArchiveLookup for FakeClpDb {
         });
         Ok(self
             .archives_for_query
-            .remove(&dataset_id)
-            .unwrap_or_default())
+            .get(&dataset_id)
+            .into_iter()
+            .flatten()
+            .map(copy_archive_to_query)
+            .collect())
     }
 
     async fn find_archives_by_time_range(
@@ -107,8 +111,11 @@ impl ArchiveLookup for FakeClpDb {
         });
         Ok(self
             .archives_by_time_range
-            .remove(&dataset_id)
-            .unwrap_or_default())
+            .get(&dataset_id)
+            .into_iter()
+            .flatten()
+            .map(copy_archive_for_view)
+            .collect())
     }
 
     async fn find_archives_by_ids(
@@ -119,7 +126,7 @@ impl ArchiveLookup for FakeClpDb {
             .push(Call::FindArchivesByIds { ids: ids.to_vec() });
         Ok(ids
             .iter()
-            .filter_map(|id| self.archives_by_id.remove_entry(id))
+            .filter_map(|id| Some((*id, copy_archive_for_view(self.archives_by_id.get(id)?))))
             .collect())
     }
 
@@ -175,4 +182,74 @@ pub enum Call {
         dataset_id: DatasetId,
         uuids: Vec<ArchiveUuid>,
     },
+}
+
+/// # Returns
+///
+/// A copy of `dataset`.
+fn copy_dataset(dataset: &Dataset) -> Dataset {
+    let Dataset { id, name, config } = dataset;
+    let DatasetConfig {
+        archive_storage_path,
+        retention_period_minutes,
+    } = config;
+    Dataset {
+        id: *id,
+        name: name.clone(),
+        config: DatasetConfig {
+            archive_storage_path: archive_storage_path.clone(),
+            retention_period_minutes: *retention_period_minutes,
+        },
+    }
+}
+
+/// # Returns
+///
+/// A copy of `archive`.
+const fn copy_archive_to_query(archive: &ArchiveToQuery) -> ArchiveToQuery {
+    let ArchiveToQuery {
+        id,
+        uuid,
+        num_uncompressed_bytes,
+        end_timestamp_millisecs,
+    } = archive;
+    ArchiveToQuery {
+        id: *id,
+        uuid: *uuid,
+        num_uncompressed_bytes: *num_uncompressed_bytes,
+        end_timestamp_millisecs: *end_timestamp_millisecs,
+    }
+}
+
+/// # Returns
+///
+/// A copy of `archive`.
+fn copy_archive_for_view(archive: &ArchiveForView) -> ArchiveForView {
+    let ArchiveForView {
+        id,
+        dataset_id,
+        uuid,
+        timestamp_range,
+    } = archive;
+    ArchiveForView {
+        id: *id,
+        dataset_id: *dataset_id,
+        uuid: *uuid,
+        timestamp_range: copy_timestamp_range(timestamp_range),
+    }
+}
+
+/// # Returns
+///
+/// A copy of `range`.
+///
+/// # Panics
+///
+/// Panics if `range`'s begin timestamp exceeds its end timestamp, which its constructor rules out.
+fn copy_timestamp_range(range: &ArchiveTimestampRange) -> ArchiveTimestampRange {
+    ArchiveTimestampRange::new(
+        range.begin_timestamp_millisecs(),
+        range.end_timestamp_millisecs(),
+    )
+    .expect("a copy of a valid timestamp range should be valid")
 }
