@@ -13,10 +13,6 @@ use futures::Stream;
 use futures::StreamExt;
 use mongodb::Collection;
 use mongodb::bson::Document;
-use mongodb::options::CollectionOptions;
-use mongodb::options::ReadConcern;
-use mongodb::options::ReadPreference;
-use mongodb::options::SelectionCriteria;
 use pin_project_lite::pin_project;
 use serde::Deserialize;
 
@@ -63,6 +59,11 @@ impl Client {
         >,
         ClientError,
     > {
+        use mongodb::options::CollectionOptions;
+        use mongodb::options::ReadConcern;
+        use mongodb::options::ReadPreference;
+        use mongodb::options::SelectionCriteria;
+
         let output = self.get_job_config(query_job_id).await?.output;
         match output {
             QueryOutput::ResultsCache(ResultsCacheOutput {
