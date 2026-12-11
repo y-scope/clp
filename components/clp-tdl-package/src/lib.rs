@@ -36,7 +36,7 @@ spider_tdl::register_tdl_package! {
         task::query::count_timeline_task,
         task::query::clp_s_extract_json_task,
         task::query::commit_timeline_task,
-        task::query::start_search_task,
+        task::query::launch_top_n_query_subtrees_task,
         task::query::finish_hit_batch_task,
         task::query::publish_hits_task,
     ],

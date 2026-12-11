@@ -40,9 +40,6 @@ pub enum Error {
         max_batches: usize,
     },
 
-    #[error("cannot build a timeline graph without an aggregation")]
-    MissingAggregation,
-
     #[error(transparent)]
     Graph(#[from] spider_core::task::Error),
 
@@ -74,6 +71,45 @@ pub enum HitProgress {
     AtLimit { nth_timestamp_millisecs: i64 },
 }
 
+/// Validated settings of a search's hit-batch chain.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HitBatchConfig {
+    /// The initial batch width W: the first batch's width and the floor of every later width.
+    initial_batch_size: NonZeroUsize,
+
+    /// The number of hit-batch levels the chain may use.
+    max_batches: NonZeroUsize,
+}
+
+impl HitBatchConfig {
+    /// Factory function.
+    ///
+    /// # Returns
+    ///
+    /// The validated hit-batch settings on success.
+    ///
+    /// # Errors
+    ///
+    /// ## Returned directly
+    ///
+    /// * [`Error::BatchDepthExceeded`] if `max_batches` exceeds the hit root's limit.
+    pub const fn new(
+        initial_batch_size: NonZeroUsize,
+        max_batches: NonZeroUsize,
+    ) -> Result<Self, Error> {
+        if max_batches.get() > MAX_HIT_ROOT_BATCHES {
+            return Err(Error::BatchDepthExceeded {
+                batches_left: max_batches.get(),
+                max_batches: MAX_HIT_ROOT_BATCHES,
+            });
+        }
+        Ok(Self {
+            initial_batch_size,
+            max_batches,
+        })
+    }
+}
+
 /// Frozen search inputs and state for the unopened archive suffix.
 #[derive(Debug, Deserialize, Serialize)]
 pub struct TopNSearch {
@@ -103,8 +139,7 @@ impl TopNSearch {
         archive_task_max_num_retry: u32,
         limit: NonZeroU32,
         aggregation: Option<Aggregation>,
-        initial_batch_size: NonZeroUsize,
-        max_batches: NonZeroUsize,
+        batch_config: HitBatchConfig,
     ) -> Self {
         archives.sort_unstable_by_key(|archive| {
             std::cmp::Reverse(archive.timestamp_upper_bound_millisecs)
@@ -116,11 +151,11 @@ impl TopNSearch {
             archive_task_max_num_retry,
             limit,
             aggregation,
-            initial_batch_size,
-            current_batch_size: initial_batch_size,
+            initial_batch_size: batch_config.initial_batch_size,
+            current_batch_size: batch_config.initial_batch_size,
             previous_hit_count: 0,
             cutoff_timestamp_millisecs: None,
-            batches_left: max_batches.get(),
+            batches_left: batch_config.max_batches.get(),
         }
     }
 
@@ -165,6 +200,101 @@ impl TopNSearch {
         Ok(())
     }
 
+    /// Builds the first hit batch of a chain.
+    ///
+    /// # Returns
+    ///
+    /// A tuple on success, containing:
+    ///
+    /// * The hit batch graph.
+    /// * Its positional inputs.
+    ///
+    /// # Errors
+    ///
+    /// ## Forwarded from calls
+    ///
+    /// * [`Self::build_batch_graph`]'s errors.
+    pub fn build_first_hit_graph(
+        self,
+        publish_hits: bool,
+    ) -> Result<(TaskGraph, TaskGraphInput), Error> {
+        self.build_batch_graph(publish_hits)
+    }
+
+    /// Applies the hit collection's progress after the latest batch, as [`Self::adapt_batch`]
+    /// describes, then builds the next hit batch, which doesn't publish the hits.
+    ///
+    /// # Returns
+    ///
+    /// On success, `None` if no eligible archive remains after applying `progress`, or a tuple
+    /// containing:
+    ///
+    /// * The next hit batch graph.
+    /// * Its positional inputs.
+    ///
+    /// # Errors
+    ///
+    /// ## Returned directly
+    ///
+    /// * [`Error::EmptySelection`] if there are no remaining archives before applying `progress`.
+    ///
+    /// ## Forwarded from calls
+    ///
+    /// * [`Self::build_batch_graph`]'s errors.
+    pub fn build_next_hit_graph(
+        mut self,
+        progress: &HitProgress,
+    ) -> Result<Option<(TaskGraph, TaskGraphInput)>, Error> {
+        if self.archives.is_empty() {
+            return Err(Error::EmptySelection);
+        }
+        self.adapt_batch(progress);
+        if self.archives.is_empty() {
+            return Ok(None);
+        }
+        self.build_batch_graph(false).map(Some)
+    }
+
+    /// # Returns
+    ///
+    /// On success, `None` if the search doesn't include an aggregation, or a tuple containing:
+    ///
+    /// * The timeline graph.
+    /// * Its positional inputs.
+    ///
+    /// # Errors
+    ///
+    /// ## Returned directly
+    ///
+    /// * [`Error::EmptySelection`] if there are no archives.
+    ///
+    /// ## Forwarded from calls
+    ///
+    /// * [`TaskGraph::new`]'s errors.
+    /// * [`Self::append_archive_tasks`]'s errors.
+    pub fn build_timeline_graph(&self) -> Result<Option<(TaskGraph, TaskGraphInput)>, Error> {
+        if self.archives.is_empty() {
+            return Err(Error::EmptySelection);
+        }
+        let Some(aggregation) = self.aggregation else {
+            return Ok(None);
+        };
+        let mut graph = TaskGraph::new(None, None)?;
+        let mut inputs = TaskGraphInputBuilder::new();
+        self.append_archive_tasks(
+            &mut graph,
+            &mut inputs,
+            &self.archives,
+            &self.query,
+            &QueryOutput::ResultsCache(ResultsCacheOutput {
+                max_num_results: None,
+                aggregation: Some(aggregation),
+            }),
+            "query::count_timeline",
+        )?;
+        Ok(Some((graph, inputs.build())))
+    }
+
     /// Updates the eligible archive suffix and the next hit batch width from observed progress.
     ///
     /// `progress` is the hit collection's state after the batch just dispatched. The algorithm uses
@@ -192,9 +322,9 @@ impl TopNSearch {
     ///
     /// The request is then raised to at least W and capped at 4H (the cap wins if W exceeds 4H),
     /// and limited to the eligible archives that remain. At the last permitted batch level,
-    /// [`Self::build_hit_graph`] dispatches every remaining archive regardless of this width.
+    /// [`Self::build_next_hit_graph`] dispatches every remaining archive regardless of this width.
     /// Finally, C (N at the limit) becomes P for the next call.
-    pub fn adapt_batch(&mut self, progress: &HitProgress) {
+    fn adapt_batch(&mut self, progress: &HitProgress) {
         const MAX_GROWTH_MULTIPLIER: usize = 4;
         const AT_LIMIT_GROWTH_MULTIPLIER: usize = 2;
 
@@ -230,11 +360,14 @@ impl TopNSearch {
         self.previous_hit_count = count;
     }
 
+    /// Builds a hit batch from the head of the remaining archives, with a commit that publishes the
+    /// hits if `publish_hits` is set.
+    ///
     /// # Returns
     ///
     /// A tuple on success, containing:
     ///
-    /// * The next hit batch graph.
+    /// * The hit batch graph.
     /// * Its positional inputs.
     ///
     /// # Errors
@@ -255,7 +388,7 @@ impl TopNSearch {
     /// # Panics
     ///
     /// Panics if a nonempty selection produces an empty batch.
-    pub fn build_hit_graph(
+    fn build_batch_graph(
         mut self,
         publish_hits: bool,
     ) -> Result<(TaskGraph, TaskGraphInput), Error> {
@@ -318,45 +451,6 @@ impl TopNSearch {
             self.batches_left -= 1;
             self.append_finisher(&mut graph, &mut inputs)?;
         }
-        Ok((graph, inputs.build()))
-    }
-
-    /// # Returns
-    ///
-    /// A tuple on success, containing:
-    ///
-    /// * The timeline graph.
-    /// * Its positional inputs.
-    ///
-    /// # Errors
-    ///
-    /// ## Returned directly
-    ///
-    /// * [`Error::EmptySelection`] if there are no archives.
-    /// * [`Error::MissingAggregation`] if the search does not include an aggregation.
-    ///
-    /// ## Forwarded from calls
-    ///
-    /// * [`TaskGraph::new`]'s errors.
-    /// * [`Self::append_archive_tasks`]'s errors.
-    pub fn build_timeline_graph(&self) -> Result<(TaskGraph, TaskGraphInput), Error> {
-        if self.archives.is_empty() {
-            return Err(Error::EmptySelection);
-        }
-        let aggregation = self.aggregation.ok_or(Error::MissingAggregation)?;
-        let mut graph = TaskGraph::new(None, None)?;
-        let mut inputs = TaskGraphInputBuilder::new();
-        self.append_archive_tasks(
-            &mut graph,
-            &mut inputs,
-            &self.archives,
-            &self.query,
-            &QueryOutput::ResultsCache(ResultsCacheOutput {
-                max_num_results: None,
-                aggregation: Some(aggregation),
-            }),
-            "query::count_timeline",
-        )?;
         Ok((graph, inputs.build()))
     }
 
@@ -546,7 +640,7 @@ mod tests {
         use spider_core::types::io::TaskGraphInputEntry;
 
         let search = search(&[130, 110, 105, 104, 100, 99]);
-        let (graph, inputs) = search.build_hit_graph(true)?;
+        let (graph, inputs) = search.build_first_hit_graph(true)?;
         let graph = super::TaskGraph::from_zstd_compressed_json(&graph.to_zstd_compressed_json()?)?;
         let inputs =
             TaskGraphInput::from_zstd_compressed_bytes(&inputs.to_zstd_compressed_bytes()?)?;
@@ -645,7 +739,7 @@ mod tests {
 
     #[test]
     fn single_batch_publishes_and_carries_an_empty_suffix() -> anyhow::Result<()> {
-        let (graph, inputs) = search(&[130]).build_hit_graph(true)?;
+        let (graph, inputs) = search(&[130]).build_first_hit_graph(true)?;
         let finisher = graph.get_task(1).expect("publication requires a finisher");
         assert_eq!(finisher.get_parent_indices(), &[0]);
         assert_eq!(
@@ -676,28 +770,30 @@ mod tests {
     fn adaptive_batches_keep_the_archive_tied_at_the_nth_timestamp() -> anyhow::Result<()> {
         let search = search(&[99, 130, 100, 110, 105, 104]);
         assert_eq!(search.batch_len(), 2);
-        let (_, inputs) = search.build_hit_graph(true)?;
-        let mut remaining = continuation(inputs)?;
-        remaining.adapt_batch(&HitProgress::BelowLimit { count: 2 });
-        assert_eq!(remaining.batch_len(), 2);
+        let (_, inputs) = search.build_first_hit_graph(true)?;
+        let (middle, inputs) = continuation(inputs)?
+            .build_next_hit_graph(&HitProgress::BelowLimit { count: 2 })?
+            .expect("archives remain below the hit limit");
+        assert_eq!(middle.get_num_tasks(), 3);
+        assert_eq!(middle.get_commit_task_descriptor(), None);
+        let remaining = continuation(inputs)?;
+        assert_eq!(remaining.current_batch_size.get(), 2);
         assert_eq!(remaining.previous_hit_count, 2);
         assert_eq!(remaining.cutoff_timestamp_millisecs, None);
-        let (middle, inputs) = remaining.build_hit_graph(false)?;
-        assert_eq!(middle.get_commit_task_descriptor(), None);
-        let mut remaining = continuation(inputs)?;
         assert_eq!(timestamp_upper_bounds_millisecs(&remaining), [100, 99]);
-        remaining.adapt_batch(&HitProgress::AtLimit {
-            nth_timestamp_millisecs: 100,
-        });
-        assert_eq!(timestamp_upper_bounds_millisecs(&remaining), [100]);
-        assert_eq!(remaining.batch_len(), 1);
-        assert_eq!(remaining.previous_hit_count, 3);
-        assert_eq!(remaining.cutoff_timestamp_millisecs, Some(100));
-        let (last, inputs) = remaining.build_hit_graph(false)?;
+        let (last, inputs) = remaining
+            .build_next_hit_graph(&HitProgress::AtLimit {
+                nth_timestamp_millisecs: 100,
+            })?
+            .expect("the archive tied at the Nth timestamp remains");
         assert_eq!(last.get_num_tasks(), 1);
         assert_eq!(last.get_commit_task_descriptor(), None);
         assert_eq!(last.get_task_graph_output_indices(), Vec::<usize>::new());
         let values = inputs.into_positional_inputs(identity);
+        assert_eq!(
+            rmp_serde::from_slice::<SearchQuery>(&values[1])?.time_range,
+            TimeRange::new(Some(100), None)?
+        );
         assert_eq!(
             rmp_serde::from_slice::<ArchiveUuid>(&values[3])?,
             "00000000-0000-0000-0000-000000000100".parse()?
@@ -709,7 +805,7 @@ mod tests {
     fn forecasts_round_up_from_the_latest_yield_and_bound_growth() -> anyhow::Result<()> {
         let mut initial_search = search(&(1..=22).collect::<Vec<_>>());
         initial_search.limit = NonZeroU32::new(15).expect("15 is positive");
-        let (_, inputs) = initial_search.build_hit_graph(true)?;
+        let (_, inputs) = initial_search.build_first_hit_graph(true)?;
         let mut search = continuation(inputs)?;
         search.previous_hit_count = 6;
         search.adapt_batch(&HitProgress::BelowLimit { count: 9 });
@@ -729,7 +825,7 @@ mod tests {
 
     #[test]
     fn zero_yield_quadruples_and_full_table_doubles_the_previous_width() -> anyhow::Result<()> {
-        let (_, inputs) = search(&(1..=22).collect::<Vec<_>>()).build_hit_graph(true)?;
+        let (_, inputs) = search(&(1..=22).collect::<Vec<_>>()).build_first_hit_graph(true)?;
         let mut search = continuation(inputs)?;
         search.adapt_batch(&HitProgress::BelowLimit { count: 0 });
         assert_eq!(search.batch_len(), 8);
@@ -749,7 +845,7 @@ mod tests {
     fn large_growth_and_forecast_saturate_before_clipping_to_the_remainder() -> anyhow::Result<()> {
         let mut initial_search = search(&[140, 135, 130, 110, 105]);
         initial_search.limit = NonZeroU32::MAX;
-        let (_, inputs) = initial_search.build_hit_graph(true)?;
+        let (_, inputs) = initial_search.build_first_hit_graph(true)?;
         let mut search = continuation(inputs)?;
         search.current_batch_size = NonZeroUsize::MAX;
         search.adapt_batch(&HitProgress::BelowLimit { count: 1 });
@@ -766,17 +862,29 @@ mod tests {
     }
 
     #[test]
+    fn next_hit_graph_is_absent_when_the_cutoff_trims_every_archive() -> anyhow::Result<()> {
+        let (_, inputs) = search(&[130, 110, 105]).build_first_hit_graph(true)?;
+        let remaining = continuation(inputs)?;
+        assert_eq!(timestamp_upper_bounds_millisecs(&remaining), [105]);
+        assert_eq!(
+            remaining.build_next_hit_graph(&HitProgress::AtLimit {
+                nth_timestamp_millisecs: 106,
+            })?,
+            None
+        );
+        Ok(())
+    }
+
+    #[test]
     fn last_permitted_batch_consumes_all_eligible_archives() -> anyhow::Result<()> {
         let mut search = search(&(1..=20).collect::<Vec<_>>());
         search.batches_left = 2;
-        let (_, inputs) = search.build_hit_graph(true)?;
-        let mut remaining = continuation(inputs)?;
-        remaining.adapt_batch(&HitProgress::AtLimit {
-            nth_timestamp_millisecs: 5,
-        });
-        assert_eq!(remaining.current_batch_size.get(), 4);
-        assert_eq!(remaining.batch_len(), 14);
-        let (last, _inputs) = remaining.build_hit_graph(false)?;
+        let (_, inputs) = search.build_first_hit_graph(true)?;
+        let (last, _inputs) = continuation(inputs)?
+            .build_next_hit_graph(&HitProgress::AtLimit {
+                nth_timestamp_millisecs: 5,
+            })?
+            .expect("archives at or above the cutoff remain");
         assert_eq!(last.get_num_tasks(), 14);
         assert_eq!(last.get_commit_task_descriptor(), None);
         assert_eq!(last.get_task_graph_output_indices(), Vec::<usize>::new());
@@ -788,13 +896,39 @@ mod tests {
         let max_batches = MAX_DEPTH as usize + 1;
         let mut at_limit = search(&[130, 110, 105]);
         at_limit.batches_left = max_batches;
-        at_limit.build_hit_graph(false)?;
+        at_limit.build_first_hit_graph(false)?;
 
         let mut above_limit = search(&[130, 110, 105]);
         above_limit.batches_left = max_batches + 1;
         let error = above_limit
-            .build_hit_graph(false)
+            .build_first_hit_graph(false)
             .expect_err("the hit-root budget exceeds the Spider depth limit");
+        assert!(
+            matches!(error, super::Error::BatchDepthExceeded { batches_left, max_batches: maximum }
+            if batches_left == max_batches + 1 && maximum == max_batches),
+            "unexpected error: {error:?}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn hit_batch_config_accepts_the_maximum_budget_but_rejects_one_more() -> anyhow::Result<()> {
+        use super::HitBatchConfig;
+
+        let max_batches = MAX_DEPTH as usize + 1;
+        let initial_batch_size = NonZeroUsize::MIN;
+        let at_limit = NonZeroUsize::new(max_batches).expect("the hit-root limit is positive");
+        assert_eq!(
+            HitBatchConfig::new(initial_batch_size, at_limit)?,
+            HitBatchConfig {
+                initial_batch_size,
+                max_batches: at_limit,
+            }
+        );
+
+        let above_limit = at_limit.saturating_add(1);
+        let error = HitBatchConfig::new(initial_batch_size, above_limit)
+            .expect_err("the budget exceeds the hit-root limit");
         assert!(
             matches!(error, super::Error::BatchDepthExceeded { batches_left, max_batches: maximum }
             if batches_left == max_batches + 1 && maximum == max_batches),
@@ -837,7 +971,9 @@ mod tests {
             search.adapt_batch(&HitProgress::AtLimit {
                 nth_timestamp_millisecs: 100,
             });
-            let (timeline, inputs) = search.build_timeline_graph()?;
+            let (timeline, inputs) = search
+                .build_timeline_graph()?
+                .expect("the fixture search includes an aggregation");
             assert_eq!(
                 timeline.get_num_tasks(),
                 timestamp_upper_bounds_millisecs.len()
@@ -866,7 +1002,7 @@ mod tests {
                 );
             }
             let limit = search.limit;
-            let (_, inputs) = search.build_hit_graph(false)?;
+            let (_, inputs) = search.build_batch_graph(false)?;
             let values = inputs.into_positional_inputs(identity);
             let (archive_inputs, remainder) = values.as_chunks::<5>();
             assert_eq!(remainder, &[] as &[Vec<u8>]);
@@ -890,13 +1026,21 @@ mod tests {
     }
 
     #[test]
+    fn timeline_graph_is_absent_without_an_aggregation() -> anyhow::Result<()> {
+        let mut search = search(&[130, 110, 105]);
+        search.aggregation = None;
+        assert_eq!(search.build_timeline_graph()?, None);
+        Ok(())
+    }
+
+    #[test]
     fn nonpositive_cutoffs_leave_zero_bound_archives_unbounded() -> anyhow::Result<()> {
         for nth_timestamp_millisecs in [0, -1] {
-            let mut search = search(&[0]);
-            search.adapt_batch(&HitProgress::AtLimit {
-                nth_timestamp_millisecs,
-            });
-            let (_, inputs) = search.build_hit_graph(false)?;
+            let (_, inputs) = search(&[0])
+                .build_next_hit_graph(&HitProgress::AtLimit {
+                    nth_timestamp_millisecs,
+                })?
+                .expect("a zero-bound archive stays eligible at a nonpositive cutoff");
             let values = inputs.into_positional_inputs(identity);
             let query: SearchQuery = rmp_serde::from_slice(&values[1])?;
             assert_eq!(
@@ -969,8 +1113,11 @@ mod tests {
                 bucket_size_millisecs: crate::types::PositiveI64::new(60_000)
                     .expect("60,000 is positive"),
             }),
-            NonZeroUsize::new(2).expect("2 is positive"),
-            NonZeroUsize::new(4).expect("4 is positive"),
+            super::HitBatchConfig::new(
+                NonZeroUsize::new(2).expect("2 is positive"),
+                NonZeroUsize::new(4).expect("4 is positive"),
+            )
+            .expect("4 batches fit below the hit root"),
         )
     }
 

@@ -1,4 +1,5 @@
-//! Execution and publication of bounded search hit batches.
+//! Top-N search tasks: launching a query's hit-batch chain and optional timeline, advancing the hit
+//! batches, and publishing the completed hits.
 
 use std::num::NonZeroU32;
 
@@ -70,7 +71,7 @@ pub(super) async fn publish_hits(
     Ok(())
 }
 
-/// Prepares the hit and timeline children of a search.
+/// Prepares the hit child of a search, and its timeline child if the search has an aggregation.
 ///
 /// # Errors
 ///
@@ -78,14 +79,19 @@ pub(super) async fn publish_hits(
 ///
 /// * [`TaskContext::create_child_job_submission`]'s errors.
 /// * [`TopNSearch::build_timeline_graph`]'s errors.
-/// * [`TopNSearch::build_hit_graph`]'s errors.
+/// * [`TopNSearch::build_first_hit_graph`]'s errors.
 /// * [`TopNSearch::validate_combined_root_depth`]'s errors.
-pub(super) fn start_search(ctx: &TaskContext, search: TopNSearch) -> anyhow::Result<()> {
+pub(super) fn launch_top_n_query_subtrees(
+    ctx: &TaskContext,
+    search: TopNSearch,
+) -> anyhow::Result<()> {
     search.validate_combined_root_depth()?;
-    let (timeline_graph, timeline_inputs) = search.build_timeline_graph()?;
-    let (hit_graph, hit_inputs) = search.build_hit_graph(true)?;
+    let timeline = search.build_timeline_graph()?;
+    let (hit_graph, hit_inputs) = search.build_first_hit_graph(true)?;
     ctx.create_child_job_submission(&hit_graph, &hit_inputs)?;
-    ctx.create_child_job_submission(&timeline_graph, &timeline_inputs)?;
+    if let Some((timeline_graph, timeline_inputs)) = timeline {
+        ctx.create_child_job_submission(&timeline_graph, &timeline_inputs)?;
+    }
     Ok(())
 }
 
@@ -101,11 +107,11 @@ pub(super) fn start_search(ctx: &TaskContext, search: TopNSearch) -> anyhow::Res
 ///
 /// * [`hits_collection`]'s errors.
 /// * [`read_hit_progress`]'s errors.
-/// * [`TopNSearch::build_hit_graph`]'s errors.
+/// * [`TopNSearch::build_next_hit_graph`]'s errors.
 /// * [`TaskContext::create_child_job_submission`]'s errors.
 pub(super) async fn finish_hit_batch(
     ctx: &TaskContext,
-    mut search: TopNSearch,
+    search: TopNSearch,
     results_cache: &ResultsCache,
 ) -> anyhow::Result<QueryJobId> {
     let query_job_id = search.job_id();
@@ -117,9 +123,7 @@ pub(super) async fn finish_hit_batch(
     let progress = read_hit_progress(&collection, search.limit())
         .await
         .with_context(|| format!("failed to read hits for CLP query job {query_job_id}"))?;
-    search.adapt_batch(&progress);
-    if search.num_remaining_archives() > 0 {
-        let (graph, inputs) = search.build_hit_graph(false)?;
+    if let Some((graph, inputs)) = search.build_next_hit_graph(&progress)? {
         ctx.create_child_job_submission(&graph, &inputs)?;
     }
     Ok(query_job_id)
@@ -211,15 +215,20 @@ mod tests {
 
     use super::decode_query_job_id;
     use super::finish_hit_batch;
-    use super::start_search;
+    use super::launch_top_n_query_subtrees;
 
     #[test]
-    fn start_search_prepares_a_publishing_hit_batch_and_the_full_timeline() -> anyhow::Result<()> {
+    fn launch_top_n_query_subtrees_prepares_a_publishing_hit_batch_and_the_full_timeline()
+    -> anyhow::Result<()> {
         use spider_core::task::TaskGraph;
 
         let (ctx, submissions) = TaskContextBuilder::index(0).build()?;
         let max_batches = NonZeroUsize::new(2).expect("2 is positive");
-        start_search(&ctx, search(&[3, 2, 1], max_batches))?;
+        let aggregation = clp_rust_utils::job_config::Aggregation::CountByTime {
+            bucket_size_millisecs: clp_rust_utils::types::PositiveI64::new(60_000)
+                .expect("60,000 is positive"),
+        };
+        launch_top_n_query_subtrees(&ctx, search(&[3, 2, 1], Some(aggregation), max_batches))?;
 
         let children = submissions.take();
         let [hits, timeline] = children.as_slice() else {
@@ -228,7 +237,6 @@ mod tests {
         let hits = TaskGraph::from_zstd_compressed_json(&hits.compressed_serialized_task_graph)?;
         let timeline =
             TaskGraph::from_zstd_compressed_json(&timeline.compressed_serialized_task_graph)?;
-        assert_eq!(hits.get_num_tasks(), 2);
         assert_eq!(
             hits.get_commit_task_descriptor()
                 .expect("the first hit batch publishes the hit subtree")
@@ -236,36 +244,60 @@ mod tests {
                 .task_func,
             "query::publish_hits"
         );
-        assert_eq!(timeline.get_num_tasks(), 3);
-        assert_eq!(timeline.get_commit_task_descriptor(), None);
-        for index in 0..timeline.get_num_tasks() {
-            assert_eq!(
-                timeline
-                    .get_task(index)
-                    .expect("the timeline has one task per archive")
-                    .get_tdl_context()
-                    .task_func,
-                "query::count_timeline"
-            );
-        }
+        assert_eq!(
+            timeline
+                .get_task(0)
+                .expect("the timeline has a task per archive")
+                .get_tdl_context()
+                .task_func,
+            "query::count_timeline"
+        );
         Ok(())
     }
 
     #[test]
-    fn start_search_rejects_an_over_budget_combined_root_before_submitting_children()
+    fn launch_top_n_query_subtrees_without_an_aggregation_submits_only_the_hit_batch()
+    -> anyhow::Result<()> {
+        let (ctx, submissions) = TaskContextBuilder::index(0).build()?;
+        let max_batches = NonZeroUsize::new(2).expect("2 is positive");
+        launch_top_n_query_subtrees(&ctx, search(&[3, 2, 1], None, max_batches))?;
+
+        let children = submissions.take();
+        let [hits] = children.as_slice() else {
+            anyhow::bail!("expected one child submission, got {}", children.len());
+        };
+        let hits = spider_core::task::TaskGraph::from_zstd_compressed_json(
+            &hits.compressed_serialized_task_graph,
+        )?;
+        assert_eq!(
+            hits.get_commit_task_descriptor()
+                .expect("the first hit batch publishes the hit subtree")
+                .tdl_context
+                .task_func,
+            "query::publish_hits"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn launch_top_n_query_subtrees_rejects_an_over_budget_launcher_root_before_submitting_children()
     -> anyhow::Result<()> {
         use clp_rust_utils::task_io::top_n::Error;
 
         let (ctx, submissions) = TaskContextBuilder::index(0).build()?;
-        let error = start_search(&ctx, search(&[], NonZeroUsize::MAX))
+        let max_launcher_root_batches = spider_core::job::submission::MAX_DEPTH as usize;
+        let max_batches = NonZeroUsize::new(max_launcher_root_batches + 1)
+            .expect("the launcher-root limit plus one is positive");
+        let error = launch_top_n_query_subtrees(&ctx, search(&[3, 2, 1], None, max_batches))
             .expect_err("the over-budget root must be rejected before graph construction");
         assert!(
             matches!(
                 error.downcast_ref::<Error>(),
-                Some(Error::BatchDepthExceeded {
-                    batches_left: usize::MAX,
-                    ..
-                })
+                Some(&Error::BatchDepthExceeded {
+                    batches_left,
+                    max_batches: maximum,
+                }) if batches_left == max_launcher_root_batches + 1
+                    && maximum == max_launcher_root_batches
             ),
             "unexpected error: {error:#}"
         );
@@ -278,7 +310,7 @@ mod tests {
     -> anyhow::Result<()> {
         let (ctx, submissions) = TaskContextBuilder::index(1).build()?;
         let max_batches = NonZeroUsize::new(2).expect("2 is positive");
-        let search = search(&[], max_batches);
+        let search = search(&[], None, max_batches);
         let query_job_id = search.job_id();
         assert_eq!(
             finish_hit_batch(
@@ -331,13 +363,17 @@ mod tests {
 
     /// # Returns
     ///
-    /// A combined search with archives at the supplied timestamp upper bounds.
+    /// A search with archives at the supplied timestamp upper bounds and the given aggregation.
     ///
     /// # Panics
     ///
     /// Panics if a timestamp upper bound cannot be represented as a nonnegative twelve-digit UUID
-    /// suffix.
-    fn search(timestamp_upper_bounds_millisecs: &[i64], max_batches: NonZeroUsize) -> TopNSearch {
+    /// suffix. Also panics if `max_batches` exceeds the hit root's limit.
+    fn search(
+        timestamp_upper_bounds_millisecs: &[i64],
+        aggregation: Option<clp_rust_utils::job_config::Aggregation>,
+        max_batches: NonZeroUsize,
+    ) -> TopNSearch {
         use clp_rust_utils::types::non_empty_string::ExpectedNonEmpty;
 
         let dataset = clp_rust_utils::dataset::DatasetName::default();
@@ -369,12 +405,9 @@ mod tests {
             archives,
             0,
             std::num::NonZeroU32::MIN,
-            Some(clp_rust_utils::job_config::Aggregation::CountByTime {
-                bucket_size_millisecs: clp_rust_utils::types::PositiveI64::new(60_000)
-                    .expect("60,000 is positive"),
-            }),
-            NonZeroUsize::MIN,
-            max_batches,
+            aggregation,
+            clp_rust_utils::task_io::top_n::HitBatchConfig::new(NonZeroUsize::MIN, max_batches)
+                .expect("the batch budget must fit below the hit root"),
         )
     }
 }

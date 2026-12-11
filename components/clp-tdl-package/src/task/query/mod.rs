@@ -154,17 +154,11 @@ pub(crate) fn publish_hits_task(ctx: TaskContext) -> Result<(), TdlError> {
         .map_err(into_tdl_error)
 }
 
-/// Prepares a combined search's child jobs.
-///
-/// Existing [`TdlError`] values pass through and other errors become [`TdlError::ExecutionError`].
-///
-/// # Errors
-///
-/// ## Forwarded from calls
-///
-/// * [`top_n::start_search`]'s errors, as [`TdlError`].
-#[task(name = "query::start_search")]
-pub(crate) fn start_search_task(ctx: TaskContext, search: TopNSearch) -> Result<(), TdlError> {
+#[task(name = "query::launch_top_n_query_subtrees")]
+pub(crate) fn launch_top_n_query_subtrees_task(
+    ctx: TaskContext,
+    search: TopNSearch,
+) -> Result<(), TdlError> {
     let query_job_id = search.job_id();
     tracing::info!(
         job_id = % ctx.job_id(),
@@ -173,7 +167,7 @@ pub(crate) fn start_search_task(ctx: TaskContext, search: TopNSearch) -> Result<
         query_job_id,
         "Started the combined search task."
     );
-    top_n::start_search(&ctx, search)
+    top_n::launch_top_n_query_subtrees(&ctx, search)
         .inspect_err(|error| {
             tracing::error!(
                 job_id = % ctx.job_id(),
@@ -187,19 +181,6 @@ pub(crate) fn start_search_task(ctx: TaskContext, search: TopNSearch) -> Result<
         .map_err(into_tdl_error)
 }
 
-/// Advances the hit search after a batch completes.
-///
-/// Existing [`TdlError`] values pass through and other errors become [`TdlError::ExecutionError`].
-///
-/// # Returns
-///
-/// The CLP query job ID on success.
-///
-/// # Errors
-///
-/// ## Forwarded from calls
-///
-/// * [`top_n::finish_hit_batch`]'s errors, as [`TdlError`].
 #[task(name = "query::finish_hit_batch")]
 pub(crate) fn finish_hit_batch_task(
     ctx: TaskContext,
