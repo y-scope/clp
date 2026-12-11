@@ -169,10 +169,14 @@ mod tests {
     use crate::Error;
 
     #[test]
-    fn resolve_dataset_ids_keeps_the_requested_order_and_fails_if_any_dataset_is_missing() {
-        let [logs, other, missing, absent]: [DatasetName; 4] =
-            ["logs", "other", "missing", "absent"]
-                .map(|name| name.parse().expect("name should be a valid dataset name"));
+    fn resolve_dataset_ids_keeps_the_requested_order_and_fails_if_any_dataset_is_missing()
+    -> anyhow::Result<()> {
+        let [logs, other, missing, absent]: [DatasetName; 4] = [
+            "logs".parse()?,
+            "other".parse()?,
+            "missing".parse()?,
+            "absent".parse()?,
+        ];
         let dataset_ids = HashMap::from([
             (logs.clone(), DatasetId::new(1)),
             (other.clone(), DatasetId::new(2)),
@@ -214,5 +218,6 @@ mod tests {
                 }
             }
         }
+        Ok(())
     }
 }

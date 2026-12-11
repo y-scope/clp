@@ -217,12 +217,12 @@ mod tests {
     use crate::Error;
 
     #[test]
-    fn duplicate_requested_datasets_count_once_toward_max_datasets_per_query() {
+    fn duplicate_requested_datasets_count_once_toward_max_datasets_per_query() -> anyhow::Result<()>
+    {
         let max_datasets_per_query = NonZeroUsize::new(1);
         let default_dataset = DatasetName::default();
         let duplicates =
-            NonEmptyDatasetNames::try_from(vec![default_dataset.clone(), default_dataset.clone()])
-                .expect("dataset names should be non-empty");
+            NonEmptyDatasetNames::try_from(vec![default_dataset.clone(), default_dataset.clone()])?;
         assert_eq!(
             NonEmptyDatasetNameSet::deduplicate_and_validate(&duplicates, max_datasets_per_query)
                 .expect("duplicate datasets should count once")
@@ -230,11 +230,8 @@ mod tests {
                 .collect::<Vec<_>>(),
             [&default_dataset]
         );
-        let other_dataset: DatasetName = "other"
-            .parse()
-            .expect("name should be a valid dataset name");
-        let distinct = NonEmptyDatasetNames::try_from(vec![default_dataset, other_dataset])
-            .expect("dataset names should be non-empty");
+        let other_dataset: DatasetName = "other".parse()?;
+        let distinct = NonEmptyDatasetNames::try_from(vec![default_dataset, other_dataset])?;
         let error =
             NonEmptyDatasetNameSet::deduplicate_and_validate(&distinct, max_datasets_per_query)
                 .expect_err("two distinct datasets should exceed the limit");
@@ -247,6 +244,7 @@ mod tests {
             ),
             "unexpected error: {error:?}"
         );
+        Ok(())
     }
 
     #[test]
