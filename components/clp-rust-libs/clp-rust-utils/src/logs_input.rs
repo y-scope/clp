@@ -141,9 +141,10 @@ impl LogsInputMountPoint {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * [`LogsInputError::MountPointUnavailable`] if `path` can't be resolved.
+    /// * [`std::fs::canonicalize`]'s errors, as [`LogsInputError::MountPointUnavailable`], if
+    ///   `path` can't be resolved.
     pub fn resolve(path: NonEmptyString) -> Result<Self, LogsInputError> {
         let canonical_path =
             std::fs::canonicalize(path.as_str()).map_err(LogsInputError::MountPointUnavailable)?;
@@ -165,9 +166,9 @@ impl LogsInputMountPoint {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * Forwards [`Self::canonicalize`]'s return values on failure.
+    /// * [`Self::canonicalize`]'s errors.
     pub fn to_container_path(
         &self,
         path: &LogsInputPath,
@@ -194,12 +195,15 @@ impl LogsInputMountPoint {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Returned directly
     ///
     /// * [`LogsInputError::RelativeContainerPath`] if `container_path` is relative.
     /// * [`LogsInputError::UnsupportedName`] if the returned container path isn't UTF-8 or contains
     ///   a line break.
-    /// * Forwards [`Self::canonicalize`]'s return values on failure.
+    ///
+    /// ## Forwarded from calls
+    ///
+    /// * [`Self::canonicalize`]'s errors.
     pub fn checked_container_path(
         &self,
         container_path: &Path,
@@ -231,12 +235,18 @@ impl LogsInputMountPoint {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Returned directly
     ///
     /// * [`LogsInputError::RelativeContainerPath`] if `container_path` is relative.
-    /// * [`LogsInputError::UnsupportedName`] if the input or canonical mount-relative path isn't
-    ///   UTF-8 or contains a line break.
-    /// * Forwards [`Self::canonicalize`]'s return values on failure.
+    /// * [`LogsInputError::UnsupportedName`] if:
+    ///   * `container_path` isn't UTF-8 or contains a line break; or
+    ///   * the canonical mount-relative path isn't UTF-8.
+    ///
+    /// ## Forwarded from calls
+    ///
+    /// * [`Self::canonicalize`]'s errors.
+    /// * [`LogsInputPath::try_from`]'s errors, as [`LogsInputError::UnsupportedName`], if the
+    ///   canonical mount-relative path contains a line break.
     ///
     /// # Panics
     ///
@@ -274,16 +284,25 @@ impl LogsInputMountPoint {
     ///
     /// # Returns
     ///
-    /// The directory's entries on success, in no particular order, or an empty list if `path`
-    /// isn't a directory. Entries whose names aren't UTF-8 or contain a line break (`\n` or `\r`)
-    /// are omitted, since no logs-input path can address them.
+    /// The directory's entries on success, in no particular order, or an empty list if `path` isn't
+    /// a directory. Entries whose names aren't UTF-8 or contain a line break (`\n` or `\r`) are
+    /// omitted, since no logs-input path can address them.
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Returned directly
     ///
     /// * [`LogsInputError::Unresolvable`] if the directory's entries can't be read.
-    /// * Forwards [`Self::to_container_path`]'s return values on failure.
+    ///
+    /// ## Forwarded from calls
+    ///
+    /// * [`Self::to_container_path`]'s errors.
+    /// * [`std::fs::metadata`]'s errors, as [`LogsInputError::Unresolvable`], if the metadata of
+    ///   `path` can't be read.
+    /// * [`std::fs::read_dir`]'s errors, as [`LogsInputError::Unresolvable`], if the directory
+    ///   can't be opened.
+    /// * [`std::fs::DirEntry::file_type`]'s errors, as [`LogsInputError::Unresolvable`], if an
+    ///   entry's file type can't be read.
     pub fn list(&self, path: &LogsInputPath) -> Result<Vec<LogsInputEntry>, LogsInputError> {
         let container_path = self.to_container_path(path)?;
         let unresolvable = |source| LogsInputError::Unresolvable {
@@ -333,14 +352,18 @@ impl LogsInputMountPoint {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Returned directly
     ///
-    /// * [`LogsInputError::NotFound`] if `container_path` doesn't exist or has a component that is
-    ///   too long.
     /// * [`LogsInputError::OutsideMountPoint`] if `container_path` resolves to outside the mount
     ///   point.
-    /// * [`LogsInputError::Unresolvable`] if `container_path` can't be resolved for any other
-    ///   reason (e.g., a symlink loop or a permission error).
+    ///
+    /// ## Forwarded from calls
+    ///
+    /// * [`std::fs::canonicalize`]'s errors, which become:
+    ///   * [`LogsInputError::NotFound`] if `container_path` doesn't exist, has a non-directory
+    ///     where a directory is expected, or has a component that is too long.
+    ///   * [`LogsInputError::Unresolvable`] if `container_path` can't be resolved for any other
+    ///     reason (e.g., a symlink loop or a permission error).
     fn canonicalize(&self, container_path: &Path, path: &Path) -> Result<PathBuf, LogsInputError> {
         let canonical_path =
             std::fs::canonicalize(container_path).map_err(|source| match source.kind() {
@@ -398,9 +421,9 @@ pub enum LogsInputError {
 ///
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Forwarded from calls
 ///
-/// * Forwards [`LogsInputMountPoint::resolve`]'s return values on failure.
+/// * [`LogsInputMountPoint::resolve`]'s errors.
 pub fn default_mount_point() -> Result<&'static LogsInputMountPoint, LogsInputError> {
     static MOUNT_POINT: OnceLock<LogsInputMountPoint> = OnceLock::new();
 

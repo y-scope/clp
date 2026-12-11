@@ -10,8 +10,12 @@ the root `Cargo.toml`.
 
 ## Crates
 
+* [clp-db]: A client of the CLP database and the operations to access it.
+* [clp-db-macros]: The derive macros of the `clp-db` crate.
 * [clp-rust-utils]: Common utilities used by other Rust components in the CLP package.
 * [query-result-listener]: Receives the results that `clp-s` query tasks stream over TCP.
 
+[clp-db]: clp-db/README.md
+[clp-db-macros]: clp-db-macros/README.md
 [clp-rust-utils]: clp-rust-utils/README.md
 [query-result-listener]: query-result-listener/README.md

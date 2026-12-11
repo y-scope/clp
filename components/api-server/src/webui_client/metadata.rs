@@ -86,6 +86,25 @@ pub struct CompressionMetadata {
     pub clp_config: CompressionMetadataDisplayConfig,
 }
 
+impl TryFrom<CompressionMetadataRowProjection> for CompressionMetadata {
+    type Error = ClientError;
+
+    fn try_from(row: CompressionMetadataRowProjection) -> Result<Self, Self::Error> {
+        let clp_config = ZstdMsgpack::deserialize(&row.clp_config)?;
+        Ok(Self {
+            id: row.id,
+            status: row.status,
+            status_msg: row.status_msg,
+            start_time: row.start_time,
+            update_time: row.update_time,
+            duration: row.duration,
+            uncompressed_size: row.uncompressed_size,
+            compressed_size: row.compressed_size,
+            clp_config,
+        })
+    }
+}
+
 /// The display subset of a stored compression job config, as returned in
 /// [`CompressionMetadata::clp_config`].
 ///
@@ -167,9 +186,9 @@ impl WebuiClient {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * Forwards [`sqlx::query::QueryScalar::fetch_all`]'s return values on failure.
+    /// * [`sqlx::query::QueryScalar::fetch_all`]'s errors.
     pub async fn get_dataset_names(&self) -> Result<Vec<DatasetName>, ClientError> {
         if self.config.package.storage_engine == StorageEngine::Clp {
             return Ok(Vec::new());
@@ -193,13 +212,15 @@ impl WebuiClient {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * [`ClientError::DatasetNotFound`] if, for CLP-S, any of `datasets` doesn't exist. The first
-    ///   missing dataset in `datasets` is reported.
-    /// * Forwards [`sqlx::query::QueryAs::fetch_one`]'s return values on any other failure.
-    /// * Forwards [`sqlx::query::QueryScalar::fetch_all`]'s return values if looking up the missing
-    ///   dataset fails.
+    /// * [`sqlx::query::QueryAs::fetch_one`]'s errors, as [`ClientError`], which they become as
+    ///   follows:
+    ///   * [`ClientError::DatasetNotFound`] if, for CLP-S, any of `datasets` doesn't exist. The
+    ///     first missing dataset in `datasets` is reported.
+    ///   * [`ClientError::Sql`] with [`sqlx::query::QueryScalar::fetch_all`]'s error if looking up
+    ///     the missing dataset fails.
+    ///   * [`ClientError::Sql`] with the error itself on any other failure.
     pub async fn get_time_range(
         &self,
         datasets: &[DatasetName],
@@ -247,11 +268,11 @@ impl WebuiClient {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * Forwards [`Self::get_dataset_names`]'s return values on failure.
-    /// * Forwards [`sqlx::query::QueryAs::fetch_one`]'s return values on failure, including when
-    ///   the tables of a dataset that's being deleted no longer exist.
+    /// * [`Self::get_dataset_names`]'s errors.
+    /// * [`sqlx::query::QueryAs::fetch_one`]'s errors, including when the tables of a dataset
+    ///   that's being deleted no longer exist.
     pub async fn get_space_savings(&self) -> Result<SpaceSavings, ClientError> {
         let database = &self.config.database;
         let sql = match self.config.package.storage_engine {
@@ -297,11 +318,11 @@ impl WebuiClient {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * Forwards [`Self::get_dataset_names`]'s return values on failure.
-    /// * Forwards [`sqlx::query::QueryAs::fetch_one`]'s return values on failure, including when
-    ///   the tables of a dataset that's being deleted no longer exist.
+    /// * [`Self::get_dataset_names`]'s errors.
+    /// * [`sqlx::query::QueryAs::fetch_one`]'s errors, including when the tables of a dataset
+    ///   that's being deleted no longer exist.
     pub async fn get_ingestion_details(&self) -> Result<Option<IngestionDetails>, ClientError> {
         let database = &self.config.database;
         let sql = match self.config.package.storage_engine {
@@ -366,13 +387,15 @@ impl WebuiClient {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * [`ClientError::DatasetNotFound`] if, for CLP-S, any of `datasets` doesn't exist. The first
-    ///   missing dataset in `datasets` is reported.
-    /// * Forwards [`sqlx::query::QueryAs::fetch_optional`]'s return values on any other failure.
-    /// * Forwards [`sqlx::query::QueryScalar::fetch_all`]'s return values if looking up the missing
-    ///   dataset fails.
+    /// * [`sqlx::query::QueryAs::fetch_optional`]'s errors, as [`ClientError`], which they become
+    ///   as follows:
+    ///   * [`ClientError::DatasetNotFound`] if, for CLP-S, any of `datasets` doesn't exist. The
+    ///     first missing dataset in `datasets` is reported.
+    ///   * [`ClientError::Sql`] with [`sqlx::query::QueryScalar::fetch_all`]'s error if looking up
+    ///     the missing dataset fails.
+    ///   * [`ClientError::Sql`] with the error itself on any other failure.
     pub async fn get_query_speed(
         &self,
         datasets: &[DatasetName],
@@ -421,10 +444,11 @@ impl WebuiClient {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * [`ClientError::DatasetNotFound`] if the dataset's column metadata table doesn't exist.
-    /// * Forwards [`sqlx::query::QueryScalar::fetch_all`]'s return values on failure.
+    /// * [`sqlx::query::QueryScalar::fetch_all`]'s errors, which become:
+    ///   * [`ClientError::DatasetNotFound`] if the dataset's column metadata table doesn't exist.
+    ///   * [`ClientError::Sql`] on any other failure.
     pub async fn get_timestamp_column_names(
         &self,
         dataset: &DatasetName,
@@ -460,13 +484,16 @@ impl WebuiClient {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Returned directly
     ///
-    /// * [`ClientError::TaskJoin`] if the task decoding the rows panics.
-    /// * Forwards [`sqlx::query::QueryAs::fetch_all`]'s return values on failure.
-    /// * Forwards [`CompressionMetadata::try_from`]'s return values on failure, so the whole call
-    ///   fails if any of the jobs' stored configs can't be decoded into a
-    ///   [`CompressionMetadataDisplayConfig`].
+    /// * [`tokio::task::JoinError`] if the task decoding the rows panics, converted into
+    ///   [`ClientError::TaskJoin`].
+    ///
+    /// ## Forwarded from calls
+    ///
+    /// * [`sqlx::query::QueryAs::fetch_all`]'s errors.
+    /// * [`CompressionMetadata::try_from`]'s errors, so the whole call fails if any of the jobs'
+    ///   stored configs can't be decoded into a [`CompressionMetadataDisplayConfig`].
     pub async fn get_compression_metadata(&self) -> Result<Vec<CompressionMetadata>, ClientError> {
         const QUERY_LIMIT: i64 = 1000;
 
@@ -625,25 +652,6 @@ struct CompressionMetadataRowProjection {
     uncompressed_size: i64,
     compressed_size: i64,
     clp_config: Vec<u8>,
-}
-
-impl TryFrom<CompressionMetadataRowProjection> for CompressionMetadata {
-    type Error = ClientError;
-
-    fn try_from(row: CompressionMetadataRowProjection) -> Result<Self, Self::Error> {
-        let clp_config = ZstdMsgpack::deserialize(&row.clp_config)?;
-        Ok(Self {
-            id: row.id,
-            status: row.status,
-            status_msg: row.status_msg,
-            start_time: row.start_time,
-            update_time: row.update_time,
-            duration: row.duration,
-            uncompressed_size: row.uncompressed_size,
-            compressed_size: row.compressed_size,
-            clp_config,
-        })
-    }
 }
 
 #[cfg(test)]

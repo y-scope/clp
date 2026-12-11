@@ -3,33 +3,31 @@
 use const_format::formatcp;
 
 use crate::job_config::Cancellability;
+use crate::job_config::JobConfig;
 use crate::job_config::QUERY_JOBS_TABLE_NAME;
-use crate::job_config::QueryJobConfig;
 use crate::job_config::QueryJobStatus;
-use crate::job_config::QueryJobType;
 
-/// Submits a query job by inserting it into the CLP DB's query jobs table.
+/// Submits a job by inserting its configuration into the CLP DB's query jobs table.
 ///
 /// # Returns
 ///
-/// The ID of the submitted query job on success.
+/// The ID of the submitted job on success.
 ///
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Forwarded from calls
 ///
-/// * Forwards [`rmp_serde::to_vec_named`]'s return values on failure.
-/// * Forwards [`sqlx::query::Query::execute`]'s return values on failure.
+/// * [`rmp_serde::to_vec_named`]'s errors.
+/// * [`sqlx::query::Query::execute`]'s errors.
 pub async fn submit(
     db_pool: &sqlx::MySqlPool,
-    query_job_config: &QueryJobConfig,
+    job_config: &JobConfig,
 ) -> Result<u64, crate::Error> {
     const QUERY: &str =
-        formatcp!("INSERT INTO `{QUERY_JOBS_TABLE_NAME}` (`job_config`, `type`) VALUES (?, ?)");
+        formatcp!("INSERT INTO `{QUERY_JOBS_TABLE_NAME}` (`job_config`) VALUES (?)");
 
     let query_result = sqlx::query(QUERY)
-        .bind(rmp_serde::to_vec_named(query_job_config)?)
-        .bind(QueryJobType::SearchOrAggregation)
+        .bind(rmp_serde::to_vec_named(job_config)?)
         .execute(db_pool)
         .await?;
 
@@ -40,17 +38,17 @@ pub async fn submit(
 ///
 /// # Returns
 ///
-/// The query job's cancellability before the request on success, or `None` if the query job
-/// doesn't exist. The query job is marked only if it was [`Cancellability::Cancellable`].
+/// The query job's cancellability before the request on success, or `None` if the query job doesn't
+/// exist. The query job is marked only if it was [`Cancellability::Cancellable`].
 ///
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Forwarded from calls
 ///
-/// * Forwards [`sqlx::Pool::begin`]'s return values on failure.
-/// * Forwards [`sqlx::query::QueryScalar::fetch_optional`]'s return values on failure.
-/// * Forwards [`sqlx::query::Query::execute`]'s return values on failure.
-/// * Forwards [`sqlx::Transaction::commit`]'s return values on failure.
+/// * [`sqlx::Pool::begin`]'s errors.
+/// * [`sqlx::query::QueryScalar::fetch_optional`]'s errors.
+/// * [`sqlx::query::Query::execute`]'s errors.
+/// * [`sqlx::Transaction::commit`]'s errors.
 pub async fn request_cancellation(
     db_pool: &sqlx::MySqlPool,
     query_job_id: u64,
@@ -89,9 +87,9 @@ pub async fn request_cancellation(
 ///
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Forwarded from calls
 ///
-/// * Forwards [`sqlx::query::QueryScalar::fetch_optional`]'s return values on failure.
+/// * [`sqlx::query::QueryScalar::fetch_optional`]'s errors.
 pub async fn get_status(
     db_pool: &sqlx::MySqlPool,
     query_job_id: u64,

@@ -466,6 +466,7 @@ tasks:
             - "clp_s/search/QueryRunner.hpp"
             - "clp_s/search/SchemaMatch.cpp"
             - "clp_s/search/SchemaMatch.hpp"
+            - "clp_s/search/string_storage_utils.hpp"
             - "clp_s/search/sql/generated/*"
             - "clp_s/search/sql/sql.cpp"
             - "clp_s/SingleFileArchiveDefs.hpp"
@@ -769,6 +770,7 @@ tasks:
     cmds:
       - task: "check-rust-format"
       - task: "check-rust-static"
+      - task: "check-rust-yscope-linter"
 
   fix-rust:
     cmds:
@@ -800,6 +802,13 @@ tasks:
       - task: "cargo-workspace-clippy"
         vars:
           CARGO_CLIPPY_FLAGS: "--fix --allow-dirty --allow-staged"
+
+  check-rust-yscope-linter:
+    dir: "{{.ROOT_DIR}}"
+    deps: [":toolchains:rust"]
+    cmd: |-
+      . "{{.G_RUST_TOOLCHAIN_ENV_FILE}}"
+      cargo yscope-linter --workspace
 
   rust-lint-configs:
     internal: true

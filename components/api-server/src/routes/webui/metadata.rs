@@ -260,6 +260,7 @@ async fn compression_metadata(
 ///
 /// # Type Parameters
 ///
+/// * `'de` - The lifetime of the input data that the deserializer borrows from.
 /// * `DeserializerType` - The type of the deserializer to read the list from.
 ///
 /// # Returns
@@ -268,10 +269,11 @@ async fn compression_metadata(
 ///
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Forwarded from calls
 ///
-/// * [`serde::de::Error::custom`] if any name isn't a valid dataset name.
-/// * Forwards [`String::deserialize`]'s return values on failure.
+/// * [`String::deserialize`]'s errors.
+/// * [`str::parse`]'s errors, as [`DeserializerType::Error`](Deserializer::Error), if any name
+///   isn't a valid dataset name.
 fn deserialize_datasets<'de, DeserializerType: Deserializer<'de>>(
     deserializer: DeserializerType,
 ) -> Result<Vec<DatasetName>, DeserializerType::Error> {

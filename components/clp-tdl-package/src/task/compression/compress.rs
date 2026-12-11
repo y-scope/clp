@@ -26,12 +26,13 @@ use clp_rust_utils::task_io::compression::ClpSCompressionOption;
 use clp_rust_utils::task_io::compression::CompressionTaskOutput;
 use clp_rust_utils::task_io::compression::FsInputSource;
 use clp_rust_utils::task_io::compression::S3InputSource;
-use clp_rust_utils::types::ArchiveId;
+use clp_rust_utils::types::ArchiveUuid;
 use clp_rust_utils::types::non_empty_string::ExpectedNonEmpty;
 use non_empty_string::NonEmptyString;
 
 use crate::common::clp_home;
 use crate::common::runtime;
+use crate::task::utils::TmpFileDeleter;
 use crate::task::utils::build_s3_client;
 use crate::task::utils::clp_binary_path;
 use crate::task::utils::s3_credential_env;
@@ -47,10 +48,14 @@ pub(super) trait Source {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Returned directly
     ///
-    /// * [`anyhow::Error`] if the source has no inputs, entries are invalid or cannot be read, or
-    ///   S3 credentials cannot be resolved.
+    /// * [`anyhow::Error`] if:
+    ///   * the source has no inputs;
+    ///   * entries are invalid or cannot be read;
+    ///   * the logs-input mount point cannot be resolved;
+    ///   * the S3 endpoint URL is not supported; or
+    ///   * S3 credentials cannot be resolved.
     fn prepare(self) -> anyhow::Result<PreparedSource>;
 }
 
@@ -63,11 +68,14 @@ pub(super) struct PreparedSource {
 impl Source for S3InputSource {
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Returned directly
     ///
     /// * [`anyhow::Error`] if the source has no object keys.
-    /// * Forwards [`build_s3_logs_list`]'s return values on failure.
-    /// * Forwards [`s3_credential_env`]'s return values on failure.
+    ///
+    /// ## Forwarded from calls
+    ///
+    /// * [`build_s3_logs_list`]'s errors.
+    /// * [`s3_credential_env`]'s errors.
     fn prepare(self) -> anyhow::Result<PreparedSource> {
         if self.object_keys.is_empty() {
             anyhow::bail!("compression source must contain at least one input");
@@ -88,11 +96,14 @@ impl Source for S3InputSource {
 impl Source for FsInputSource {
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Returned directly
     ///
     /// * [`anyhow::Error`] if the source has no file paths.
-    /// * Forwards [`LogsInputMountPoint::resolve`]'s return values on failure.
-    /// * Forwards [`build_fs_logs_list`]'s return values on failure.
+    ///
+    /// ## Forwarded from calls
+    ///
+    /// * [`LogsInputMountPoint::resolve`]'s errors.
+    /// * [`build_fs_logs_list`]'s errors.
     fn prepare(self) -> anyhow::Result<PreparedSource> {
         if self.file_paths.is_empty() {
             anyhow::bail!("compression source must contain at least one input");
@@ -107,8 +118,8 @@ impl Source for FsInputSource {
     }
 }
 
-/// Compresses the given inputs into archives, publishes them, and returns their metadata
-/// for the commit task.
+/// Compresses the given inputs into archives, publishes them, and returns their metadata for the
+/// commit task.
 ///
 /// # Type Parameters
 ///
@@ -120,15 +131,18 @@ impl Source for FsInputSource {
 ///
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Returned directly
 ///
 /// * [`anyhow::Error`] if the configured storage engine is not CLP-S.
-/// * Forwards [`Source::prepare`]'s return values on failure.
-/// * Forwards [`InputList::new`]'s return values on failure.
-/// * Forwards [`std::fs::create_dir_all`]'s return values on failure.
-/// * Forwards [`std::fs::create_dir`]'s return values on failure.
-/// * Forwards [`ClpSInput::new`]'s return values on failure.
-/// * Forwards [`run_compression`]'s return values on failure.
+///
+/// ## Forwarded from calls
+///
+/// * [`Source::prepare`]'s errors.
+/// * [`InputList::new`]'s errors.
+/// * [`std::fs::create_dir_all`]'s errors.
+/// * [`std::fs::create_dir`]'s errors.
+/// * [`ClpSInput::new`]'s errors.
+/// * [`run_compression`]'s errors.
 pub(super) fn compress<SourceType: Source>(
     ctx: &spider_tdl::TaskContext,
     config: &SpiderTaskExecutorConfig,
@@ -143,12 +157,14 @@ pub(super) fn compress<SourceType: Source>(
     let clp_home = clp_home();
     let list_path = config.abs_tmp_directory(clp_home).join(format!(
         "compression-{}-{}-{}-log-paths.txt",
-        ctx.job_id, ctx.task_id, ctx.task_instance_id,
+        ctx.job_id(),
+        ctx.task_id(),
+        ctx.task_instance_id(),
     ));
     tracing::info!(
-        job_id = % ctx.job_id,
-        task_id = % ctx.task_id,
-        task_instance_id = ctx.task_instance_id,
+        job_id = % ctx.job_id(),
+        task_id = % ctx.task_id(),
+        task_instance_id = ctx.task_instance_id(),
         list_path = % list_path.display(),
         "CLP compression task started."
     );
@@ -161,9 +177,9 @@ pub(super) fn compress<SourceType: Source>(
         .join(dataset.as_str());
     let archive_dir = dataset_dir.join(format!(
         ".compression-{}-{}-{}-{}",
-        ctx.job_id,
-        ctx.task_id,
-        ctx.task_instance_id,
+        ctx.job_id(),
+        ctx.task_id(),
+        ctx.task_instance_id(),
         uuid::Uuid::new_v4(),
     ));
     std::fs::create_dir_all(&dataset_dir).with_context(|| {
@@ -217,9 +233,9 @@ pub(super) fn compress<SourceType: Source>(
     )?;
 
     tracing::info!(
-        job_id = % ctx.job_id,
-        task_id = % ctx.task_id,
-        task_instance_id = % ctx.task_instance_id,
+        job_id = % ctx.job_id(),
+        task_id = % ctx.task_id(),
+        task_instance_id = % ctx.task_instance_id(),
         "CLP compression task completed successfully.",
     );
     Ok(CompressionTaskOutput { dataset, archives })
@@ -262,9 +278,9 @@ impl InputList {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * Forwards [`std::fs::write`]'s return values on failure.
+    /// * [`std::fs::write`]'s errors.
     fn new(
         path: PathBuf,
         prepared_source: PreparedSource,
@@ -307,10 +323,10 @@ impl ClpSInput {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * Forwards [`std::fs::create_dir`]'s return values on failure.
-    /// * Forwards [`run_log_converter`]'s return values on failure.
+    /// * [`std::fs::create_dir`]'s errors.
+    /// * [`run_log_converter`]'s errors.
     fn new(
         ctx: &spider_tdl::TaskContext,
         clp_home: &Path,
@@ -325,7 +341,9 @@ impl ClpSInput {
 
         let converted_dir = config.abs_tmp_directory(clp_home).join(format!(
             "compression-{}-{}-{}-converted",
-            ctx.job_id, ctx.task_id, ctx.task_instance_id,
+            ctx.job_id(),
+            ctx.task_id(),
+            ctx.task_instance_id(),
         ));
         std::fs::create_dir(&converted_dir)
             .with_context(|| {
@@ -345,46 +363,6 @@ impl ClpSInput {
         let log_converter_bin = clp_binary_path(clp_home, "log-converter");
         run_log_converter(&log_converter_bin, &converted_dir, &input_list)?;
         Ok(Self::Directory(converted_dir))
-    }
-}
-
-/// Attempts to remove registered temporary paths on drop, logging cleanup failures.
-struct TmpFileDeleter {
-    paths: Vec<PathBuf>,
-}
-
-impl TmpFileDeleter {
-    /// Factory function.
-    ///
-    /// # Returns
-    ///
-    /// An empty [`TmpFileDeleter`].
-    const fn new() -> Self {
-        Self { paths: Vec::new() }
-    }
-
-    /// Registers `path` for deletion when this deleter is dropped.
-    fn add(&mut self, path: PathBuf) {
-        self.paths.push(path);
-    }
-}
-
-impl Drop for TmpFileDeleter {
-    fn drop(&mut self) {
-        for path in &self.paths {
-            let result = if path.is_dir() {
-                std::fs::remove_dir_all(path)
-            } else {
-                std::fs::remove_file(path)
-            };
-            if let Err(e) = result {
-                tracing::warn!(
-                    error = % e,
-                    path = % path.display(),
-                    "Failed to delete tmp path."
-                );
-            }
-        }
     }
 }
 
@@ -409,39 +387,46 @@ impl Destination {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * [`tokio::task::JoinError`] if the indexing task panics or is cancelled.
-    /// * Forwards [`run_indexer`]'s return values on failure.
-    /// * Forwards [`tokio::fs::rename`]'s return values on failure.
-    /// * Forwards [`upload_file_to_s3`]'s return values on failure.
+    /// * [`tokio::fs::rename`]'s errors.
+    ///
+    /// ## Forwarded from values
+    ///
+    /// * `indexing_task`'s join error, a [`tokio::task::JoinError`], if the indexing task panics or
+    ///   is cancelled.
+    /// * `indexing_task`'s errors, which are those of [`run_indexer`].
+    /// * The S3 upload's errors, which are those of [`upload_file_to_s3`].
     async fn finish(
         self,
         local_path: &Path,
-        archive_id: ArchiveId,
+        archive_uuid: ArchiveUuid,
         dataset: &DatasetName,
         indexing_task: tokio::task::JoinHandle<anyhow::Result<()>>,
     ) -> anyhow::Result<()> {
         match self {
             Self::Fs { directory } => {
+                // yscope-linter: allow(errors-doc-opaque): `indexing_task`'s join error and errors
                 indexing_task
                     .await
                     .context("failed to join indexing task")??;
-                tokio::fs::rename(local_path, directory.join(archive_id.to_string()))
+                tokio::fs::rename(local_path, directory.join(archive_uuid.to_string()))
                     .await
-                    .with_context(|| format!("failed to publish archive {archive_id}"))?;
+                    .with_context(|| format!("failed to publish archive {archive_uuid}"))?;
             }
             Self::S3 {
                 client,
                 bucket,
                 archive_output,
             } => {
-                let key = archive_output.dataset_archive_object_key(dataset, &archive_id);
+                let key = archive_output.dataset_archive_object_key(dataset, &archive_uuid);
                 let (publication_result, indexing_result) = tokio::join!(
                     upload_file_to_s3(&client, &bucket, key.as_str(), local_path),
                     indexing_task
                 );
+                // yscope-linter: allow(errors-doc-opaque): the S3 upload's errors
                 publication_result?;
+                // yscope-linter: allow(errors-doc-opaque): `indexing_task`'s join error and errors
                 indexing_result.context("failed to join indexing task")??;
             }
         }
@@ -463,21 +448,21 @@ impl ArchiveFinisher {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * Forwards [`Destination::finish`]'s return values on failure.
-    async fn finish(self, local_path: PathBuf, archive_id: ArchiveId) -> anyhow::Result<()> {
+    /// * [`Destination::finish`]'s errors.
+    async fn finish(self, local_path: PathBuf, archive_uuid: ArchiveUuid) -> anyhow::Result<()> {
         let index_path = local_path.clone();
         let dataset = self.dataset.clone();
         let indexing_task = tokio::task::spawn_blocking(move || {
             run_indexer(&self.indexer_bin, &self.database, &dataset, &index_path)
         });
         self.destination
-            .finish(&local_path, archive_id, &self.dataset, indexing_task)
+            .finish(&local_path, archive_uuid, &self.dataset, indexing_task)
             .await
             .inspect_err(|e| {
                 tracing::error!(
-                    archive_id = % archive_id,
+                    archive_uuid = % archive_uuid,
                     local_path = % local_path.display(),
                     error = ? e,
                     "Failed to finish archive."
@@ -494,12 +479,20 @@ impl ArchiveFinisher {
 ///
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Forwarded from calls
 ///
-/// * Forwards [`tokio::task::JoinSet::join_next`]'s task-join errors on failure.
-/// * Forwards [`ArchiveFinisher::finish`]'s return values on failure.
-/// * Forwards [`run_clp_s`]'s return values on failure.
-/// * Forwards [`drain_finishers`]'s collected error, if any.
+/// * [`run_clp_s`]'s errors.
+///
+/// ## Forwarded from values
+///
+/// * The join error of the next archive finisher to complete, which
+///   [`tokio::task::JoinSet::join_next`] waits for when the finisher set is full, if that finisher
+///   panics or is cancelled.
+/// * That finisher's errors, which are those of [`ArchiveFinisher::finish`].
+/// * The first error that [`drain_finishers`] collects from the remaining finishers, if
+///   [`run_clp_s`] succeeds.
+///
+/// The first two leave only through [`run_clp_s`]'s error, as `on_archive`'s errors.
 ///
 /// # Panics
 ///
@@ -517,6 +510,7 @@ fn run_compression(
     let mut finishers = tokio::task::JoinSet::new();
     let archive_callback = |archive: ArchiveMetadata| {
         if finishers.len() >= MAX_FINISHERS {
+            // yscope-linter: allow(errors-doc-opaque): the joined finisher's join error and errors
             runtime
                 .block_on(finishers.join_next())
                 .expect("a full finisher set must contain a task")
@@ -525,7 +519,7 @@ fn run_compression(
         finishers.spawn_on(
             finisher
                 .clone()
-                .finish(archive_dir.join(archive.id.to_string()), archive.id),
+                .finish(archive_dir.join(archive.uuid.to_string()), archive.uuid),
             runtime,
         );
         archives.push(archive);
@@ -541,6 +535,7 @@ fn run_compression(
     let finish_error = drain_finishers(runtime, finishers);
     clp_s_result?;
     if let Some(error) = finish_error {
+        // yscope-linter: allow(errors-doc-opaque): the first error `drain_finishers` collects
         return Err(error);
     }
     Ok(archives)
@@ -554,10 +549,11 @@ fn run_compression(
 ///
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Forwarded from calls
 ///
-/// * [`anyhow::Error`] if an object key in `input_source` is empty.
-/// * Forwards [`generate_s3_url`]'s return values on failure.
+/// * [`NonEmptyString::try_from`]'s errors, replaced by a new error, if an object key in
+///   `input_source` is empty.
+/// * [`generate_s3_url`]'s errors.
 fn build_s3_logs_list(input_source: &S3InputSource) -> anyhow::Result<String> {
     let endpoint = input_source
         .endpoint_url
@@ -591,10 +587,13 @@ fn build_s3_logs_list(input_source: &S3InputSource) -> anyhow::Result<String> {
 ///
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Returned directly
 ///
 /// * [`anyhow::Error`] if a file entry is not a regular file.
-/// * Forwards [`LogsInputMountPoint::to_container_path`]'s return values on failure.
+///
+/// ## Forwarded from calls
+///
+/// * [`LogsInputMountPoint::to_container_path`]'s errors.
 fn build_fs_logs_list(
     source: &FsInputSource,
     mount_point: &LogsInputMountPoint,
@@ -688,19 +687,25 @@ fn build_clp_s_args(
 
 /// Runs clp-s, invoking `on_archive` for each archive it reports on stdout.
 ///
-/// Attempts to stop and reap the process after a stdout or callback failure. Cleanup failures
-/// are logged without replacing the original error.
+/// Attempts to stop and reap the process after a stdout or callback failure. Cleanup failures are
+/// logged without replacing the original error.
 ///
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Returned directly
 ///
 /// * [`anyhow::Error`] if clp-s exits with a non-zero status.
-/// * Forwards [`std::io::Lines::next`]'s line-reading errors on failure.
-/// * Forwards `on_archive`'s return values on failure.
-/// * Forwards [`Command::spawn`]'s return values on failure.
-/// * Forwards [`parse_archive_stats`]'s return values on failure.
-/// * Forwards [`std::process::Child::wait`]'s return values on failure.
+///
+/// ## Forwarded from calls
+///
+/// * `on_archive`'s errors.
+/// * [`Command::spawn`]'s errors.
+/// * [`parse_archive_stats`]'s errors.
+/// * [`std::process::Child::wait`]'s errors.
+///
+/// ## Forwarded from values
+///
+/// * The line-reading errors of [`std::io::Lines::next`] on clp-s's stdout.
 ///
 /// # Panics
 ///
@@ -748,6 +753,7 @@ fn run_clp_s(
                     stderr = % stderr,
                     "Failed to read a line from clp-s stdout."
                 );
+                // yscope-linter: allow(errors-doc-opaque): `e` is a line-reading error of stdout
                 return Err(e.context("clp-s output processing failed"));
             }
         };
@@ -825,9 +831,9 @@ fn kill_clp_s_and_read_stderr(
 ///
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Forwarded from calls
 ///
-/// * Forwards [`serde_json::from_str`]'s return values on failure.
+/// * [`serde_json::from_str`]'s errors.
 fn parse_archive_stats(line: &str) -> anyhow::Result<ArchiveMetadata> {
     serde_json::from_str(line)
         .with_context(|| format!("failed to parse clp-s archive stats: {line}"))
@@ -856,11 +862,14 @@ fn build_log_converter_args(output_dir: &Path, input_list: &InputList) -> Vec<Os
 ///
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Returned directly
 ///
 /// * [`anyhow::Error`] if log-converter exits with a non-zero status.
-/// * Forwards [`Command::spawn`]'s return values on failure.
-/// * Forwards [`std::process::Child::wait`]'s return values on failure.
+///
+/// ## Forwarded from calls
+///
+/// * [`Command::spawn`]'s errors.
+/// * [`std::process::Child::wait`]'s errors.
 ///
 /// # Panics
 ///
@@ -956,10 +965,13 @@ fn build_indexer_args(
 ///
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Returned directly
 ///
 /// * [`anyhow::Error`] if the indexer exits with a non-zero status.
-/// * Forwards [`Command::status`]'s return values on failure.
+///
+/// ## Forwarded from calls
+///
+/// * [`Command::status`]'s errors.
 fn run_indexer(
     indexer_bin: &Path,
     database: &Database,
@@ -1007,9 +1019,7 @@ mod tests {
     use clp_rust_utils::types::non_empty_string::ExpectedNonEmpty;
     use non_empty_string::NonEmptyString;
     use spider_core::types::id::JobId;
-    use spider_core::types::id::ResourceGroupId;
-    use spider_core::types::id::TaskId;
-    use spider_tdl::TaskContext;
+    use spider_tdl::TaskContextBuilder;
 
     use super::ClpSInput;
     use super::Destination;
@@ -1086,24 +1096,6 @@ mod tests {
         }
     }
 
-    /// # Returns
-    ///
-    /// A task context without graph outputs.
-    ///
-    /// # Panics
-    ///
-    /// Panics if [`TaskContext::new`] rejects the context.
-    fn task_context() -> TaskContext {
-        TaskContext::new(
-            JobId::random(),
-            TaskId::Index(0),
-            1,
-            ResourceGroupId::random(),
-            None,
-        )
-        .expect("a non-commit task context without graph outputs is valid")
-    }
-
     #[test]
     fn s3_empty_manifest_is_rejected() {
         let source = S3InputSource {
@@ -1113,8 +1105,11 @@ mod tests {
             aws_authentication: AwsAuthentication::Default,
             object_keys: vec![],
         };
+        let (task_context, _child_job_submission_handle) = TaskContextBuilder::index(0)
+            .build()
+            .expect("a task context without graph outputs should be built");
         let error = compress(
-            &task_context(),
+            &task_context,
             &FsFixture::config(),
             &BASE_OPTION,
             DatasetName::default(),
@@ -1156,8 +1151,11 @@ mod tests {
             std::fs::read_to_string(&list_path).expect("input list should be readable"),
             "http://localhost:4566/logs/input.json\n"
         );
+        let (task_context, _child_job_submission_handle) = TaskContextBuilder::index(0)
+            .build()
+            .expect("a task context without graph outputs should be built");
         let clp_s_input = ClpSInput::new(
-            &task_context(),
+            &task_context,
             &fixture.root,
             &config,
             &BASE_OPTION,
@@ -1324,8 +1322,11 @@ mod tests {
             std::fs::read_to_string(&list_path).expect("input list should be readable"),
             format!("{}\n", file.display())
         );
+        let (task_context, _child_job_submission_handle) = TaskContextBuilder::index(0)
+            .build()
+            .expect("a task context without graph outputs should be built");
         let clp_s_input = ClpSInput::new(
-            &task_context(),
+            &task_context,
             &fixture.root,
             &config,
             &BASE_OPTION,
@@ -1364,8 +1365,11 @@ mod tests {
     #[test]
     fn fs_empty_manifest_is_rejected() {
         let source = FsInputSource { file_paths: vec![] };
+        let (task_context, _child_job_submission_handle) = TaskContextBuilder::index(0)
+            .build()
+            .expect("a task context without graph outputs should be built");
         let error = compress(
-            &task_context(),
+            &task_context,
             &FsFixture::config(),
             &BASE_OPTION,
             DatasetName::default(),
@@ -1468,8 +1472,11 @@ mod tests {
             },
             ..SpiderTaskExecutorConfig::default()
         };
+        let (task_context, _child_job_submission_handle) = TaskContextBuilder::index(0)
+            .build()
+            .expect("a task context without graph outputs should be built");
         let error = compress(
-            &task_context(),
+            &task_context,
             &config,
             &BASE_OPTION,
             DatasetName::default(),
@@ -1515,10 +1522,11 @@ mod tests {
         let fixture = FsFixture::new();
         let staging = fixture.root.join("staging");
         std::fs::create_dir(&staging).expect("archive staging should be created");
-        let archive_id: clp_rust_utils::types::ArchiveId = "d545842b-f959-4f2f-9c12-206b107c6713"
-            .parse()
-            .expect("test archive id should be valid");
-        let staged_archive = staging.join(archive_id.to_string());
+        let archive_uuid: clp_rust_utils::types::ArchiveUuid =
+            "d545842b-f959-4f2f-9c12-206b107c6713"
+                .parse()
+                .expect("test archive UUID should be valid");
+        let staged_archive = staging.join(archive_uuid.to_string());
         std::fs::write(&staged_archive, b"archive contents")
             .expect("test archive should be written");
         std::fs::write(staging.join("unfinished"), b"partial archive")
@@ -1530,7 +1538,7 @@ mod tests {
                 directory: fixture.root.clone(),
             },
             &staged_archive,
-            archive_id,
+            archive_uuid,
             &DatasetName::default(),
             tokio::spawn(async { Ok(()) }),
         )
@@ -1539,7 +1547,7 @@ mod tests {
         drop(cleanup);
         assert!(!staging.exists());
         assert_eq!(
-            std::fs::read(fixture.root.join(archive_id.to_string()))
+            std::fs::read(fixture.root.join(archive_uuid.to_string()))
                 .expect("published archive should survive scratch cleanup"),
             b"archive contents",
         );
@@ -1551,10 +1559,11 @@ mod tests {
         let fixture = FsFixture::new();
         let staging = fixture.root.join("staging");
         std::fs::create_dir(&staging).expect("archive staging should be created");
-        let archive_id: clp_rust_utils::types::ArchiveId = "d545842b-f959-4f2f-9c12-206b107c6713"
-            .parse()
-            .expect("test archive id should be valid");
-        let staged_archive = staging.join(archive_id.to_string());
+        let archive_uuid: clp_rust_utils::types::ArchiveUuid =
+            "d545842b-f959-4f2f-9c12-206b107c6713"
+                .parse()
+                .expect("test archive UUID should be valid");
+        let staged_archive = staging.join(archive_uuid.to_string());
         std::fs::write(&staged_archive, b"archive contents")
             .expect("test archive should be written");
         let error = super::ArchiveFinisher {
@@ -1565,12 +1574,12 @@ mod tests {
             database: super::Database::default(),
             dataset: DatasetName::default(),
         }
-        .finish(staged_archive.clone(), archive_id)
+        .finish(staged_archive.clone(), archive_uuid)
         .await
         .expect_err("failed indexing must prevent filesystem publication");
         assert!(error.to_string().contains("indexer exited with"));
         assert!(staged_archive.is_file());
-        assert!(!fixture.root.join(archive_id.to_string()).exists());
+        assert!(!fixture.root.join(archive_uuid.to_string()).exists());
     }
 
     #[test]

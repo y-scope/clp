@@ -740,8 +740,23 @@ class GarbageCollector(BaseModel):
 
 
 class QueryJobPollingConfig(BaseModel):
-    initial_backoff_ms: int = Field(default=100, alias="initial_backoff")
-    max_backoff_ms: int = Field(default=5000, alias="max_backoff")
+    model_config = ConfigDict(extra="forbid")
+
+    initial_backoff_ms: int = 16
+    max_backoff_ms: int = 256
+
+
+class QueryResultListener(BaseModel):
+    """The API server's listener that receives the results query tasks stream back to it."""
+
+    DEFAULT_PORT: ClassVar[int] = 3003
+
+    port: Port = DEFAULT_PORT
+    handshake_timeout_secs: PositiveInt = 10
+
+    def transform_for_container(self) -> None:
+        """Listens on the default port."""
+        self.port = self.DEFAULT_PORT
 
 
 class ApiServer(BaseModel):
@@ -751,10 +766,12 @@ class ApiServer(BaseModel):
     port: Port = DEFAULT_PORT
     query_job_polling: QueryJobPollingConfig = QueryJobPollingConfig()
     stream_file_extraction_timeout_secs: PositiveInt = 270
+    query_result_listener: QueryResultListener = QueryResultListener()
 
     def transform_for_container(self):
         self.host = API_SERVER_COMPONENT_NAME
         self.port = self.DEFAULT_PORT
+        self.query_result_listener.transform_for_container()
 
 
 class LogIngestor(BaseModel):
@@ -763,16 +780,11 @@ class LogIngestor(BaseModel):
     host: DomainStr = "localhost"
     port: Port = DEFAULT_PORT
     logging_level: LoggingLevelRust = "INFO"
+    database_connection_pool_size: PositiveInt = 10
 
     def transform_for_container(self) -> None:
         self.host = LOG_INGESTOR_COMPONENT_NAME
         self.port = self.DEFAULT_PORT
-
-
-class SpiderInboundQueue(BaseModel):
-    cleanup_capacity: PositiveInt | None = None
-    commit_capacity: PositiveInt | None = None
-    task_capacity: PositiveInt | None = None
 
 
 class SpiderJobCacheGc(BaseModel):
@@ -789,7 +801,6 @@ class SpiderTaskInstancePool(BaseModel):
 class SpiderStorage(BaseModel):
     log_level: LoggingLevelRust | None = None
     db_max_connections: PositiveInt | None = None
-    inbound_queue: SpiderInboundQueue = SpiderInboundQueue()
     job_cache_gc: SpiderJobCacheGc = SpiderJobCacheGc()
     task_instance_pool: SpiderTaskInstancePool = SpiderTaskInstancePool()
 

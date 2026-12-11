@@ -24,13 +24,17 @@ pub trait Source {
 
     /// Checks an entry and extracts its path and size for partitioning.
     ///
+    /// # Parameters
+    ///
+    /// * `entry` - The discovered file or S3 object to check.
+    ///
     /// # Returns
     ///
     /// The entry's path or object key and its size in bytes on success.
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Returned directly
     ///
     /// * [`Error::S3BucketMismatch`] if an S3 object's bucket differs from the configured bucket.
     /// * [`Error::S3KeyPrefixMismatch`] if an S3 object's key lacks the configured prefix.
@@ -58,8 +62,7 @@ pub struct InputMetadata<PathType: AsRef<str>> {
     pub size: u64,
 }
 
-/// Groups files or S3 objects into task manifests by estimated uncompressed size and entry
-/// count.
+/// Groups files or S3 objects into task manifests by estimated uncompressed size and entry count.
 ///
 /// # Type Parameters
 ///
@@ -93,9 +96,9 @@ impl<SourceType: Source> CompressionInputBuilder<SourceType> {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * Forwards [`Source::prepare_entry`]'s return values on failure.
+    /// * [`Source::prepare_entry`]'s errors.
     pub fn add(&mut self, entry: SourceType::Entry) -> Result<(), Error> {
         let input = self.source.prepare_entry(entry)?;
         let file = FileMetadata::new(input.path, input.size);
@@ -130,8 +133,8 @@ impl<SourceType: Source> CompressionInputBuilder<SourceType> {
 
     /// Partitions buffered objects into target-sized partitions for compression tasks.
     ///
-    /// When `flush_buffer` is false, objects that cannot fill another target-sized partition
-    /// remain buffered. Otherwise, the final partial partition is also emitted.
+    /// When `flush_buffer` is false, objects that cannot fill another target-sized partition remain
+    /// buffered. Otherwise, the final partial partition is also emitted.
     fn partition(&mut self, flush_buffer: bool) {
         if self.buffer.is_empty() {
             return;

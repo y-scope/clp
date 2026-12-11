@@ -136,9 +136,11 @@ clpConfig:
     serviceType: "ClusterIP"  # "NodePort", "ClusterIP", or "LoadBalancer"
     port: 30301  # Specifies the service's nodePort. Ignored unless serviceType is "NodePort".
     query_job_polling:
-      initial_backoff_ms: 100
-      max_backoff_ms: 5000
+      initial_backoff_ms: 16
+      max_backoff_ms: 256
     stream_file_extraction_timeout_secs: 270
+    query_result_listener:
+      handshake_timeout_secs: 10
 
   database:
     type: "mariadb"  # "mariadb" or "mysql"
@@ -230,6 +232,7 @@ clpConfig:
     serviceType: "ClusterIP"  # "NodePort", "ClusterIP", or "LoadBalancer"
     port: 30302  # Specifies the service's nodePort. Ignored unless serviceType is "NodePort".
     logging_level: "INFO"
+    database_connection_pool_size: 10
 
   # Where archives should be output to
   archive_output:
@@ -304,9 +307,9 @@ spider:
   image:
     # Temporary pin: upcoming Spider `main` changes may break, and its next release is a while away.
     scheduler:
-      tag: "sha-278d06f"
+      tag: "sha-5aa05b1"
     storage:
-      tag: "sha-278d06f"
+      tag: "sha-5aa05b1"
     worker:
       repository: "ghcr.io/y-scope/clp/clp-spider-worker"
       tag: "main"

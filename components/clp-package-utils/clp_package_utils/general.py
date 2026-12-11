@@ -56,7 +56,6 @@ from strenum import KebabCaseStrEnum
 
 # CONSTANTS
 EXTRACT_FILE_CMD = "x"
-EXTRACT_IR_CMD = "i"
 EXTRACT_JSON_CMD = "j"
 
 DOCKER_MOUNT_TYPE_STRINGS = ["bind"]
@@ -112,8 +111,7 @@ class DockerMountType(enum.IntEnum):
 class JobType(KebabCaseStrEnum):
     COMPRESSION = auto()
     FILE_EXTRACTION = auto()
-    IR_EXTRACTION = auto()
-    SEARCH = auto()
+    JSON_EXTRACTION = auto()
 
 
 class DockerMount:
@@ -152,7 +150,7 @@ class ClpDockerMounts:
         self.generated_config_file: DockerMount | None = None
 
 
-def get_clp_home():
+def get_clp_home() -> pathlib.Path:
     # Determine CLP_HOME from an environment variable or this script's path
     clp_home = None
     if "CLP_HOME" in os.environ:

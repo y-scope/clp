@@ -2,13 +2,6 @@ use anyhow::Result;
 use anyhow::anyhow;
 use non_empty_string::NonEmptyString;
 
-/// Default AWS configuration for local testing with `LocalStack`.
-const DEFAULT_AWS_ENDPOINT_URL: &str = "http://127.0.0.1:4566";
-const DEFAULT_AWS_ACCESS_KEY_ID: &str = "test";
-const DEFAULT_AWS_SECRET_ACCESS_KEY: &str = "test";
-const DEFAULT_AWS_ACCOUNT_ID: &str = "000000000000";
-const DEFAULT_AWS_REGION: &str = "us-east-1";
-
 /// AWS service configuration for tests.
 #[derive(Clone)]
 pub struct AwsConfig {
@@ -43,10 +36,13 @@ impl AwsConfig {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * `CLP_LOG_INGESTOR_S3_BUCKET` environment variable is not set, or set to an empty string.
-    /// * `CLP_LOG_INGESTOR_SQS_QUEUE` environment variable is not set, or set to an empty string.
+    /// * [`std::env::var`]'s errors, replaced by a new error, if the `CLP_LOG_INGESTOR_S3_BUCKET`
+    ///   or `CLP_LOG_INGESTOR_SQS_QUEUE` environment variable is not set or isn't valid Unicode.
+    /// * [`NonEmptyString::new`]'s errors, replaced by a new error, if the
+    ///   `CLP_LOG_INGESTOR_S3_BUCKET`, `CLP_LOG_INGESTOR_SQS_QUEUE`, `AWS_ENDPOINT_URL` or
+    ///   `AWS_REGION` environment variable is set to an empty string.
     pub fn from_env() -> Result<Self> {
         let endpoint = std::env::var("AWS_ENDPOINT_URL")
             .unwrap_or_else(|_| DEFAULT_AWS_ENDPOINT_URL.to_string());
@@ -79,3 +75,10 @@ impl AwsConfig {
         })
     }
 }
+
+/// Default AWS configuration for local testing with `LocalStack`.
+const DEFAULT_AWS_ENDPOINT_URL: &str = "http://127.0.0.1:4566";
+const DEFAULT_AWS_ACCESS_KEY_ID: &str = "test";
+const DEFAULT_AWS_SECRET_ACCESS_KEY: &str = "test";
+const DEFAULT_AWS_ACCOUNT_ID: &str = "000000000000";
+const DEFAULT_AWS_REGION: &str = "us-east-1";

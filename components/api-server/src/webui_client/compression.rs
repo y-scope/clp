@@ -61,18 +61,21 @@ impl WebuiClient {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Returned directly
     ///
     /// * [`ClientError::InvalidInput`] if `creation` has no paths.
-    /// * [`ClientError::CompressionJobIdOutOfRange`] if the ID of the inserted job doesn't fit in a
-    ///   [`CompressionJobId`].
-    /// * [`ClientError::TaskJoin`] if the task converting the paths to their container paths
-    ///   panics.
-    /// * Forwards [`Self::check_logs_input_access`]'s return values on failure.
-    /// * Forwards [`LogsInputMountPoint::resolve`]'s return values on failure.
-    /// * Forwards [`LogsInputMountPoint::to_container_path`]'s return values on failure.
-    /// * Forwards [`ZstdMsgpack::serialize`]'s return values on failure.
-    /// * Forwards [`sqlx::query::Query::execute`]'s return values on failure.
+    /// * [`tokio::task::JoinError`] if the task converting the paths to their container paths
+    ///   panics, converted into [`ClientError::TaskJoin`].
+    ///
+    /// ## Forwarded from calls
+    ///
+    /// * [`Self::check_logs_input_access`]'s errors.
+    /// * [`LogsInputMountPoint::resolve`]'s errors.
+    /// * [`LogsInputMountPoint::to_container_path`]'s errors.
+    /// * [`ZstdMsgpack::serialize`]'s errors.
+    /// * [`sqlx::query::Query::execute`]'s errors.
+    /// * [`CompressionJobId::try_from`]'s errors, as [`ClientError::CompressionJobIdOutOfRange`],
+    ///   if the ID of the inserted job doesn't fit in a [`CompressionJobId`].
     pub async fn submit_compression_job(
         &self,
         creation: CompressionJobCreation,

@@ -13,24 +13,31 @@ use crate::partition::FsEntry;
 /// Recursively discovers regular files selected by container paths under the logs-input mount.
 ///
 /// Traversal follows symlinks within the mount. Canonical paths deduplicate overlapping selections
-/// and prevent revisiting directories through symlink cycles.
-/// Directories are omitted, while zero-byte regular files are retained.
+/// and prevent revisiting directories through symlink cycles. Directories are omitted, while
+/// zero-byte regular files are retained.
 ///
 /// # Returns
 ///
-/// The files' canonical mount-relative paths and sizes on success, in no particular order. The
-/// list is empty if the valid selection contains no files.
+/// The files' canonical mount-relative paths and sizes on success, in no particular order. The list
+/// is empty if the valid selection contains no files.
 ///
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Returned directly
 ///
 /// * [`Error::NoFsInputPaths`] if `paths` is empty.
 /// * [`Error::UnsupportedFsInput`] if a selected or discovered entry is neither a regular file nor
 ///   a directory.
-/// * [`Error::FsTraversal`] if traversing directory entries fails.
-/// * Forwards [`LogsInputMountPoint::canonical_input_path`]'s return values on failure.
-/// * Forwards [`walkdir::DirEntry::metadata`]'s return values on failure.
+///
+/// ## Forwarded from calls
+///
+/// * [`LogsInputMountPoint::canonical_input_path`]'s errors.
+/// * [`walkdir::DirEntry::metadata`]'s errors.
+///
+/// ## Forwarded from values
+///
+/// * The [`walkdir::Error`]s that the directory traversal yields, as [`Error::FsTraversal`], if
+///   traversing directory entries fails other than by a symlink loop.
 pub fn discover_fs_entries(
     paths: &[NonEmptyString],
     mount_point: &LogsInputMountPoint,
@@ -51,6 +58,8 @@ pub fn discover_fs_entries(
                         mount_point.canonical_input_path(path)?;
                         continue;
                     }
+                    // yscope-linter: allow(errors-doc-opaque): `error` is the `walkdir::Error` that
+                    // the directory traversal yields, documented under `## Forwarded from values`
                     return Err(error.into());
                 }
             };

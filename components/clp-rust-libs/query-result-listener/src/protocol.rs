@@ -8,7 +8,7 @@ use std::borrow::Cow;
 
 use bytes::Buf;
 use bytes::BytesMut;
-use clp_rust_utils::types::ArchiveId;
+use clp_rust_utils::types::ArchiveUuid;
 use clp_rust_utils::types::SessionToken;
 use rmp::decode::Bytes;
 use rmp::decode::NumValueReadError;
@@ -30,11 +30,14 @@ pub struct Handshake {
     /// The task's index within its query job.
     pub task_index: TaskIndex,
 
-    /// The ID of the archive the task searches.
-    pub archive_id: ArchiveId,
+    /// The UUID of the archive the task searches.
+    pub archive_uuid: ArchiveUuid,
 }
 
 impl Handshake {
+    // yscope-linter: allow-item(errors-doc): `decode_frame` and the decoding helpers are private,
+    // and `decode_frame` turns their errors for a buffer that ends early into `None`, so this lists
+    // the errors callers receive
     /// Decodes a handshake from the front of `buffer`, consuming its bytes.
     ///
     /// # Returns
@@ -46,13 +49,13 @@ impl Handshake {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Returned directly
     ///
     /// * [`ProtocolError::UnsupportedVersion`] if the handshake's version isn't
     ///   [`PROTOCOL_VERSION`].
     /// * [`ProtocolError::MalformedFrame`] if the bytes don't form a handshake.
     /// * [`ProtocolError::InvalidSessionToken`] if the session token isn't a valid UUID.
-    /// * [`ProtocolError::InvalidArchiveId`] if the archive ID isn't a valid UUID.
+    /// * [`ProtocolError::InvalidArchiveUuid`] if the archive UUID is invalid.
     pub fn decode(buffer: &mut BytesMut) -> Result<Option<Self>, ProtocolError> {
         decode_frame(buffer, |reader| {
             let num_fields = rmp::decode::read_array_len(reader)?;
@@ -71,13 +74,13 @@ impl Handshake {
                 .parse::<SessionToken>()
                 .map_err(ProtocolError::from)?;
             let task_index = rmp::decode::read_int(reader)?;
-            let archive_id = read_str(reader, MAX_HANDSHAKE_STRING_LEN)?
-                .parse::<ArchiveId>()
+            let archive_uuid = read_str(reader, MAX_HANDSHAKE_STRING_LEN)?
+                .parse::<ArchiveUuid>()
                 .map_err(ProtocolError::from)?;
             Ok(Self {
                 session_token,
                 task_index,
-                archive_id,
+                archive_uuid,
             })
         })
     }
@@ -94,8 +97,11 @@ pub enum Frame {
 }
 
 impl Frame {
-    /// Decodes a frame from the front of `buffer`, consuming its bytes. The number of fields of
-    /// the frame's array tells a result from a trailer.
+    // yscope-linter: allow-item(errors-doc): `decode_frame` and the decoding helpers are private,
+    // and `decode_frame` turns their errors for a buffer that ends early into `None`, so this lists
+    // the errors callers receive
+    /// Decodes a frame from the front of `buffer`, consuming its bytes. The number of fields of the
+    /// frame's array tells a result from a trailer.
     ///
     /// # Returns
     ///
@@ -106,7 +112,7 @@ impl Frame {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Returned directly
     ///
     /// * [`ProtocolError::MalformedFrame`] if the bytes don't form a result frame or trailer.
     pub fn decode(buffer: &mut BytesMut) -> Result<Option<Self>, ProtocolError> {
@@ -247,9 +253,9 @@ impl From<NumValueReadError<BytesReadError>> for DecodeError {
 ///
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Forwarded from values
 ///
-/// * Forwards the [`ProtocolError`] of an invalid frame from `decode`.
+/// * The [`ProtocolError`] of `decode`'s [`DecodeError::Invalid`] errors, if the frame is invalid.
 fn decode_frame<FrameType>(
     buffer: &mut BytesMut,
     decode: impl FnOnce(&mut Bytes<'_>) -> Result<FrameType, DecodeError>,
@@ -262,13 +268,15 @@ fn decode_frame<FrameType>(
             Ok(Some(frame))
         }
         Err(DecodeError::Incomplete) => Ok(None),
+        // yscope-linter: allow(errors-doc-opaque): `error` is the `ProtocolError` that `decode`'s
+        // `DecodeError::Invalid` carries
         Err(DecodeError::Invalid(error)) => Err(error),
     }
 }
 
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Returned directly
 ///
 /// * [`DecodeError::Invalid`] if `num_fields` isn't `expected`.
 fn check_num_fields(num_fields: u32, expected: u32) -> Result<(), DecodeError> {
@@ -284,19 +292,29 @@ fn check_num_fields(num_fields: u32, expected: u32) -> Result<(), DecodeError> {
 /// Reads a msgpack string of at most `max_len` bytes, replacing each invalid UTF-8 sequence with
 /// U+FFFD.
 ///
+/// # Type Parameters
+///
+/// * `'buffer` - The lifetime of the buffer that `reader` reads from and the returned string may
+///   borrow.
+///
 /// # Returns
 ///
 /// The string on success.
 ///
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Returned directly
 ///
-/// * [`DecodeError::Incomplete`] if the reader ends before the string does.
-/// * [`DecodeError::Invalid`] if:
-///   * The next value isn't a string.
-///   * The string's length doesn't fit in `usize`.
-///   * The string is longer than `max_len` bytes.
+/// * [`DecodeError::Incomplete`] if the reader ends before the string's bytes do.
+/// * [`DecodeError::Invalid`] if the string is longer than `max_len` bytes.
+///
+/// ## Forwarded from calls
+///
+/// * [`rmp::decode::read_str_len`]'s errors, which become [`DecodeError::Incomplete`] if the reader
+///   ends before the string's length does, or [`DecodeError::Invalid`] if the next value isn't a
+///   string.
+/// * [`usize::try_from`]'s errors, as [`ProtocolError::MalformedFrame`], wrapped in
+///   [`DecodeError::Invalid`], if the string's length doesn't fit in `usize`.
 fn read_str<'buffer>(
     reader: &mut Bytes<'buffer>,
     max_len: usize,
@@ -320,7 +338,7 @@ fn read_str<'buffer>(
 #[cfg(test)]
 mod tests {
     use bytes::BytesMut;
-    use clp_rust_utils::types::ArchiveId;
+    use clp_rust_utils::types::ArchiveUuid;
     use clp_rust_utils::types::SessionToken;
     use spider_core::task::TaskIndex;
 
@@ -332,7 +350,7 @@ mod tests {
     use super::ResultFrame;
     use super::Trailer;
     use crate::error::ProtocolError;
-    use crate::test_utils::ARCHIVE_ID;
+    use crate::test_utils::ARCHIVE_UUID;
     use crate::test_utils::SESSION_TOKEN;
     use crate::test_utils::encode_handshake;
     use crate::test_utils::encode_result;
@@ -360,7 +378,7 @@ mod tests {
 
     #[test]
     fn handshake_decodes_only_once_complete() -> anyhow::Result<()> {
-        let encoded = encode_handshake(PROTOCOL_VERSION, SESSION_TOKEN, TASK_INDEX, ARCHIVE_ID);
+        let encoded = encode_handshake(PROTOCOL_VERSION, SESSION_TOKEN, TASK_INDEX, ARCHIVE_UUID);
         let mut buffer = BytesMut::new();
         for &byte in &encoded[..encoded.len() - 1] {
             buffer.extend_from_slice(&[byte]);
@@ -375,7 +393,7 @@ mod tests {
             Some(Handshake {
                 session_token: SESSION_TOKEN.parse::<SessionToken>()?,
                 task_index: TaskIndex::try_from(TASK_INDEX)?,
-                archive_id: ARCHIVE_ID.parse::<ArchiveId>()?,
+                archive_uuid: ARCHIVE_UUID.parse::<ArchiveUuid>()?,
             })
         );
         assert_eq!(&buffer[..], &[0x93]);
@@ -396,7 +414,7 @@ mod tests {
     fn handshake_of_another_version_is_rejected_before_its_other_fields() {
         for version in [0, 2] {
             let mut buffer = BytesMut::from(
-                &encode_handshake(version, SESSION_TOKEN, TASK_INDEX, ARCHIVE_ID)[..2],
+                &encode_handshake(version, SESSION_TOKEN, TASK_INDEX, ARCHIVE_UUID)[..2],
             );
             let error = Handshake::decode(&mut buffer).expect_err("the version should be rejected");
             assert!(
@@ -414,7 +432,7 @@ mod tests {
             rmp::encode::write_uint(&mut bytes, PROTOCOL_VERSION)?;
             rmp::encode::write_str(&mut bytes, SESSION_TOKEN)?;
             rmp::encode::write_uint(&mut bytes, TASK_INDEX)?;
-            rmp::encode::write_str(&mut bytes, ARCHIVE_ID)?;
+            rmp::encode::write_str(&mut bytes, ARCHIVE_UUID)?;
             let mut buffer = BytesMut::from(&bytes[..]);
 
             let error =

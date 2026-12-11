@@ -1,7 +1,11 @@
 //! Shared types and extensions used across CLP components.
 
+use std::cmp::Ordering;
 use std::fmt::Display;
 use std::fmt::Formatter;
+use std::hash::Hash;
+use std::hash::Hasher;
+use std::marker::PhantomData;
 use std::num::NonZeroU64;
 use std::str::FromStr;
 
@@ -13,43 +17,154 @@ use sqlx::error::BoxDynError;
 use sqlx::mysql::MySqlTypeInfo;
 use sqlx::mysql::MySqlValueRef;
 
-/// An archive's UUID. External storage keys and database values use its canonical text form.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
-#[serde(transparent)]
-pub struct ArchiveId {
-    value: uuid::Uuid,
+/// A marker that tells one kind of [`Id`] from the others and fixes its raw value's type.
+pub trait IdMarker {
+    /// The type of the raw ID value.
+    type Raw: Copy + std::fmt::Debug + Display + Eq + Hash + Ord;
 }
 
-impl FromStr for ArchiveId {
-    type Err = ParseArchiveIdError;
+/// An ID typed by the kind of entity it identifies.
+///
+/// # Type Parameters
+///
+/// * `Marker` - The marker of the ID's kind, which also fixes the type of the raw ID value.
+pub struct Id<Marker: IdMarker> {
+    raw: Marker::Raw,
+    _marker: PhantomData<Marker>,
+}
 
-    /// Creates an archive ID from a UUID string accepted by [`uuid::Uuid::parse_str`].
+impl<Marker: IdMarker> Id<Marker> {
+    /// Factory function.
     ///
     /// # Returns
     ///
-    /// The parsed archive ID on success.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if:
-    ///
-    /// * [`ParseArchiveIdError`] if `value` is not a valid UUID.
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
-        let id = uuid::Uuid::parse_str(value).map_err(|source| ParseArchiveIdError {
-            value: value.to_owned(),
-            source,
-        })?;
-        Ok(Self { value: id })
+    /// The ID with the raw value `raw`.
+    #[must_use]
+    pub const fn new(raw: Marker::Raw) -> Self {
+        Self {
+            raw,
+            _marker: PhantomData,
+        }
     }
 }
 
-impl Display for ArchiveId {
+impl<Marker: IdMarker> std::fmt::Debug for Id<Marker> {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("Id")
+            .field("raw", &self.raw)
+            .field("_marker", &self._marker)
+            .finish()
+    }
+}
+
+impl<Marker: IdMarker> Display for Id<Marker> {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
+        Display::fmt(&self.raw, formatter)
+    }
+}
+
+impl<Marker: IdMarker> Clone for Id<Marker> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<Marker: IdMarker> Copy for Id<Marker> {}
+
+impl<Marker: IdMarker> PartialEq for Id<Marker> {
+    fn eq(&self, other: &Self) -> bool {
+        self.raw == other.raw
+    }
+}
+
+impl<Marker: IdMarker> Eq for Id<Marker> {}
+
+impl<Marker: IdMarker> PartialOrd for Id<Marker> {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl<Marker: IdMarker> Ord for Id<Marker> {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.raw.cmp(&other.raw)
+    }
+}
+
+impl<Marker: IdMarker> Hash for Id<Marker> {
+    fn hash<HasherType: Hasher>(&self, state: &mut HasherType) {
+        self.raw.hash(state);
+    }
+}
+
+impl<Marker: IdMarker<Raw: sqlx::Type<MySql>>> sqlx::Type<MySql> for Id<Marker> {
+    fn type_info() -> MySqlTypeInfo {
+        <Marker::Raw as sqlx::Type<MySql>>::type_info()
+    }
+
+    fn compatible(ty: &MySqlTypeInfo) -> bool {
+        <Marker::Raw as sqlx::Type<MySql>>::compatible(ty)
+    }
+}
+
+impl<'encode, Marker: IdMarker<Raw: sqlx::Encode<'encode, MySql>>> sqlx::Encode<'encode, MySql>
+    for Id<Marker>
+{
+    fn encode_by_ref(&self, buf: &mut Vec<u8>) -> Result<IsNull, BoxDynError> {
+        <Marker::Raw as sqlx::Encode<'encode, MySql>>::encode_by_ref(&self.raw, buf)
+    }
+}
+
+impl<'decode, Marker: IdMarker<Raw: sqlx::Decode<'decode, MySql>>> sqlx::Decode<'decode, MySql>
+    for Id<Marker>
+{
+    fn decode(value: MySqlValueRef<'decode>) -> Result<Self, BoxDynError> {
+        Ok(Self {
+            raw: <Marker::Raw as sqlx::Decode<'decode, MySql>>::decode(value)?,
+            _marker: PhantomData,
+        })
+    }
+}
+
+/// An archive's UUID. External storage keys and database values use its canonical text form.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
+#[serde(transparent)]
+pub struct ArchiveUuid {
+    value: uuid::Uuid,
+}
+
+impl FromStr for ArchiveUuid {
+    type Err = ParseArchiveUuidError;
+
+    /// Creates an archive UUID from a UUID string accepted by [`uuid::Uuid::parse_str`].
+    ///
+    /// # Returns
+    ///
+    /// The parsed archive UUID on success.
+    ///
+    /// # Errors
+    ///
+    /// ## Forwarded from calls
+    ///
+    /// * [`uuid::Uuid::parse_str`]'s errors, as [`ParseArchiveUuidError`], if `value` is not a
+    ///   valid UUID.
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        let uuid = uuid::Uuid::parse_str(value).map_err(|source| ParseArchiveUuidError {
+            value: value.to_owned(),
+            source,
+        })?;
+        Ok(Self { value: uuid })
+    }
+}
+
+impl Display for ArchiveUuid {
     fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         self.value.fmt(formatter)
     }
 }
 
-impl sqlx::Type<MySql> for ArchiveId {
+impl sqlx::Type<MySql> for ArchiveUuid {
     fn type_info() -> MySqlTypeInfo {
         <str as sqlx::Type<MySql>>::type_info()
     }
@@ -59,23 +174,23 @@ impl sqlx::Type<MySql> for ArchiveId {
     }
 }
 
-impl sqlx::Encode<'_, MySql> for ArchiveId {
+impl sqlx::Encode<'_, MySql> for ArchiveUuid {
     fn encode_by_ref(&self, buf: &mut Vec<u8>) -> Result<IsNull, BoxDynError> {
         <String as sqlx::Encode<MySql>>::encode(self.to_string(), buf)
     }
 }
 
-impl<'decode> sqlx::Decode<'decode, MySql> for ArchiveId {
+impl<'decode> sqlx::Decode<'decode, MySql> for ArchiveUuid {
     fn decode(value: MySqlValueRef<'decode>) -> Result<Self, BoxDynError> {
         let value = <&str as sqlx::Decode<MySql>>::decode(value)?;
         value.parse::<Self>().map_err(Into::into)
     }
 }
 
-/// An error returned when parsing an invalid external archive ID string.
+/// An error returned when parsing an invalid external archive UUID string.
 #[derive(Debug, thiserror::Error)]
-#[error("invalid archive ID {value:?}: {source}")]
-pub struct ParseArchiveIdError {
+#[error("invalid archive UUID {value:?}: {source}")]
+pub struct ParseArchiveUuidError {
     value: String,
     source: uuid::Error,
 }
@@ -194,6 +309,10 @@ pub mod non_empty_string {
 
     /// Trait for creating [`NonEmptyString`] instances from an expected non-empty string.
     pub trait ExpectedNonEmpty {
+        /// # Parameters
+        ///
+        /// * `str` - The static string slice to wrap.
+        ///
         /// # Returns
         ///
         /// A [`NonEmptyString`] of the provided static string slice.
@@ -206,6 +325,10 @@ pub mod non_empty_string {
             NonEmptyString::new(str.to_owned()).expect("static &str shouldn't be empty")
         }
 
+        /// # Parameters
+        ///
+        /// * `str` - The string to wrap.
+        ///
         /// # Returns
         ///
         /// A [`NonEmptyString`] of the provided string.
@@ -222,57 +345,150 @@ pub mod non_empty_string {
     impl ExpectedNonEmpty for NonEmptyString {}
 }
 
+/// Defines a kind of [`Id`]: a marker enum named `<Alias>Marker` and an alias of the [`Id`] that it
+/// marks.
+///
+/// The invocation takes the alias's docstring, which is required, followed by the visibility, the
+/// alias's name and the type of the raw ID value. The visibility applies to both the marker and the
+/// alias.
+macro_rules! define_id {
+    ($(#[doc = $doc:expr])+ $vis:vis $alias:ident => $raw:ty $(,)?) => {
+        // TODO: Replace `paste` with the `${concat(...)}` meta-variable expression (feature
+        // `macro_metavar_expr_concat`) once it's stable, then drop the `paste` dependency.
+        ::paste::paste! {
+            #[doc = concat!("The marker of [`", stringify!($alias), "`].")]
+            $vis enum [<$alias Marker>] {}
+
+            impl crate::types::IdMarker for [<$alias Marker>] {
+                type Raw = $raw;
+            }
+
+            $(#[doc = $doc])+
+            $vis type $alias = crate::types::Id<[<$alias Marker>]>;
+        }
+    };
+}
+
+pub(crate) use define_id;
+
 #[cfg(test)]
 mod tests {
     use std::num::NonZeroU64;
 
     use super::*;
 
+    crate::types::define_id!(
+        /// An ID whose raw value is a `u64`.
+        U64Id => u64
+    );
+
+    crate::types::define_id!(
+        /// An ID whose raw value is a `u16`.
+        U16Id => u16
+    );
+
     #[test]
-    fn archive_id_encodes_as_mysql_text() {
-        const ARCHIVE_ID: &str = "018e90e5-8b2a-4a61-a2fc-cac799936caf";
-        let id = ARCHIVE_ID
-            .parse::<ArchiveId>()
+    fn id_encodes_as_its_raw_value() {
+        const U64_ID_RAW: u64 = 0x0102_0304_0506_0708;
+        const U16_ID_RAW: u16 = 0x0102;
+        let u64_id = Id::<U64IdMarker> {
+            raw: U64_ID_RAW,
+            _marker: PhantomData,
+        };
+        let u16_id = Id::<U16IdMarker> {
+            raw: U16_ID_RAW,
+            _marker: PhantomData,
+        };
+        assert_eq!(encode_mysql(&u64_id), encode_mysql(&U64_ID_RAW));
+        assert_eq!(encode_mysql(&u16_id), encode_mysql(&U16_ID_RAW));
+    }
+
+    #[test]
+    fn id_displays_as_its_raw_value() {
+        let u64_id = U64Id {
+            raw: 1_234_567_890_123,
+            _marker: PhantomData,
+        };
+        let u16_id = U16Id {
+            raw: 42,
+            _marker: PhantomData,
+        };
+        assert_eq!(u64_id.to_string(), "1234567890123");
+        assert_eq!(u16_id.to_string(), "42");
+    }
+
+    #[test]
+    fn id_sqlx_type_follows_its_raw_type() {
+        assert_eq!(
+            <U64Id as sqlx::Type<MySql>>::type_info(),
+            <u64 as sqlx::Type<MySql>>::type_info()
+        );
+        assert_eq!(
+            <U16Id as sqlx::Type<MySql>>::type_info(),
+            <u16 as sqlx::Type<MySql>>::type_info()
+        );
+        assert!(<U64Id as sqlx::Type<MySql>>::compatible(
+            &<u64 as sqlx::Type<MySql>>::type_info()
+        ));
+        assert!(!<U64Id as sqlx::Type<MySql>>::compatible(
+            &<i64 as sqlx::Type<MySql>>::type_info()
+        ));
+        assert!(<U16Id as sqlx::Type<MySql>>::compatible(
+            &<u16 as sqlx::Type<MySql>>::type_info()
+        ));
+        assert!(!<U16Id as sqlx::Type<MySql>>::compatible(
+            &<i16 as sqlx::Type<MySql>>::type_info()
+        ));
+    }
+
+    #[test]
+    fn archive_uuid_encodes_as_mysql_text() {
+        const ARCHIVE_UUID: &str = "018e90e5-8b2a-4a61-a2fc-cac799936caf";
+        let archive_uuid = ARCHIVE_UUID
+            .parse::<ArchiveUuid>()
             .expect("valid UUID should parse");
         let mut buffer = Vec::new();
-        let is_null = <ArchiveId as sqlx::Encode<sqlx::MySql>>::encode_by_ref(&id, &mut buffer)
-            .expect("archive ID should encode");
+        let is_null =
+            <ArchiveUuid as sqlx::Encode<sqlx::MySql>>::encode_by_ref(&archive_uuid, &mut buffer)
+                .expect("archive UUID should encode");
         assert!(matches!(is_null, sqlx::encode::IsNull::No));
-        assert_eq!(usize::from(buffer[0]), ARCHIVE_ID.len());
-        assert_eq!(&buffer[1..], ARCHIVE_ID.as_bytes());
-        assert!(<ArchiveId as sqlx::Type<sqlx::MySql>>::compatible(
+        assert_eq!(usize::from(buffer[0]), ARCHIVE_UUID.len());
+        assert_eq!(&buffer[1..], ARCHIVE_UUID.as_bytes());
+        assert!(<ArchiveUuid as sqlx::Type<sqlx::MySql>>::compatible(
             &<str as sqlx::Type<sqlx::MySql>>::type_info()
         ));
-        assert!(!<ArchiveId as sqlx::Type<sqlx::MySql>>::compatible(
+        assert!(!<ArchiveUuid as sqlx::Type<sqlx::MySql>>::compatible(
             &<[u8] as sqlx::Type<sqlx::MySql>>::type_info()
         ));
     }
 
     #[test]
-    fn parse_archive_id_accepts_valid_uuid_representations() {
-        const ARCHIVE_ID: &str = "018e90e5-8b2a-4a61-a2fc-cac799936caf";
+    fn parse_archive_uuid_accepts_valid_uuid_representations() {
+        const ARCHIVE_UUID: &str = "018e90e5-8b2a-4a61-a2fc-cac799936caf";
         for value in [
-            ARCHIVE_ID.to_owned(),
-            ARCHIVE_ID.to_ascii_uppercase(),
-            ARCHIVE_ID.replace('-', ""),
-            format!("{{{ARCHIVE_ID}}}"),
-            format!("urn:uuid:{ARCHIVE_ID}"),
+            ARCHIVE_UUID.to_owned(),
+            ARCHIVE_UUID.to_ascii_uppercase(),
+            ARCHIVE_UUID.replace('-', ""),
+            format!("{{{ARCHIVE_UUID}}}"),
+            format!("urn:uuid:{ARCHIVE_UUID}"),
         ] {
-            let parsed = value.parse::<ArchiveId>().expect("valid UUID should parse");
-            assert_eq!(parsed.to_string(), ARCHIVE_ID);
+            let parsed = value
+                .parse::<ArchiveUuid>()
+                .expect("valid UUID should parse");
+            assert_eq!(parsed.to_string(), ARCHIVE_UUID);
         }
     }
 
     #[test]
-    fn parse_archive_id_rejects_invalid_uuids() {
+    fn parse_archive_uuid_rejects_invalid_uuids() {
         for value in ["", "not-a-uuid", "018e90e5-8b2a-4a61-a2fc-cac799936cag"] {
             let error = value
-                .parse::<ArchiveId>()
+                .parse::<ArchiveUuid>()
                 .expect_err("invalid UUID should be rejected");
             assert_eq!(error.value, value);
             assert!(
                 error.to_string().contains(&format!("{value:?}")),
-                "parse error should include the invalid archive ID"
+                "parse error should include the invalid archive UUID"
             );
         }
     }
@@ -340,5 +556,27 @@ mod tests {
             rmp_serde::from_slice::<PositiveI64>(&serialized)
                 .expect_err("out-of-range integer should be rejected");
         }
+    }
+
+    /// Encodes `value` as a `MySQL` bind argument.
+    ///
+    /// # Type Parameters
+    ///
+    /// * `Value` - The type of the value to encode.
+    ///
+    /// # Returns
+    ///
+    /// The encoded bytes.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `value` fails to encode or encodes as `NULL`.
+    fn encode_mysql<Value: for<'encode> sqlx::Encode<'encode, MySql>>(value: &Value) -> Vec<u8> {
+        let mut buffer = Vec::new();
+        let is_null = value
+            .encode_by_ref(&mut buffer)
+            .expect("value should encode");
+        assert!(matches!(is_null, IsNull::No));
+        buffer
     }
 }

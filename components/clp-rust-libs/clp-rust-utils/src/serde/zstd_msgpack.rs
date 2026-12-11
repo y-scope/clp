@@ -5,8 +5,6 @@ use serde::de::DeserializeOwned;
 
 use crate::Error;
 
-const ZSTD_COMPRESSION_LEVEL: i32 = 3;
-
 /// Namespace for Zstandard-compressed `MessagePack` utilities.
 pub enum ZstdMsgpack {}
 
@@ -23,10 +21,10 @@ impl ZstdMsgpack {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * Forwards [`rmp_serde::to_vec_named`]'s return values on failure.
-    /// * Forwards [`zstd::bulk::compress`]'s return values on failure.
+    /// * [`rmp_serde::to_vec_named`]'s errors.
+    /// * [`zstd::bulk::compress`]'s errors, as [`Error::Zstd`].
     pub fn serialize<ValueType: Serialize + ?Sized>(val: &ValueType) -> Result<Vec<u8>, Error> {
         let msgpack_data = rmp_serde::to_vec_named(val)?;
         zstd::bulk::compress(msgpack_data.as_slice(), ZSTD_COMPRESSION_LEVEL).map_err(Error::Zstd)
@@ -44,12 +42,14 @@ impl ZstdMsgpack {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * Forwards [`zstd::stream::decode_all`]'s return values on failure.
-    /// * Forwards [`rmp_serde::from_slice`]'s return values on failure.
+    /// * [`zstd::stream::decode_all`]'s errors, as [`Error::Zstd`].
+    /// * [`rmp_serde::from_slice`]'s errors, as [`Error::MsgpackDecode`].
     pub fn deserialize<ValueType: DeserializeOwned>(data: &[u8]) -> Result<ValueType, Error> {
         let msgpack_data = zstd::stream::decode_all(data).map_err(Error::Zstd)?;
         rmp_serde::from_slice(&msgpack_data).map_err(Into::into)
     }
 }
+
+const ZSTD_COMPRESSION_LEVEL: i32 = 3;

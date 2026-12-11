@@ -23,18 +23,21 @@ use crate::task::utils::db_credentials_from_env;
 ///
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Returned directly
 ///
 /// * [`anyhow::Error`] if no CLP compression job exists for `spider_job_id`, or its status is
 ///   neither [`CompressionJobStatus::Running`] nor [`CompressionJobStatus::Succeeded`].
-/// * Forwards [`db_credentials_from_env`]'s return values on failure.
-/// * Forwards [`create_clp_db_mysql_pool`]'s return values on failure.
-/// * Forwards [`sqlx::Pool::begin`]'s return values on failure.
-/// * Forwards [`sqlx::query::QueryAs::fetch_optional`]'s return values on failure.
-/// * Forwards [`register_dataset`]'s return values on failure.
-/// * Forwards [`insert_archives`]'s return values on failure.
-/// * Forwards [`mark_job_succeeded`]'s return values on failure.
-/// * Forwards [`sqlx::Transaction::commit`]'s return values on failure.
+///
+/// ## Forwarded from calls
+///
+/// * [`db_credentials_from_env`]'s errors.
+/// * [`create_clp_db_mysql_pool`]'s errors.
+/// * [`sqlx::Pool::begin`]'s errors.
+/// * [`sqlx::query::QueryAs::fetch_optional`]'s errors.
+/// * [`register_dataset`]'s errors.
+/// * [`insert_archives`]'s errors.
+/// * [`mark_job_succeeded`]'s errors.
+/// * [`sqlx::Transaction::commit`]'s errors.
 pub(super) async fn commit(
     spider_job_id: JobId,
     dataset: &DatasetName,
@@ -110,7 +113,7 @@ pub(super) async fn commit(
 ///
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Returned directly
 ///
 /// * [`anyhow::Error`] if outputs are missing or belong to different datasets.
 pub(super) fn combine_outputs(
@@ -134,9 +137,9 @@ pub(super) fn combine_outputs(
 ///
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Forwarded from calls
 ///
-/// * Forwards [`sqlx::query::Query::execute`]'s return values on failure.
+/// * [`sqlx::query::Query::execute`]'s errors.
 async fn register_dataset(
     tx: &mut sqlx::Transaction<'_, sqlx::MySql>,
     config: &clp_rust_utils::clp_config::package::config::SpiderTaskExecutorConfig,
@@ -160,9 +163,9 @@ async fn register_dataset(
 ///
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Forwarded from calls
 ///
-/// * Forwards [`sqlx::query::Query::execute`]'s return values on failure.
+/// * [`sqlx::query::Query::execute`]'s errors.
 async fn insert_archives(
     tx: &mut sqlx::Transaction<'_, sqlx::MySql>,
     archives_table: &str,
@@ -175,7 +178,7 @@ async fn insert_archives(
         ));
         builder.push_values(archives, |mut row, archive| {
             // NOTE: clp-s does not set `creator_id` or `creation_ix`.
-            row.push_bind(archive.id)
+            row.push_bind(archive.uuid)
                 .push_bind(archive.begin_timestamp)
                 .push_bind(archive.end_timestamp)
                 .push_bind(archive.uncompressed_size)
@@ -197,10 +200,13 @@ async fn insert_archives(
 ///
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Returned directly
 ///
 /// * [`anyhow::Error`] if the update does not affect exactly one running job.
-/// * Forwards [`sqlx::query::Query::execute`]'s return values on failure.
+///
+/// ## Forwarded from calls
+///
+/// * [`sqlx::query::Query::execute`]'s errors.
 async fn mark_job_succeeded(
     tx: &mut sqlx::Transaction<'_, sqlx::MySql>,
     id: CompressionJobId,
@@ -256,9 +262,9 @@ mod tests {
         use clp_rust_utils::task_io::compression::ArchiveMetadata;
 
         let archive = ArchiveMetadata {
-            id: "00000000-0000-0000-0000-000000000001"
+            uuid: "00000000-0000-0000-0000-000000000001"
                 .parse()
-                .expect("test archive ID should be valid"),
+                .expect("test archive UUID should be valid"),
             begin_timestamp: 1,
             end_timestamp: 2,
             size: 10,

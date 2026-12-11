@@ -4,6 +4,9 @@ exclude = [
 ]
 members = [
     "components/api-server",
+    "components/clp-package-cli",
+    "components/clp-rust-libs/clp-db",
+    "components/clp-rust-libs/clp-db-macros",
     "components/clp-rust-libs/clp-rust-utils",
     "components/clp-rust-libs/query-result-listener",
     "components/clp-tdl-package",
@@ -28,6 +31,7 @@ axum = { version = "0.8.9", features = ["json"] }
 bytes = "1.11.1"
 chrono = { version = "0.4.45", features = ["serde"] }
 clap = { version = "4.6.6", features = ["derive"] }
+clp-db-macros = { path = "components/clp-rust-libs/clp-db-macros" }
 clp-rust-utils = { path = "components/clp-rust-libs/clp-rust-utils" }
 const_format = "0.2.36"
 dashmap = "6.2.1"
@@ -39,9 +43,13 @@ num_enum = "0.7.6"
 opentelemetry = "0.32.0"
 opentelemetry-otlp = { version = "0.32.0", default-features = false, features = ["metrics", "http-proto"] }
 opentelemetry_sdk = { version = "0.32.1", features = ["metrics", "rt-tokio"] }
+paste = "1.0.15"
 pin-project-lite = "0.2.17"
+proc-macro2 = "1.0.107"
 query-result-listener = { path = "components/clp-rust-libs/query-result-listener" }
+quote = "1.0.47"
 regex = "1.13.1"
+reqwest = { version = "0.13.4", default-features = false, features = ["json"] }
 rmp = "0.8.15"
 rmp-serde = "1.3.1"
 secrecy = { version = "0.10.3", features = ["serde"] }
@@ -49,13 +57,14 @@ serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.151"
 serde_with = { version = "3.20.0", default-features = false, features = ["macros"] }
 serial_test = "4.0.1"
-spider-client = { git = "https://github.com/y-scope/spider.git", rev = "278d06f81fe0fd0ff62292ee8c6f4cd63a529bfc" }
-spider-core = { git = "https://github.com/y-scope/spider.git", rev = "278d06f81fe0fd0ff62292ee8c6f4cd63a529bfc" }
-spider-tdl = { git = "https://github.com/y-scope/spider.git", rev = "278d06f81fe0fd0ff62292ee8c6f4cd63a529bfc", features = ["derive"] }
+spider-client = { git = "https://github.com/y-scope/spider.git", rev = "5aa05b1595880b1c580a0e2f2691498b9ae93ba1" }
+spider-core = { git = "https://github.com/y-scope/spider.git", rev = "5aa05b1595880b1c580a0e2f2691498b9ae93ba1" }
+spider-tdl = { git = "https://github.com/y-scope/spider.git", rev = "5aa05b1595880b1c580a0e2f2691498b9ae93ba1", features = ["derive"] }
 sqlx = { version = "0.8.6", features = ["runtime-tokio", "mysql"] }
 strsim = "0.11.1"
 strum = "0.28.0"
 strum_macros = "0.28.0"
+syn = { version = "2.0.119", default-features = false, features = ["derive", "parsing", "printing", "proc-macro"] }
 tempfile = "3.27.0"
 thiserror = "2.0.20"
 tokio = { version = "1.53.1", features = ["rt-multi-thread", "time"] }
@@ -73,3 +82,7 @@ uuid = { version = "1.26.1", features = ["v4", "serde"] }
 walkdir = "2.5.0"
 yaml_serde = "0.10.4"
 zstd = "0.13.3"
+
+[workspace.metadata.yscope-linter]
+width = 100
+skip-tests = false

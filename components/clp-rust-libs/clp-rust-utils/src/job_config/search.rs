@@ -20,7 +20,7 @@ pub const QUERY_TASKS_TABLE_NAME: &str = "query_tasks";
 
 pub type QueryJobId = i32;
 
-/// A query job's config, as stored in the query jobs table.
+/// The query configuration carried by [`super::JobConfig::Query`] in the query jobs table.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct QueryJobConfig {
@@ -70,7 +70,7 @@ impl TimeRange {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Returned directly
     ///
     /// * [`ReversedTimeRangeError`] if both bounds are set and `begin_timestamp_millisecs` exceeds
     ///   `end_timestamp_millisecs`.
@@ -184,7 +184,7 @@ pub struct NetworkOutput {
     pub session_token: SessionToken,
 }
 
-/// Mirror of `job_orchestration.scheduler.constants.QueryJobStatus`. Must be kept in sync.
+/// The status of a query job.
 #[derive(
     Clone,
     Copy,
@@ -252,26 +252,6 @@ impl Cancellability {
     }
 }
 
-/// Mirror of `job_orchestration.scheduler.constants.QueryJobType`. Must be kept in sync.
-#[derive(
-    Clone,
-    Copy,
-    Debug,
-    Deserialize,
-    Eq,
-    IntoPrimitive,
-    PartialEq,
-    Serialize,
-    TryFromPrimitive,
-    sqlx::Type,
-)]
-#[repr(i32)]
-pub enum QueryJobType {
-    SearchOrAggregation = 0,
-    ExtractIr = 1,
-    ExtractJson = 2,
-}
-
 /// The fields of a [`TimeRange`] before its invariant is checked.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -284,6 +264,7 @@ struct UncheckedTimeRange {
 ///
 /// # Type Parameters
 ///
+/// * `'de` - The lifetime of the input data that the deserializer borrows from.
 /// * `DeserializerType` - The type of the deserializer to read the time range from.
 ///
 /// # Returns
@@ -293,9 +274,9 @@ struct UncheckedTimeRange {
 ///
 /// # Errors
 ///
-/// Returns an error if:
+/// ## Forwarded from calls
 ///
-/// * Forwards [`Option::<TimeRange>::deserialize`]'s return values on failure.
+/// * [`Option::<TimeRange>::deserialize`]'s errors.
 fn deserialize_nullable_time_range<'de, DeserializerType: Deserializer<'de>>(
     deserializer: DeserializerType,
 ) -> Result<TimeRange, DeserializerType::Error> {

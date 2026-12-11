@@ -15,21 +15,25 @@ pub struct CompressionBufferEntry {
 pub trait BufferSubmitter {
     /// Submits the buffered object metadata for processing.
     ///
+    /// # Parameters
+    ///
+    /// * `buffer` - The IDs of the buffered object metadata to submit.
+    ///
     /// # Returns:
     ///
     /// `Ok(())` on success.
     ///
-    /// # Errors:
+    /// # Errors
     ///
-    /// Returns an [`anyhow::Error`] on failure.
+    /// Implementations document their errors.
     async fn submit(&self, buffer: &[S3ObjectMetadataId]) -> Result<()>;
 }
 
 /// A buffer that accumulates object metadata IDs and submits when the size threshold is reached.
 ///
-/// # Type Parameters:
+/// # Type Parameters
 ///
-/// * [`Submitter`]: A type that implements the [`BufferSubmitter`] trait for submitting buffered
+/// * `Submitter` - A type that implements the [`BufferSubmitter`] trait for submitting buffered
 ///   data.
 pub struct Buffer<Submitter: BufferSubmitter> {
     submitter: Submitter,
@@ -43,7 +47,7 @@ impl<Submitter: BufferSubmitter> Buffer<Submitter> {
     ///
     /// # Returns
     ///
-    /// A newly created [`Buffer`] with the given submitter of type `T` and size threshold.
+    /// A newly created [`Buffer`] with the given submitter of type `Submitter` and size threshold.
     pub const fn new(submitter: Submitter, size_threshold: u64) -> Self {
         Self {
             submitter,
@@ -62,9 +66,9 @@ impl<Submitter: BufferSubmitter> Buffer<Submitter> {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * Forwards [`Self::submit`]'s return values on failure.
+    /// * [`Self::submit`]'s errors.
     pub async fn add(
         &mut self,
         object_metadata_to_ingest: Vec<CompressionBufferEntry>,
@@ -91,9 +95,9 @@ impl<Submitter: BufferSubmitter> Buffer<Submitter> {
     ///
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * Forwards [`Submitter::submit`]'s return values on failure.
+    /// * [`BufferSubmitter::submit`]'s errors.
     pub async fn submit(&mut self) -> Result<()> {
         if self.buf.is_empty() {
             return Ok(());

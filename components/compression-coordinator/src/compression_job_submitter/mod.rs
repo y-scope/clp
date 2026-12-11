@@ -1,5 +1,5 @@
-//! The compression-job-submission API trait for driving CLP compression jobs on a Spider
-//! (Huntsman) cluster.
+//! The compression-job-submission API trait for driving CLP compression jobs on a Spider (Huntsman)
+//! cluster.
 
 mod spider;
 
@@ -78,7 +78,7 @@ pub trait CompressionJobSubmitter: Clone + Send + Sync {
     ///
     /// # Errors
     ///
-    /// Implementations must document their error conditions.
+    /// Implementations document their errors.
     async fn submit_compression_job<ManifestType: CompressionManifest>(
         &self,
         compression_job_id: CompressionJobId,
@@ -107,7 +107,7 @@ pub trait CompressionJobSubmitter: Clone + Send + Sync {
     ///
     /// # Errors
     ///
-    /// Implementations must document their error conditions.
+    /// Implementations document their errors.
     async fn run_compression_job_to_completion(
         &self,
         spider_job_id: JobId,

@@ -13,8 +13,7 @@ pub trait IngestionJobState: Send + Sync + Clone + 'static {
     ///
     /// # Errors
     ///
-    /// Implementations **must document** the specific error variants they may return and the
-    /// conditions under which those errors occur.
+    /// Implementations document their errors.
     async fn start(&self) -> anyhow::Result<()>;
 
     /// Ends the ingestion job.
@@ -25,15 +24,14 @@ pub trait IngestionJobState: Send + Sync + Clone + 'static {
     ///
     /// # Errors
     ///
-    /// Implementations **must document** the specific error variants they may return and the
-    /// conditions under which those errors occur.
+    /// Implementations document their errors.
     async fn end(&self) -> anyhow::Result<()>;
 
     /// Fails the ingestion job.
     ///
     /// # Parameters
     ///
-    /// * `msg`: A message describing the failure reason.
+    /// * `msg` - A message describing the failure reason.
     ///
     /// # NOTE
     ///
@@ -50,7 +48,7 @@ pub trait SqsListenerState: Send + Sync + Clone + 'static {
     ///
     /// # Parameters
     ///
-    /// * `objects`: The object metadata to ingest.
+    /// * `objects` - The object metadata to ingest.
     ///
     /// # Returns
     ///
@@ -58,8 +56,7 @@ pub trait SqsListenerState: Send + Sync + Clone + 'static {
     ///
     /// # Errors
     ///
-    /// Implementations **must document** the specific error variants they may return and the
-    /// conditions under which those errors occur.
+    /// Implementations document their errors.
     async fn ingest(&self, objects: Vec<ObjectMetadata>) -> anyhow::Result<()>;
 }
 
@@ -70,8 +67,8 @@ pub trait S3ScannerState: Send + Sync + Clone + 'static {
     ///
     /// # Parameters
     ///
-    /// * `objects`: The object metadata to ingest.
-    /// * `last_ingested_key`: The last ingested S3 object key.
+    /// * `objects` - The object metadata to ingest.
+    /// * `last_ingested_key` - The last ingested S3 object key.
     ///
     /// # Returns
     ///
@@ -79,8 +76,7 @@ pub trait S3ScannerState: Send + Sync + Clone + 'static {
     ///
     /// # Errors
     ///
-    /// Implementations **must document** the specific error variants they may return and the
-    /// conditions under which those errors occur.
+    /// Implementations document their errors.
     async fn ingest(
         &self,
         objects: Vec<ObjectMetadata>,
@@ -118,9 +114,9 @@ impl IngestionJobState for ZeroFaultToleranceIngestionJobState {
 impl SqsListenerState for ZeroFaultToleranceIngestionJobState {
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * Forwards [`mpsc::Sender::send`]'s return values on failure.
+    /// * [`mpsc::Sender::send`]'s errors.
     async fn ingest(&self, objects: Vec<ObjectMetadata>) -> anyhow::Result<()> {
         self.sender.send(objects).await?;
         Ok(())
@@ -131,9 +127,9 @@ impl SqsListenerState for ZeroFaultToleranceIngestionJobState {
 impl S3ScannerState for ZeroFaultToleranceIngestionJobState {
     /// # Errors
     ///
-    /// Returns an error if:
+    /// ## Forwarded from calls
     ///
-    /// * Forwards [`mpsc::Sender::send`]'s return values on failure.
+    /// * [`mpsc::Sender::send`]'s errors.
     async fn ingest(
         &self,
         objects: Vec<ObjectMetadata>,
