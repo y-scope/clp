@@ -121,15 +121,14 @@ impl<'context_lifetime, ClpDbType: DatasetLookup + ArchiveLookup>
 ///
 /// # Returns
 ///
-/// The requested datasets, in the requested order, each paired with its ID from `dataset_ids`, on
-/// success.
+/// The requested datasets, each paired with its ID from `dataset_ids`, on success.
 ///
 /// # Errors
 ///
 /// ## Returned directly
 ///
-/// * [`Error::InvalidJobConfig`] naming, in the requested order, every requested dataset that isn't
-///   in `dataset_ids`, if there is any.
+/// * [`Error::InvalidJobConfig`] if any requested dataset isn't in `dataset_ids`. The error names
+///   every such dataset.
 fn resolve_dataset_ids(
     requested_datasets: Vec<DatasetName>,
     dataset_ids: &HashMap<DatasetName, DatasetId>,
@@ -169,7 +168,7 @@ mod tests {
     use crate::Error;
 
     #[test]
-    fn resolve_dataset_ids_keeps_the_requested_order_and_fails_if_any_dataset_is_missing()
+    fn resolve_dataset_ids_pairs_each_dataset_with_its_id_or_names_the_missing_ones()
     -> anyhow::Result<()> {
         let [logs, other, missing, absent]: [DatasetName; 4] = [
             "logs".parse()?,
