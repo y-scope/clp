@@ -402,7 +402,9 @@ fn publish_files(
 async fn prepare_metadata_collection(
     config: &ResultsCache,
 ) -> anyhow::Result<Collection<Document>> {
-    let options = parse_results_cache_uri(config.uri().as_str()).await?;
+    let (options, _) = parse_results_cache_uri(config.uri().as_str())
+        .await?
+        .into_parts();
     let client = Client::with_options(options)?;
     Ok(client
         .database(&config.db_name)
