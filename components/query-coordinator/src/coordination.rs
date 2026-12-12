@@ -290,8 +290,9 @@ impl Coordinator {
     /// This is a best-effort update; if it fails, the error is logged and otherwise ignored.
     async fn mark_undecodable_job_failed(&self, job_id: QueryJobId) {
         const QUERY: &str = formatcp!(
-            "UPDATE `{table}` SET `status` = ?, `status_msg` = ? WHERE `id` = ? AND `status` = ? \
-             AND `spider_id` IS NULL;",
+            "UPDATE `{table}` SET `status` = ?, `status_msg` = ?, `duration` = \
+             TIMESTAMPDIFF(MICROSECOND, `start_time`, CURRENT_TIMESTAMP(3)) / 1000000 WHERE `id` \
+             = ? AND `status` = ? AND `spider_id` IS NULL;",
             table = QUERY_JOBS_TABLE_NAME,
         );
         tracing::info!(job_id = % job_id, "Failing the query job.");

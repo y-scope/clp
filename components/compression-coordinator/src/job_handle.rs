@@ -128,7 +128,8 @@ impl<SubmitterType: CompressionJobSubmitter> CompressionJobHandle<SubmitterType>
     /// This method prepares the compression tasks' inputs, ensures the dataset's metadata tables
     /// exist, submits the job, persists the Spider job ID it was assigned, and then waits for the
     /// job to reach a terminal state. On any failure, the compression job is marked as
-    /// [`CompressionJobStatus::Failed`] before the error is returned.
+    /// [`CompressionJobStatus::Failed`], unless it's already terminal, before the error is
+    /// returned.
     ///
     /// # Errors
     ///
@@ -150,7 +151,8 @@ impl<SubmitterType: CompressionJobSubmitter> CompressionJobHandle<SubmitterType>
     ///
     /// This method skips submission and waits for the Spider job identified by `spider_job_id` to
     /// reach a terminal state. On failure, the compression job is marked as
-    /// [`CompressionJobStatus::Failed`] before the error is returned.
+    /// [`CompressionJobStatus::Failed`], unless it's already terminal, before the error is
+    /// returned.
     ///
     /// NOTE: It's the caller's responsibility to ensure that the given Spider job ID is associated
     /// with the compression job.
@@ -261,7 +263,8 @@ impl<SubmitterType: CompressionJobSubmitter> CompressionJobHandle<SubmitterType>
     ///
     /// This method logs the original error and attempts to mark the compression job as
     /// [`CompressionJobStatus::Failed`] in the CLP database. The stored status message includes the
-    /// original error message.
+    /// original error message. A job that is no longer [`CompressionJobStatus::Pending`] or
+    /// [`CompressionJobStatus::Running`] is left unchanged, which is logged.
     ///
     /// If updating the job status fails, the status-update error is logged for observability and
     /// otherwise ignored.
@@ -272,15 +275,23 @@ impl<SubmitterType: CompressionJobSubmitter> CompressionJobHandle<SubmitterType>
             "Compression job failed.",
         );
         let status_message = format!("Compression job failed: {err}");
-        if let Err(e) = self
-            .update_job_status(CompressionJobStatus::Failed, Some(status_message))
-            .await
-        {
-            tracing::error!(
-                compression_job_id = % self.compression_job_id,
-                error = % e,
-                "Failed to update job status on a job failure.",
-            );
+        match self.mark_job_failed(&status_message).await {
+            Ok(MarkJobFailedOutcome::Marked) => {}
+            Ok(MarkJobFailedOutcome::Unchanged { status }) => {
+                tracing::warn!(
+                    compression_job_id = % self.compression_job_id,
+                    status = ? status,
+                    "Compression job is no longer pending or running; skipped marking it as \
+                     failed.",
+                );
+            }
+            Err(e) => {
+                tracing::error!(
+                    compression_job_id = % self.compression_job_id,
+                    error = % e,
+                    "Failed to update job status on a job failure.",
+                );
+            }
         }
     }
 
@@ -639,15 +650,16 @@ impl<SubmitterType: CompressionJobSubmitter> CompressionJobHandle<SubmitterType>
     /// Waits for the associated Spider job to complete and finalizes the compression job.
     ///
     /// This method monitors the specified Spider job until it reaches a terminal state, then
-    /// updates the compression job according to the Spider job's result.
+    /// updates the compression job according to the Spider job's result. If the Spider job failed
+    /// or was cancelled, the compression job is marked as [`CompressionJobStatus::Failed`] unless
+    /// it's already terminal.
     ///
     /// # Errors
     ///
     /// ## Forwarded from calls
     ///
     /// * [`CompressionJobSubmitter::run_compression_job_to_completion`]'s errors.
-    /// * [`Self::get_job_status`]'s errors.
-    /// * [`Self::update_job_status`]'s errors.
+    /// * [`Self::mark_job_failed`]'s errors.
     async fn to_completion(&self, spider_job_id: SpiderJobId) -> Result<(), Error> {
         let outcome = self
             .job_submitter
@@ -664,39 +676,33 @@ impl<SubmitterType: CompressionJobSubmitter> CompressionJobHandle<SubmitterType>
             "Compression job reached a terminal state.",
         );
 
-        match outcome {
+        let status_message = match outcome {
             // The commit task records the successful CLP job status and publishes the archives in
             // the same transaction.
-            CompressionJobOutcome::Succeeded => Ok(()),
+            CompressionJobOutcome::Succeeded => return Ok(()),
             CompressionJobOutcome::Failed { error_message } => {
-                if CompressionJobStatus::Succeeded == self.get_job_status().await? {
-                    // NOTE: The commit task may successfully proceed but fail to report to Spider's
-                    // control unit. In that case, the compression outcome has already committed to
-                    // CLP DB, and thus the job should be considered `Succeeded`.
-                    return Ok(());
-                }
-                self.update_job_status(
-                    CompressionJobStatus::Failed,
-                    Some(format!(
-                        "The Spider compression job failed: {error_message}"
-                    )),
-                )
-                .await
+                format!("The Spider compression job failed: {error_message}")
             }
             CompressionJobOutcome::Cancelled => {
-                if CompressionJobStatus::Succeeded == self.get_job_status().await? {
-                    // NOTE: The commit task may successfully proceed but fail to report to Spider's
-                    // control unit. In that case, the compression outcome has already committed to
-                    // CLP DB, and thus the job should be considered `Succeeded`.
-                    return Ok(());
-                }
-                self.update_job_status(
-                    CompressionJobStatus::Failed,
-                    Some("The Spider compression job was cancelled.".to_owned()),
-                )
-                .await
+                "The Spider compression job was cancelled.".to_owned()
+            }
+        };
+        match self.mark_job_failed(&status_message).await? {
+            MarkJobFailedOutcome::Marked => {}
+            MarkJobFailedOutcome::Unchanged { status } => {
+                // NOTE: The commit task may successfully proceed but fail to report to Spider's
+                // control unit. In that case, the compression outcome has already committed to CLP
+                // DB, and thus the job should be considered `Succeeded`.
+                tracing::info!(
+                    compression_job_id = % self.compression_job_id,
+                    spider_job_id = % spider_job_id,
+                    status = ? status,
+                    "Compression job is no longer pending or running; skipped marking it as \
+                     failed.",
+                );
             }
         }
+        Ok(())
     }
 
     /// Reads the current status of the compression job from the CLP database.
@@ -707,44 +713,59 @@ impl<SubmitterType: CompressionJobSubmitter> CompressionJobHandle<SubmitterType>
     ///
     /// # Errors
     ///
+    /// ## Returned directly
+    ///
+    /// * [`Error::CompressionJobNotFound`] if the compression job doesn't exist.
+    ///
     /// ## Forwarded from calls
     ///
-    /// * [`sqlx::query::QueryScalar::fetch_one`]'s errors.
+    /// * [`sqlx::query::QueryScalar::fetch_optional`]'s errors.
     async fn get_job_status(&self) -> Result<CompressionJobStatus, Error> {
         let job_status: CompressionJobStatus = sqlx::query_scalar(formatcp!(
             "SELECT `status` FROM `{COMPRESSION_JOBS_TABLE_NAME}` WHERE `id` = ?"
         ))
         .bind(self.compression_job_id)
-        .fetch_one(&self.context.db_pool)
-        .await?;
+        .fetch_optional(&self.context.db_pool)
+        .await?
+        .ok_or(Error::CompressionJobNotFound(self.compression_job_id))?;
 
         Ok(job_status)
     }
 
-    /// Updates the compression job status in the CLP database.
+    /// Marks the compression job as [`CompressionJobStatus::Failed`] with `status_message` and
+    /// records its duration in the CLP database, if the job is still
+    /// [`CompressionJobStatus::Pending`] or [`CompressionJobStatus::Running`].
+    ///
+    /// # Returns
+    ///
+    /// A [`MarkJobFailedOutcome`] telling whether the job was marked as failed on success.
     ///
     /// # Errors
     ///
     /// ## Forwarded from calls
     ///
     /// * [`sqlx::query::Query::execute`]'s errors.
-    async fn update_job_status(
-        &self,
-        job_status: CompressionJobStatus,
-        status_message: Option<String>,
-    ) -> Result<(), Error> {
-        let status_message = status_message.as_ref().map_or("", String::as_str);
-        sqlx::query(formatcp!(
-            "UPDATE `{COMPRESSION_JOBS_TABLE_NAME}` SET `status` = ?, `status_msg` = ? WHERE `id` \
-             = ?"
+    /// * [`Self::get_job_status`]'s errors.
+    async fn mark_job_failed(&self, status_message: &str) -> Result<MarkJobFailedOutcome, Error> {
+        let result = sqlx::query(formatcp!(
+            "UPDATE `{COMPRESSION_JOBS_TABLE_NAME}` SET `status` = ?, `status_msg` = ?, \
+             `duration` = TIMESTAMPDIFF(MICROSECOND, `start_time`, CURRENT_TIMESTAMP(3)) / \
+             1000000 WHERE `id` = ? AND `status` IN (?, ?)"
         ))
-        .bind(job_status)
+        .bind(CompressionJobStatus::Failed)
         .bind(status_message)
         .bind(self.compression_job_id)
+        .bind(CompressionJobStatus::Pending)
+        .bind(CompressionJobStatus::Running)
         .execute(&self.context.db_pool)
         .await?;
+        if result.rows_affected() != 0 {
+            return Ok(MarkJobFailedOutcome::Marked);
+        }
 
-        Ok(())
+        Ok(MarkJobFailedOutcome::Unchanged {
+            status: self.get_job_status().await?,
+        })
     }
 }
 
@@ -757,6 +778,16 @@ struct S3ObjectMetadataRow {
     bucket: String,
     key: String,
     size: u64,
+}
+
+/// The outcome of marking a compression job as [`CompressionJobStatus::Failed`].
+enum MarkJobFailedOutcome {
+    /// The job was marked as [`CompressionJobStatus::Failed`].
+    Marked,
+
+    /// The job was no longer [`CompressionJobStatus::Pending`] or
+    /// [`CompressionJobStatus::Running`], so it was left unchanged.
+    Unchanged { status: CompressionJobStatus },
 }
 
 /// Throughput and latency assumptions for estimating a compression task's timeouts.

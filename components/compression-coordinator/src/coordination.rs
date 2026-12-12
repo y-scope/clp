@@ -244,13 +244,15 @@ impl Coordinator {
         Ok(())
     }
 
-    /// Marks the compression job identified by `job_id` as [`CompressionJobStatus::Failed`].
+    /// Marks the compression job identified by `job_id` as [`CompressionJobStatus::Failed`] and
+    /// records its duration.
     ///
     /// This is a best-effort update; if it fails, the error is logged and otherwise ignored.
     async fn mark_job_failed(&self, job_id: CompressionJobId, status_msg: &str) {
         const QUERY: &str = formatcp!(
             "UPDATE `{table}` SET `status` = ?, `status_msg` = ?, `update_time` = \
-             CURRENT_TIMESTAMP() WHERE `id` = ?;",
+             CURRENT_TIMESTAMP(), `duration` = TIMESTAMPDIFF(MICROSECOND, `start_time`, \
+             CURRENT_TIMESTAMP(3)) / 1000000 WHERE `id` = ?;",
             table = COMPRESSION_JOBS_TABLE_NAME,
         );
         tracing::info!(job_id = % job_id, "Failing the compression job.");
