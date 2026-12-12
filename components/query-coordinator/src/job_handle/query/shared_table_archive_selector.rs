@@ -128,7 +128,10 @@ impl<'context_lifetime, ClpDbType: DatasetLocking + ArchiveLookup>
 ///
 /// # Returns
 ///
-/// The requested datasets, each paired with its ID from `dataset_ids`, on success.
+/// A vector of tuples on success, one per requested dataset, where each tuple contains:
+///
+/// * The dataset's name.
+/// * The dataset's ID from `dataset_ids`.
 ///
 /// # Errors
 ///
