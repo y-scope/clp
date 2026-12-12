@@ -14,10 +14,8 @@ use clp_package_cli::INTERRUPTED_EXIT_CODE;
 use clp_package_cli::TerminationSignals;
 use clp_package_cli::run_on_runtime;
 use clp_package_cli::set_up_logging;
-use clp_rust_utils::clp_config::package::config::ArchiveOutput;
 use clp_rust_utils::clp_config::package::config::Config;
 use clp_rust_utils::clp_config::package::credentials::Database as DatabaseCredentials;
-use clp_rust_utils::dataset::DatasetConfig;
 use clp_rust_utils::dataset::DatasetName;
 
 /// Command-line arguments for `db-table-creator`.
@@ -121,10 +119,12 @@ async fn create_tables_and_default_dataset(config: &Config) -> anyhow::Result<()
         .acquire()
         .await
         .context("failed to acquire a database connection")?;
-    match connection
-        .create_or_get_dataset(&default_dataset(&config.archive_output))
-        .await
-    {
+    let name = DatasetName::default();
+    let default_dataset = NewDataset {
+        config: config.archive_output.default_dataset_config(&name),
+        name,
+    };
+    match connection.create_or_get_dataset(&default_dataset).await {
         Ok(dataset_id) => tracing::info!("The `default` dataset exists with ID {dataset_id}."),
         Err(clp_db::Error::DatasetDeleted) => tracing::warn!(
             "The `default` dataset is marked as deleted, so compression into it will fail."
@@ -136,19 +136,4 @@ async fn create_tables_and_default_dataset(config: &Config) -> anyhow::Result<()
         Err(error) => return Err(error).context("failed to create or get the `default` dataset"),
     }
     Ok(())
-}
-
-/// # Returns
-///
-/// The `default` dataset with the package-wide defaults: its archives are stored in
-/// `archive_output`'s storage directory for it, and it has no retention period of its own.
-fn default_dataset(archive_output: &ArchiveOutput) -> NewDataset {
-    let name = DatasetName::default();
-    NewDataset {
-        config: DatasetConfig {
-            archive_storage_path: archive_output.dataset_archive_storage_directory(&name),
-            retention_period_minutes: None,
-        },
-        name,
-    }
 }
