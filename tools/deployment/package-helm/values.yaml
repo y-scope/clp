@@ -175,9 +175,8 @@ clpConfig:
     query_task_max_retry: 1
     result_polling_interval_millisecs: 100
     termination_timeout_secs: 30
-    # Initial archive batch size for adaptive top-N searches. Must be positive when set.
-    # Null uses the total shared and query worker replicas.
-    top_n_initial_batch_size: null
+    # Initial archive batch size for adaptive top-N searches. Must be positive.
+    top_n_initial_batch_size: 6
 
   results_cache:
     # Host and port for the results cache service. When "results_cache" is in `bundled`, the host is

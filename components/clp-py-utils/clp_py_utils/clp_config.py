@@ -879,8 +879,6 @@ class SpiderLiveness(BaseModel):
 class SpiderWorkerPool(BaseModel):
     """A pool of Spider workers."""
 
-    model_config = ConfigDict(extra="forbid")
-
     replicas: NonNegativeInt = 2
 
 
@@ -915,8 +913,8 @@ class Spider(BaseModel):
     worker: SpiderWorker = SpiderWorker()
 
     def dump_to_primitive_dict(self):
-        """:return: The Spider connection and worker pool settings used by CLP services."""
-        return self.model_dump(include={"host": True, "port": True, "worker": {"pools"}})
+        """:return: A dictionary representation of this model, excluding Spider's own settings."""
+        return self.model_dump(exclude={"storage", "scheduler", "worker"})
 
     def transform_for_container(self):
         self.host = SPIDER_STORAGE_COMPONENT_NAME
@@ -962,7 +960,7 @@ class QueryCoordinator(BaseModel):
     query_task_max_retry: NonNegativeInt = 1
     result_polling_interval_millisecs: PositiveInt = 100
     termination_timeout_secs: PositiveInt = 30
-    top_n_initial_batch_size: PositiveInt | None = None
+    top_n_initial_batch_size: PositiveInt = 6
     # This field is loaded at runtime through `load_credentials_from_file`.
     resource_group_password: str | None = None
 

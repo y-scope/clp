@@ -93,7 +93,6 @@ impl Coordinator {
     ///
     /// ## Forwarded from calls
     ///
-    /// * [`resolve_top_n_initial_batch_size`]'s errors.
     /// * [`mongodb::Client::with_uri_str`]'s errors.
     /// * [`spider_client::SpiderClientBuilder::connect`]'s errors.
     /// * [`ExternalResourceGroupCredentials::from_env`]'s errors.
@@ -118,10 +117,6 @@ impl Coordinator {
             )));
         }
 
-        let top_n_initial_batch_size = resolve_top_n_initial_batch_size(
-            coordinator_config.top_n_initial_batch_size,
-            spider_config.query_worker_count(),
-        )?;
         let mongodb_client =
             mongodb::Client::with_uri_str(results_cache_config.uri().as_str()).await?;
         let spider_host = spider_config.host.as_str();
@@ -178,7 +173,7 @@ impl Coordinator {
             spider_client,
             db_pool,
             job_handle_context,
-            top_n_initial_batch_size,
+            top_n_initial_batch_size: coordinator_config.top_n_initial_batch_size,
             is_first_fetch: true,
             job_polling_interval,
             cancellation_token: cancellation_token.clone(),
@@ -572,59 +567,4 @@ struct PendingJobRowProjection {
     #[sqlx(rename = "job_config")]
     serialized_job_config: Vec<u8>,
     job_creation_timestamp_millisecs: i64,
-}
-
-/// # Returns
-///
-/// The configured initial batch size or the capacity of the query workers on success.
-///
-/// # Errors
-///
-/// ## Returned directly
-///
-/// * [`Error::InvalidConfiguration`] if the initial batch size is omitted and no workers can run
-///   query tasks.
-fn resolve_top_n_initial_batch_size(
-    configured_batch_size: Option<NonZeroUsize>,
-    query_worker_count: usize,
-) -> Result<NonZeroUsize, Error> {
-    configured_batch_size
-        .or_else(|| NonZeroUsize::new(query_worker_count))
-        .ok_or_else(|| {
-            Error::InvalidConfiguration(
-                "top-N planning requires query workers or an explicit initial batch size"
-                    .to_owned(),
-            )
-        })
-}
-
-#[cfg(test)]
-mod tests {
-    use std::num::NonZeroUsize;
-
-    use super::resolve_top_n_initial_batch_size;
-    use crate::Error;
-
-    #[test]
-    fn top_n_batch_size_uses_capacity_or_a_positive_override() {
-        assert!(matches!(
-            resolve_top_n_initial_batch_size(None, 0),
-            Err(Error::InvalidConfiguration(_))
-        ));
-        assert_eq!(
-            resolve_top_n_initial_batch_size(None, 6)
-                .expect("positive capacity should be valid")
-                .get(),
-            6
-        );
-
-        for query_worker_count in [0, 6] {
-            assert_eq!(
-                resolve_top_n_initial_batch_size(NonZeroUsize::new(3), query_worker_count)
-                    .expect("positive override should be valid")
-                    .get(),
-                3
-            );
-        }
-    }
 }

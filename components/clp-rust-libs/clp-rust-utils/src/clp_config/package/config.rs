@@ -702,7 +702,7 @@ pub struct QueryCoordinator {
     pub query_task_max_retry: u32,
     pub result_polling_interval_millisecs: NonZeroU64,
     pub termination_timeout_secs: NonZeroU64,
-    pub top_n_initial_batch_size: Option<NonZeroUsize>,
+    pub top_n_initial_batch_size: NonZeroUsize,
 }
 
 impl Default for QueryCoordinator {
@@ -720,7 +720,8 @@ impl Default for QueryCoordinator {
                 .expect("default result polling interval should not be zero"),
             termination_timeout_secs: NonZeroU64::new(30)
                 .expect("default termination timeout should not be zero"),
-            top_n_initial_batch_size: None,
+            top_n_initial_batch_size: NonZeroUsize::new(6)
+                .expect("default top-N initial batch size should not be zero"),
         }
     }
 }
@@ -773,15 +774,6 @@ impl Default for CompressionCoordinator {
 pub struct Spider {
     pub host: NonEmptyString,
     pub port: u16,
-    worker: SpiderWorker,
-}
-
-impl Spider {
-    #[must_use]
-    pub const fn query_worker_count(&self) -> usize {
-        let pools = &self.worker.pools;
-        pools.general.replicas.saturating_add(pools.query.replicas)
-    }
 }
 
 impl Default for Spider {
@@ -789,7 +781,6 @@ impl Default for Spider {
         Self {
             host: NonEmptyString::from_static_str("localhost"),
             port: 50051,
-            worker: SpiderWorker::default(),
         }
     }
 }
@@ -799,40 +790,6 @@ impl Default for Spider {
 pub struct PollingBackoff {
     pub init_backoff_millisecs: NonZeroU64,
     pub max_backoff_millisecs: NonZeroU64,
-}
-
-#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq)]
-#[serde(default)]
-struct SpiderWorker {
-    pools: SpiderWorkerPools,
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
-#[serde(default)]
-struct SpiderWorkerPools {
-    general: SpiderWorkerPool,
-    query: SpiderWorkerPool,
-}
-
-impl Default for SpiderWorkerPools {
-    fn default() -> Self {
-        Self {
-            general: SpiderWorkerPool::default(),
-            query: SpiderWorkerPool { replicas: 4 },
-        }
-    }
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
-#[serde(default, deny_unknown_fields)]
-struct SpiderWorkerPool {
-    replicas: usize,
-}
-
-impl Default for SpiderWorkerPool {
-    fn default() -> Self {
-        Self { replicas: 2 }
-    }
 }
 
 /// # Returns
@@ -864,7 +821,6 @@ mod tests {
     use super::Database;
     use super::LogsInput;
     use super::Package;
-    use super::Spider;
     use super::SpiderTaskExecutorConfig;
     use super::StorageEngine;
     use super::StreamOutput;
@@ -1075,35 +1031,36 @@ mod tests {
     }
 
     #[test]
-    fn query_worker_count_includes_general_and_query_pools() {
-        let spider: Spider = serde_json::from_value(serde_json::json!({
-            "worker": {"pools": {
-                "general": {"replicas": 3},
-                "query": {"replicas": 7},
-                "compression": {"replicas": 12},
-            }},
-        }))
-        .expect("valid Spider worker pool configuration");
+    fn package_config_defaults_top_n_initial_batch_size() {
+        let config: Config = yaml_serde::from_str("query_coordinator: {}")
+            .expect("valid package configuration with default query coordinator settings");
+        let coordinator = config
+            .query_coordinator
+            .expect("query coordinator is enabled in the config");
 
-        assert_eq!(Spider::default().query_worker_count(), 6);
-        assert_eq!(spider.query_worker_count(), 10);
+        assert_eq!(coordinator.top_n_initial_batch_size.get(), 6);
     }
 
     #[test]
-    fn package_config_rejects_misspelled_worker_replica_count() {
-        let error = yaml_serde::from_str::<Config>(
-            r"
-spider:
-  worker:
-    pools:
-      query:
-        repilcas: 0
-",
-        )
-        .expect_err("the config should reject an unknown worker pool field");
+    fn package_config_accepts_a_positive_top_n_initial_batch_size() {
+        let config: Config =
+            yaml_serde::from_str("query_coordinator: {top_n_initial_batch_size: 3}")
+                .expect("valid package configuration with an explicit batch size");
+        let coordinator = config
+            .query_coordinator
+            .expect("query coordinator is enabled in the config");
+
+        assert_eq!(coordinator.top_n_initial_batch_size.get(), 3);
+    }
+
+    #[test]
+    fn package_config_rejects_a_zero_top_n_initial_batch_size() {
+        let error =
+            yaml_serde::from_str::<Config>("query_coordinator: {top_n_initial_batch_size: 0}")
+                .expect_err("the config should reject a zero initial batch size");
 
         assert!(
-            error.to_string().contains("unknown field `repilcas`"),
+            error.to_string().contains("top_n_initial_batch_size"),
             "{error}"
         );
     }
