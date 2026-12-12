@@ -985,6 +985,7 @@ dependencies = [
  "anyhow",
  "bytes",
  "clap",
+ "clp-db",
  "clp-rust-utils",
  "non-empty-string",
  "reqwest",
