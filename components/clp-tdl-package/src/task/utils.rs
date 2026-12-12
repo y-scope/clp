@@ -13,6 +13,7 @@ use clp_rust_utils::clp_config::package::credentials;
 use clp_rust_utils::s3::create_new_client;
 use non_empty_string::NonEmptyString;
 use secrecy::SecretString;
+use spider_tdl::TdlError;
 
 /// Attempts to remove registered temporary paths on drop, logging cleanup failures.
 pub(super) struct TmpFileDeleter {
@@ -198,6 +199,16 @@ pub(super) fn db_credentials_from_env() -> anyhow::Result<credentials::Database>
         user,
         password: SecretString::from(password),
     })
+}
+
+/// # Returns
+///
+/// The original [`TdlError`], if present, or an execution error with the full error chain.
+pub(super) fn into_tdl_error(error: anyhow::Error) -> TdlError {
+    match error.downcast::<TdlError>() {
+        Ok(error) => error,
+        Err(error) => TdlError::ExecutionError(format!("{error:#}")),
+    }
 }
 
 #[cfg(test)]
