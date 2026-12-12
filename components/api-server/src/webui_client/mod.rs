@@ -1,5 +1,10 @@
 //! A client for the operations that back the `WebUI`'s routes.
 
+#[expect(
+    dead_code,
+    reason = "the metadata routes call it once they switch to the shared metadata tables"
+)]
+mod clp_s_metadata;
 mod compression;
 mod logs_input;
 mod metadata;

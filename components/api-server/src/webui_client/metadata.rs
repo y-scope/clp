@@ -4,6 +4,7 @@ use std::collections::HashSet;
 
 use chrono::DateTime;
 use chrono::Utc;
+use clp_db::ArchiveTimestampRange;
 use clp_rust_utils::clp_config::package::config::StorageEngine;
 use clp_rust_utils::dataset::DatasetName;
 use clp_rust_utils::job_config::COMPRESSION_JOBS_TABLE_NAME;
@@ -28,6 +29,15 @@ pub struct TimeRange {
     pub end_timestamp: i64,
 }
 
+impl From<ArchiveTimestampRange> for TimeRange {
+    fn from(range: ArchiveTimestampRange) -> Self {
+        Self {
+            begin_timestamp: range.begin_timestamp_millisecs(),
+            end_timestamp: range.end_timestamp_millisecs(),
+        }
+    }
+}
+
 /// Aggregated space-savings statistics.
 #[derive(Debug, Serialize, sqlx::FromRow, ToSchema)]
 pub struct SpaceSavings {
@@ -35,6 +45,19 @@ pub struct SpaceSavings {
     pub total_uncompressed_size: i64,
     /// Total compressed size of all archives, in bytes.
     pub total_compressed_size: i64,
+}
+
+impl TryFrom<clp_db::SpaceSavings> for SpaceSavings {
+    type Error = ClientError;
+
+    fn try_from(space_savings: clp_db::SpaceSavings) -> Result<Self, Self::Error> {
+        let to_signed =
+            |size: u64| i64::try_from(size).map_err(|_| ClientError::ArchiveSizeOutOfRange(size));
+        Ok(Self {
+            total_uncompressed_size: to_signed(space_savings.num_uncompressed_bytes)?,
+            total_compressed_size: to_signed(space_savings.num_compressed_bytes)?,
+        })
+    }
 }
 
 /// Ingestion details statistics.
@@ -678,8 +701,10 @@ mod tests {
     use super::IngestionDetailsRowProjection;
     use super::QuerySpeed;
     use super::QuerySpeedRowProjection;
+    use super::SpaceSavings;
     use super::TimeRange;
     use super::TimeRangeRowProjection;
+    use crate::error::ClientError;
     use crate::webui_client::WebuiClient;
 
     fn non_empty(value: &str) -> NonEmptyString {
@@ -706,6 +731,37 @@ mod tests {
                 end_timestamp: 2,
             })
         );
+    }
+
+    #[test]
+    fn space_savings_keep_sizes_up_to_i64_max_and_reject_larger_ones() -> anyhow::Result<()> {
+        const MAX_SIZE: u64 = i64::MAX.cast_unsigned();
+        const OUT_OF_RANGE_SIZE: u64 = MAX_SIZE + 1;
+
+        let space_savings = SpaceSavings::try_from(clp_db::SpaceSavings {
+            num_uncompressed_bytes: MAX_SIZE,
+            num_compressed_bytes: 10,
+        })?;
+        assert_eq!(space_savings.total_uncompressed_size, i64::MAX);
+        assert_eq!(space_savings.total_compressed_size, 10);
+
+        for (num_uncompressed_bytes, num_compressed_bytes) in
+            [(OUT_OF_RANGE_SIZE, 10), (100, OUT_OF_RANGE_SIZE)]
+        {
+            let result = SpaceSavings::try_from(clp_db::SpaceSavings {
+                num_uncompressed_bytes,
+                num_compressed_bytes,
+            });
+            assert!(
+                matches!(
+                    result,
+                    Err(ClientError::ArchiveSizeOutOfRange(OUT_OF_RANGE_SIZE))
+                ),
+                "unexpected result for {num_uncompressed_bytes} uncompressed and \
+                 {num_compressed_bytes} compressed bytes: {result:?}"
+            );
+        }
+        Ok(())
     }
 
     #[test]

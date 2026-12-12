@@ -197,6 +197,7 @@ impl From<ClientError> for HandlerError {
         match err {
             ClientError::QueryJobNotFound(_)
             | ClientError::DatasetNotFound(_)
+            | ClientError::ClpDb(clp_db::Error::DatasetNotFound | clp_db::Error::DatasetDeleted)
             | ClientError::LogEventNotFound { .. }
             | ClientError::LogsInput(LogsInputError::NotFound(_)) => Self::NotFound,
             ClientError::QueryJobAlreadyTerminated(_) | ClientError::QueryResultsNotStored(_) => {
@@ -208,6 +209,12 @@ impl From<ClientError> for HandlerError {
             }
             ClientError::StreamExtractionTimeout(_) => Self::GatewayTimeout(format!("{err}")),
             ClientError::Sql(_)
+            | ClientError::ClpDb(
+                clp_db::Error::DatasetConfigMismatch { .. }
+                | clp_db::Error::AmbiguousArchiveUuid { .. }
+                | clp_db::Error::CorruptedDbState(_)
+                | clp_db::Error::Sqlx(_),
+            )
             | ClientError::Mongo(_)
             | ClientError::QueryNotSucceeded
             | ClientError::Io(_)
@@ -226,6 +233,7 @@ impl From<ClientError> for HandlerError {
                 | LogsInputError::Unresolvable { .. },
             )
             | ClientError::CompressionJobIdOutOfRange(_)
+            | ClientError::ArchiveSizeOutOfRange(_)
             | ClientError::Telemetry(_) => Self::InternalServer,
         }
     }
@@ -842,6 +850,22 @@ mod tests {
             ),
             (
                 ClientError::CompressionJobIdOutOfRange(u64::MAX),
+                StatusCode::INTERNAL_SERVER_ERROR,
+            ),
+            (
+                ClientError::ClpDb(clp_db::Error::DatasetNotFound),
+                StatusCode::NOT_FOUND,
+            ),
+            (
+                ClientError::ClpDb(clp_db::Error::DatasetDeleted),
+                StatusCode::NOT_FOUND,
+            ),
+            (
+                ClientError::ClpDb(clp_db::Error::Sqlx(sqlx::Error::PoolTimedOut)),
+                StatusCode::INTERNAL_SERVER_ERROR,
+            ),
+            (
+                ClientError::ArchiveSizeOutOfRange(u64::MAX),
                 StatusCode::INTERNAL_SERVER_ERROR,
             ),
         ] {
