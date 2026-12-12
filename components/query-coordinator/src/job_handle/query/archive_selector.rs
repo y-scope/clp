@@ -4,7 +4,6 @@ use std::cmp::Reverse;
 
 use clp_rust_utils::clp_config::package::config::Database;
 use clp_rust_utils::dataset::DatasetName;
-use clp_rust_utils::dataset::NonEmptyDatasetNames;
 use clp_rust_utils::job_config::SearchQuery;
 use clp_rust_utils::job_config::TimeRange;
 use clp_rust_utils::types::ArchiveUuid;
@@ -70,7 +69,7 @@ impl<'context_lifetime> ArchiveSelector<'context_lifetime> {
     ///
     /// ## Forwarded from calls
     ///
-    /// * [`Self::deduplicate_and_validate_requested_datasets`]'s errors.
+    /// * [`NonEmptyDatasetNameSet::deduplicate_and_validate`]'s errors.
     /// * [`ensure_datasets_exist`]'s errors.
     /// * [`Self::fetch_archives`]'s errors.
     pub(super) async fn select(
@@ -79,7 +78,10 @@ impl<'context_lifetime> ArchiveSelector<'context_lifetime> {
         job_creation_timestamp_millisecs: i64,
         max_num_retry: u32,
     ) -> Result<Vec<(ArchiveMetadata, ExecutionPolicy)>, Error> {
-        let datasets = self.deduplicate_and_validate_requested_datasets(&query.datasets)?;
+        let datasets = NonEmptyDatasetNameSet::deduplicate_and_validate(
+            &query.datasets,
+            self.options.max_datasets_per_query,
+        )?;
         ensure_datasets_exist(self.db_pool, self.db_config, &datasets).await?;
 
         let retention_cutoff_millisecs = self
@@ -106,41 +108,6 @@ impl<'context_lifetime> ArchiveSelector<'context_lifetime> {
                 (archive, execution_policy)
             })
             .collect())
-    }
-
-    /// Validates and deduplicates the datasets requested by a query job.
-    ///
-    /// # Type Parameters
-    ///
-    /// * `'dataset_lifetime` - The lifetime of the requested dataset names.
-    ///
-    /// # Returns
-    ///
-    /// The distinct requested datasets on success.
-    ///
-    /// # Errors
-    ///
-    /// ## Returned directly
-    ///
-    /// * [`Error::InvalidJobConfig`] if the number of distinct datasets exceeds
-    ///   [`ArchiveSelectionOptions::max_datasets_per_query`].
-    fn deduplicate_and_validate_requested_datasets<'dataset_lifetime>(
-        &self,
-        requested_datasets: &'dataset_lifetime NonEmptyDatasetNames,
-    ) -> Result<NonEmptyDatasetNameSet<'dataset_lifetime>, Error> {
-        let datasets = NonEmptyDatasetNameSet::from(requested_datasets);
-
-        if let Some(max_datasets_per_query) = self.options.max_datasets_per_query
-            && datasets.len() > max_datasets_per_query.get()
-        {
-            return Err(Error::InvalidJobConfig(format!(
-                "the number of requested datasets ({}) exceeds `max_datasets_per_query` \
-                 ({max_datasets_per_query})",
-                datasets.len()
-            )));
-        }
-
-        Ok(datasets)
     }
 
     /// Selects archives from one dataset that overlap the query's time range and retention window.
@@ -226,60 +193,9 @@ fn build_archive_query(
 
 #[cfg(test)]
 mod tests {
-    use std::num::NonZeroUsize;
-
-    use clp_rust_utils::clp_config::package::config::Database;
-    use clp_rust_utils::dataset::DatasetName;
-    use clp_rust_utils::dataset::NonEmptyDatasetNames;
     use clp_rust_utils::job_config::TimeRange;
-    use sqlx::mysql::MySqlPoolOptions;
 
-    use super::ArchiveSelector;
     use super::build_archive_query;
-    use crate::Error;
-    use crate::job_handle::ArchiveSelectionOptions;
-
-    #[tokio::test]
-    async fn duplicate_requested_datasets_count_once_toward_max_datasets_per_query() {
-        let db_pool = MySqlPoolOptions::new()
-            .connect_lazy("mysql://localhost/clp-db")
-            .expect("the database URL should be valid");
-        let db_config = Database::default();
-        let options = ArchiveSelectionOptions {
-            archive_retention_period_millisecs: None,
-            max_datasets_per_query: NonZeroUsize::new(1),
-        };
-        let selector = ArchiveSelector::new(&db_pool, &db_config, &options);
-        let default_dataset = DatasetName::default();
-        let duplicates =
-            NonEmptyDatasetNames::try_from(vec![default_dataset.clone(), default_dataset.clone()])
-                .expect("dataset names should be non-empty");
-        assert_eq!(
-            selector
-                .deduplicate_and_validate_requested_datasets(&duplicates)
-                .expect("duplicate datasets should count once")
-                .iter()
-                .collect::<Vec<_>>(),
-            [&default_dataset]
-        );
-        let other_dataset: DatasetName = "other"
-            .parse()
-            .expect("name should be a valid dataset name");
-        let distinct = NonEmptyDatasetNames::try_from(vec![default_dataset, other_dataset])
-            .expect("dataset names should be non-empty");
-        let error = selector
-            .deduplicate_and_validate_requested_datasets(&distinct)
-            .expect_err("two distinct datasets should exceed the limit");
-        assert!(
-            matches!(
-                &error,
-                Error::InvalidJobConfig(message)
-                    if message == "the number of requested datasets (2) exceeds \
-                                   `max_datasets_per_query` (1)"
-            ),
-            "unexpected error: {error:?}"
-        );
-    }
 
     #[test]
     fn archive_query_uses_inclusive_retention_cutoff_and_only_exempts_zero_from_retention() {

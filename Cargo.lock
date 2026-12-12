@@ -3357,6 +3357,7 @@ dependencies = [
  "anyhow",
  "async-trait",
  "clap",
+ "clp-db",
  "clp-rust-utils",
  "const_format",
  "non-empty-string",
