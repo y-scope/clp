@@ -4,14 +4,13 @@ use std::cmp::Reverse;
 use std::collections::HashMap;
 
 use clp_db::ArchiveLookup;
-use clp_db::DatasetLookup;
+use clp_db::DatasetLocking;
 use clp_rust_utils::dataset::DatasetId;
 use clp_rust_utils::dataset::DatasetName;
 use clp_rust_utils::job_config::SearchQuery;
 use spider_core::task::ExecutionPolicy;
 
 use crate::Error;
-use crate::job_handle::ArchiveMetadata;
 use crate::job_handle::ArchiveSelectionOptions;
 use crate::job_handle::archive::NonEmptyDatasetNameSet;
 use crate::job_handle::archive::SEARCH_TIMEOUT_RATES;
@@ -25,12 +24,12 @@ use crate::job_handle::archive::task_execution_policy;
 ///
 /// * `'context_lifetime` - The lifetime of the CLP database handle and selection options.
 /// * `ClpDbType` - The type of the CLP database handle that the archives are selected from.
-pub(super) struct ArchiveSelector<'context_lifetime, ClpDbType: DatasetLookup + ArchiveLookup> {
+pub(super) struct ArchiveSelector<'context_lifetime, ClpDbType: DatasetLocking + ArchiveLookup> {
     clp_db: &'context_lifetime mut ClpDbType,
     options: &'context_lifetime ArchiveSelectionOptions,
 }
 
-impl<'context_lifetime, ClpDbType: DatasetLookup + ArchiveLookup>
+impl<'context_lifetime, ClpDbType: DatasetLocking + ArchiveLookup>
     ArchiveSelector<'context_lifetime, ClpDbType>
 {
     /// Creates an archive selector with the given CLP database handle and selection options.
@@ -47,17 +46,19 @@ impl<'context_lifetime, ClpDbType: DatasetLookup + ArchiveLookup>
 
     /// Prepares the task inputs for the query job.
     ///
-    /// This method validates and deduplicates the job's requested datasets, then retrieves from the
-    /// CLP database the metadata of the archives matching the query, ordered by descending archive
-    /// end timestamp, and attaches an execution policy derived from each archive's uncompressed
-    /// size to its task. The retention filter excludes archives that end before the cutoff, except
+    /// This method validates and deduplicates the job's requested datasets, locks them in shared
+    /// mode until the transaction ends, then retrieves from the CLP database the metadata of the
+    /// archives matching the query, ordered by descending archive end timestamp, and pairs each
+    /// archive's UUID with its dataset's name and an execution policy derived from the archive's
+    /// uncompressed size. The retention filter excludes archives that end before the cutoff, except
     /// archives without timestamps.
     ///
     /// # Returns
     ///
     /// A vector of tuples on success, where each tuple contains:
     ///
-    /// * The [`ArchiveMetadata`] identifying the archive searched by a single query task.
+    /// * The UUID of the archive searched by a single query task.
+    /// * The name of the archive's dataset.
     /// * The [`ExecutionPolicy`] for that task.
     ///
     /// # Errors
@@ -65,7 +66,7 @@ impl<'context_lifetime, ClpDbType: DatasetLookup + ArchiveLookup>
     /// ## Forwarded from calls
     ///
     /// * [`NonEmptyDatasetNameSet::deduplicate_and_validate`]'s errors.
-    /// * [`DatasetLookup::get_dataset_ids_by_names`]'s errors.
+    /// * [`DatasetLocking::lock_datasets_by_names`]'s errors.
     /// * [`resolve_dataset_ids`]'s errors.
     /// * [`ArchiveLookup::find_archives_for_query`]'s errors.
     pub(super) async fn select(
@@ -73,7 +74,14 @@ impl<'context_lifetime, ClpDbType: DatasetLookup + ArchiveLookup>
         query: &SearchQuery,
         job_creation_timestamp_millisecs: i64,
         max_num_retry: u32,
-    ) -> Result<Vec<(ArchiveMetadata, ExecutionPolicy)>, Error> {
+    ) -> Result<
+        Vec<(
+            clp_rust_utils::archive::ArchiveUuid,
+            DatasetName,
+            ExecutionPolicy,
+        )>,
+        Error,
+    > {
         let dataset_names: Vec<DatasetName> = NonEmptyDatasetNameSet::deduplicate_and_validate(
             &query.datasets,
             self.options.max_datasets_per_query,
@@ -81,7 +89,7 @@ impl<'context_lifetime, ClpDbType: DatasetLookup + ArchiveLookup>
         .iter()
         .cloned()
         .collect();
-        let dataset_ids = self.clp_db.get_dataset_ids_by_names(&dataset_names).await?;
+        let dataset_ids = self.clp_db.lock_datasets_by_names(&dataset_names).await?;
         let datasets = resolve_dataset_ids(dataset_names, &dataset_ids)?;
 
         let retention_cutoff_millisecs = self
@@ -94,24 +102,23 @@ impl<'context_lifetime, ClpDbType: DatasetLookup + ArchiveLookup>
                 .clp_db
                 .find_archives_for_query(dataset_id, &query.time_range, retention_cutoff_millisecs)
                 .await?;
-            selected_archives.extend(archives.into_iter().map(|archive| ArchiveMetadata {
-                uuid: archive.uuid.into(),
-                dataset: dataset.clone(),
-                uncompressed_size: archive.num_uncompressed_bytes,
-                end_timestamp: archive.end_timestamp_millisecs,
-            }));
+            selected_archives.extend(
+                archives
+                    .into_iter()
+                    .map(|archive| (archive, dataset.clone())),
+            );
         }
-        selected_archives.sort_by_key(|archive| Reverse(archive.end_timestamp));
+        selected_archives.sort_by_key(|(archive, _)| Reverse(archive.end_timestamp_millisecs));
 
         Ok(selected_archives
             .into_iter()
-            .map(|archive| {
+            .map(|(archive, dataset)| {
                 let execution_policy = task_execution_policy(
-                    archive.uncompressed_size,
+                    archive.num_uncompressed_bytes,
                     &SEARCH_TIMEOUT_RATES,
                     max_num_retry,
                 );
-                (archive, execution_policy)
+                (archive.uuid, dataset, execution_policy)
             })
             .collect())
     }
@@ -160,12 +167,221 @@ fn resolve_dataset_ids(
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
+    use std::num::NonZeroU64;
 
+    use async_trait::async_trait;
+    use clp_db::ArchiveForView;
+    use clp_db::ArchiveToQuery;
+    use clp_rust_utils::archive::ArchiveId;
+    use clp_rust_utils::archive::ArchiveUuid;
     use clp_rust_utils::dataset::DatasetId;
     use clp_rust_utils::dataset::DatasetName;
+    use clp_rust_utils::dataset::NonEmptyDatasetNames;
+    use clp_rust_utils::job_config::SearchQuery;
+    use clp_rust_utils::job_config::TimeRange;
+    use clp_rust_utils::types::non_empty_string::ExpectedNonEmpty;
+    use non_empty_string::NonEmptyString;
 
+    use super::ArchiveSelector;
     use super::resolve_dataset_ids;
     use crate::Error;
+    use crate::job_handle::ArchiveSelectionOptions;
+    use crate::job_handle::archive::SEARCH_TIMEOUT_RATES;
+    use crate::job_handle::archive::task_execution_policy;
+
+    /// A CLP database handle with canned datasets and archives that records its archive lookups.
+    #[derive(Default)]
+    struct MockClpDb {
+        dataset_ids: HashMap<DatasetName, DatasetId>,
+        archives: HashMap<DatasetId, Vec<ArchiveToQuery>>,
+        find_archives_for_query_calls: Vec<FindArchivesForQueryCall>,
+    }
+
+    #[async_trait]
+    impl clp_db::DatasetLocking for MockClpDb {
+        async fn lock_datasets_by_names(
+            &mut self,
+            names: &[DatasetName],
+        ) -> Result<HashMap<DatasetName, DatasetId>, clp_db::Error> {
+            Ok(names
+                .iter()
+                .filter_map(|name| self.dataset_ids.get(name).map(|id| (name.clone(), *id)))
+                .collect())
+        }
+
+        async fn lock_dataset(&mut self, _id: DatasetId) -> Result<(), clp_db::Error> {
+            unimplemented!()
+        }
+    }
+
+    #[async_trait]
+    impl clp_db::ArchiveLookup for MockClpDb {
+        async fn find_archives_for_query(
+            &mut self,
+            dataset_id: DatasetId,
+            time_range: &TimeRange,
+            retention_cutoff_millisecs: Option<i64>,
+        ) -> Result<Vec<ArchiveToQuery>, clp_db::Error> {
+            self.find_archives_for_query_calls
+                .push(FindArchivesForQueryCall {
+                    dataset_id,
+                    time_range: *time_range,
+                    retention_cutoff_millisecs,
+                });
+            Ok(self.archives.remove(&dataset_id).unwrap_or_default())
+        }
+
+        async fn find_archives_by_time_range(
+            &mut self,
+            _dataset_id: DatasetId,
+            _time_range: &TimeRange,
+        ) -> Result<Vec<ArchiveForView>, clp_db::Error> {
+            unimplemented!()
+        }
+
+        async fn find_archives_by_ids(
+            &mut self,
+            _ids: &[ArchiveId],
+        ) -> Result<HashMap<ArchiveId, ArchiveForView>, clp_db::Error> {
+            unimplemented!()
+        }
+
+        async fn find_archive_ids_by_uuids(
+            &mut self,
+            _dataset_id: DatasetId,
+            _uuids: &[ArchiveUuid],
+        ) -> Result<HashMap<ArchiveUuid, ArchiveId>, clp_db::Error> {
+            unimplemented!()
+        }
+    }
+
+    /// The arguments of a [`clp_db::ArchiveLookup::find_archives_for_query`] call.
+    #[derive(Debug, Eq, PartialEq)]
+    struct FindArchivesForQueryCall {
+        dataset_id: DatasetId,
+        time_range: TimeRange,
+        retention_cutoff_millisecs: Option<i64>,
+    }
+
+    #[tokio::test]
+    async fn select_merges_the_datasets_archives_by_descending_end_timestamp_within_retention()
+    -> anyhow::Result<()> {
+        const MIB: u64 = 1024 * 1024;
+        const MAX_NUM_RETRY: u32 = 2;
+
+        let [logs, metrics]: [DatasetName; 2] = ["logs".parse()?, "metrics".parse()?];
+        let [logs_id, metrics_id] = [DatasetId::new(1), DatasetId::new(2)];
+        let [uuid_300, uuid_200, uuid_100] =
+            [3, 2, 1].map(|byte| ArchiveUuid::from_bytes([byte; 16]));
+        let [size_300, size_200, size_100] = [64 * MIB, 512 * MIB, 4096 * MIB];
+        let mut clp_db = MockClpDb {
+            dataset_ids: HashMap::from([(logs.clone(), logs_id), (metrics.clone(), metrics_id)]),
+            archives: HashMap::from([
+                (
+                    logs_id,
+                    vec![
+                        ArchiveToQuery {
+                            id: ArchiveId::new(1),
+                            uuid: uuid_300,
+                            num_uncompressed_bytes: size_300,
+                            end_timestamp_millisecs: 300,
+                        },
+                        ArchiveToQuery {
+                            id: ArchiveId::new(3),
+                            uuid: uuid_100,
+                            num_uncompressed_bytes: size_100,
+                            end_timestamp_millisecs: 100,
+                        },
+                    ],
+                ),
+                (
+                    metrics_id,
+                    vec![ArchiveToQuery {
+                        id: ArchiveId::new(2),
+                        uuid: uuid_200,
+                        num_uncompressed_bytes: size_200,
+                        end_timestamp_millisecs: 200,
+                    }],
+                ),
+            ]),
+            find_archives_for_query_calls: Vec::new(),
+        };
+        let options = ArchiveSelectionOptions {
+            archive_retention_period_millisecs: NonZeroU64::new(1_000),
+            max_datasets_per_query: None,
+        };
+        let time_range = TimeRange::new(Some(0), Some(1_000))?;
+        let query = SearchQuery {
+            datasets: NonEmptyDatasetNames::try_from(vec![logs.clone(), metrics.clone()])?,
+            query_string: NonEmptyString::from_static_str("*"),
+            time_range,
+            ignore_case: false,
+        };
+
+        let selected_archives = ArchiveSelector::new(&mut clp_db, &options)
+            .select(&query, 1_050, MAX_NUM_RETRY)
+            .await?;
+
+        let expected_archives = [
+            (uuid_300, &logs, size_300),
+            (uuid_200, &metrics, size_200),
+            (uuid_100, &logs, size_100),
+        ]
+        .map(|(uuid, dataset, num_uncompressed_bytes)| {
+            (
+                uuid,
+                dataset.clone(),
+                task_execution_policy(num_uncompressed_bytes, &SEARCH_TIMEOUT_RATES, MAX_NUM_RETRY),
+            )
+        });
+        assert_eq!(selected_archives, expected_archives);
+
+        let mut find_archives_for_query_calls = clp_db.find_archives_for_query_calls;
+        find_archives_for_query_calls.sort_by_key(|call| call.dataset_id);
+        assert_eq!(
+            find_archives_for_query_calls,
+            [logs_id, metrics_id].map(|dataset_id| FindArchivesForQueryCall {
+                dataset_id,
+                time_range,
+                retention_cutoff_millisecs: Some(50),
+            })
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn select_fails_on_a_missing_dataset_before_finding_any_archives() -> anyhow::Result<()> {
+        let [logs, missing]: [DatasetName; 2] = ["logs".parse()?, "missing".parse()?];
+        let mut clp_db = MockClpDb {
+            dataset_ids: HashMap::from([(logs.clone(), DatasetId::new(1))]),
+            ..MockClpDb::default()
+        };
+        let options = ArchiveSelectionOptions {
+            archive_retention_period_millisecs: None,
+            max_datasets_per_query: None,
+        };
+        let query = SearchQuery {
+            datasets: NonEmptyDatasetNames::try_from(vec![logs, missing])?,
+            query_string: NonEmptyString::from_static_str("*"),
+            time_range: TimeRange::default(),
+            ignore_case: false,
+        };
+
+        let error = ArchiveSelector::new(&mut clp_db, &options)
+            .select(&query, 0, 0)
+            .await
+            .expect_err("a missing dataset should fail the selection");
+        assert!(
+            matches!(
+                &error,
+                Error::InvalidJobConfig(message)
+                    if message == "requested datasets don't exist: missing"
+            ),
+            "unexpected error: {error:?}"
+        );
+        assert_eq!(clp_db.find_archives_for_query_calls, []);
+        Ok(())
+    }
 
     #[test]
     fn resolve_dataset_ids_pairs_each_dataset_with_its_id_or_names_the_missing_ones()
