@@ -1,6 +1,7 @@
 import asyncio
 import pathlib
 import time
+import uuid
 from contextlib import closing
 
 from clp_py_utils.clp_config import (
@@ -13,8 +14,12 @@ from clp_py_utils.clp_config import (
 from clp_py_utils.clp_logging import configure_logging, get_logger
 from clp_py_utils.clp_metadata_db_utils import (
     delete_archives_from_metadata_db,
+    delete_archives_from_shared_metadata_tables,
     fetch_existing_datasets,
+    fetch_live_datasets,
     get_archives_table_name,
+    LiveDataset,
+    SharedArchiveKey,
 )
 from clp_py_utils.sql_adapter import SqlAdapter
 
@@ -26,6 +31,8 @@ from job_orchestration.garbage_collector.constants import (
 from job_orchestration.garbage_collector.utils import (
     DeletionCandidatesBuffer,
     execute_deletion,
+    execute_deletion_by_storage_paths,
+    validate_storage_path,
     validate_storage_type,
 )
 from job_orchestration.scheduler.constants import QueryJobStatus
@@ -93,6 +100,150 @@ def _delete_expired_archives(
     logger.info(
         f"Deleted {num_candidates_to_delete} archive(s){dataset_log_msg}: {deleted_candidates}"
     )
+
+
+def _sweep_expired_clp_s_archives(
+    db_conn,
+    db_cursor,
+    table_prefix: str,
+    archive_expiry_epoch_secs: int,
+    candidates_buffer: DeletionCandidatesBuffer,
+    archive_output_config: ArchiveOutput,
+) -> None:
+    """
+    Deletes the expired archives of every live clp-s dataset from the shared metadata tables and
+    storage, as well as the candidates that a previous failed sweep left in `candidates_buffer`.
+
+    This commits `db_conn`'s open transaction and sets its session's isolation level to
+    `READ COMMITTED`, which `delete_archives_from_shared_metadata_tables` needs.
+
+    :param db_conn:
+    :param db_cursor:
+    :param table_prefix:
+    :param archive_expiry_epoch_secs:
+    :param candidates_buffer:
+    :param archive_output_config:
+    :raises ValueError: If the storage type is FS and a recovered candidate isn't an absolute path.
+    :raises: Propagates `_delete_expired_clp_s_archives`'s exceptions.
+    :raises: Propagates `_delete_candidates_from_storage`'s exceptions.
+    """
+    try:
+        for candidate in candidates_buffer.get_candidates():
+            validate_storage_path(archive_output_config, candidate)
+    except ValueError as e:
+        raise ValueError(
+            "The recovery file holds an invalid path. If it was written by a release before"
+            " v0.15.0, its paths are relative to the archive directory: delete the archives it"
+            " lists, then delete the file."
+        ) from e
+
+    # The level only applies to transactions started after this statement, so end the open one.
+    db_cursor.execute("SET SESSION TRANSACTION ISOLATION LEVEL READ COMMITTED")
+    db_conn.commit()
+
+    for dataset in fetch_live_datasets(db_cursor, table_prefix):
+        logger.debug(f"Running garbage collection on dataset `{dataset.name}`")
+        _delete_expired_clp_s_archives(
+            db_conn,
+            db_cursor,
+            table_prefix,
+            archive_expiry_epoch_secs,
+            candidates_buffer,
+            archive_output_config,
+            dataset,
+        )
+
+    # If no dataset is live, the recovered candidates haven't been deleted yet.
+    _delete_candidates_from_storage(candidates_buffer, archive_output_config)
+
+
+def _delete_expired_clp_s_archives(
+    db_conn,
+    db_cursor,
+    table_prefix: str,
+    archive_expiry_epoch_secs: int,
+    candidates_buffer: DeletionCandidatesBuffer,
+    archive_output_config: ArchiveOutput,
+    dataset: LiveDataset,
+) -> None:
+    """
+    Deletes a live clp-s dataset's expired archives from the shared metadata tables, then deletes
+    every candidate in `candidates_buffer` from storage.
+
+    :param db_conn:
+    :param db_cursor:
+    :param table_prefix:
+    :param archive_expiry_epoch_secs:
+    :param candidates_buffer:
+    :param archive_output_config:
+    :param dataset:
+    :raises: Propagates `validate_storage_path`'s exceptions.
+    :raises: Propagates `delete_archives_from_shared_metadata_tables`'s exceptions.
+    :raises: Propagates `_delete_candidates_from_storage`'s exceptions.
+    """
+    # Once the metadata is deleted, an invalid path in the recovery file would fail every sweep.
+    validate_storage_path(archive_output_config, dataset.archive_storage_path)
+
+    archive_end_ts_upper_bound = archive_expiry_epoch_secs * SECOND_TO_MILLISECOND
+
+    db_cursor.execute(
+        f"""
+        SELECT `id`, `uuid`, `begin_timestamp_millisecs`, `end_timestamp_millisecs`
+        FROM `{get_archives_table_name(table_prefix, None)}`
+        WHERE `dataset_id` = %s
+        AND `end_timestamp_millisecs` < %s
+        AND `end_timestamp_millisecs` != 0
+        ORDER BY `id`
+        """,
+        [dataset.id, archive_end_ts_upper_bound],
+    )
+
+    rows = db_cursor.fetchall()
+    if len(rows) != 0:
+        archives = [
+            SharedArchiveKey(
+                id=row["id"],
+                begin_timestamp_millisecs=row["begin_timestamp_millisecs"],
+                end_timestamp_millisecs=row["end_timestamp_millisecs"],
+            )
+            for row in rows
+        ]
+        delete_archives_from_shared_metadata_tables(db_cursor, table_prefix, dataset.id, archives)
+
+        for row in rows:
+            archive_uuid = uuid.UUID(bytes=row["uuid"])
+            candidates_buffer.add_candidate(f"{dataset.archive_storage_path}/{archive_uuid}")
+
+        candidates_buffer.persist_new_candidates()
+        db_conn.commit()
+    else:
+        logger.debug(
+            f"No archives in dataset `{dataset.name}` matched the expiry criteria:"
+            f" `end_ts < {archive_end_ts_upper_bound}`."
+        )
+
+    _delete_candidates_from_storage(candidates_buffer, archive_output_config)
+
+
+def _delete_candidates_from_storage(
+    candidates_buffer: DeletionCandidatesBuffer, archive_output_config: ArchiveOutput
+) -> None:
+    """
+    Deletes every candidate in `candidates_buffer` from storage, then clears the buffer.
+
+    :param candidates_buffer: A buffer of archives' full storage paths.
+    :param archive_output_config:
+    :raises: Propagates `execute_deletion_by_storage_paths`'s exceptions.
+    """
+    candidates_to_delete = candidates_buffer.get_candidates()
+    if 0 == len(candidates_to_delete):
+        return
+
+    execute_deletion_by_storage_paths(archive_output_config, candidates_to_delete)
+
+    deleted_candidates = list(candidates_to_delete)
+    candidates_buffer.clear()
+    logger.info(f"Deleted {len(deleted_candidates)} archive(s): {deleted_candidates}")
 
 
 def _get_archive_safe_expiry_epoch(
