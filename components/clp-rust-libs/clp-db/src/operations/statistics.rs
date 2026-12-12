@@ -24,6 +24,8 @@ pub trait MetadataStatistics {
     ///
     /// ## Returned directly
     ///
+    /// * [`Error::CorruptedDbState`] if the smallest stored begin timestamp exceeds the largest
+    ///   stored end timestamp.
     /// * [`Error::Sqlx`] if a statement fails or a row can't be decoded.
     async fn get_timestamp_bounds(
         &mut self,
@@ -56,6 +58,7 @@ pub trait MetadataStatistics {
     ///
     /// ## Returned directly
     ///
+    /// * [`Error::CorruptedDbState`] if a stored column name isn't valid UTF-8.
     /// * [`Error::Sqlx`] if a statement fails or a row can't be decoded.
     async fn get_column_names_by_types(
         &mut self,
