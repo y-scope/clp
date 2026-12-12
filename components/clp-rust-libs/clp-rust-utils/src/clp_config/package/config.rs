@@ -10,6 +10,7 @@ use serde::Deserialize;
 
 use crate::clp_config::AwsAuthentication;
 use crate::clp_config::S3Config;
+use crate::dataset::DatasetConfig;
 use crate::dataset::DatasetName;
 use crate::types::ArchiveUuid;
 use crate::types::non_empty_string::ExpectedNonEmpty;
@@ -572,6 +573,20 @@ impl ArchiveOutput {
             .into_owned()
     }
 
+    /// Derives the package-wide default settings for a dataset.
+    ///
+    /// # Returns
+    ///
+    /// The settings of a dataset whose archives are stored in its archive storage directory, and
+    /// which has no retention period of its own.
+    #[must_use]
+    pub fn default_dataset_config(&self, dataset: &DatasetName) -> DatasetConfig {
+        DatasetConfig {
+            archive_storage_path: self.dataset_archive_storage_directory(dataset),
+            retention_period_minutes: None,
+        }
+    }
+
     /// Derives the S3 object key of an archive in a dataset.
     ///
     /// # Returns
@@ -804,6 +819,7 @@ fn default_stream_staging_directory() -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::num::NonZeroU64;
     use std::path::Path;
 
     use super::ArchiveOutput;
@@ -815,6 +831,7 @@ mod tests {
     use super::StorageEngine;
     use super::StreamOutput;
     use super::StreamOutputStorage;
+    use crate::dataset::DatasetConfig;
     use crate::dataset::DatasetName;
 
     #[test]
@@ -955,6 +972,25 @@ mod tests {
         assert_eq!(
             archive_output.dataset_archive_storage_directory(&DatasetName::default()),
             "prefix/default"
+        );
+    }
+
+    #[test]
+    fn default_dataset_config_has_no_retention_period_of_its_own() {
+        let archive_output = ArchiveOutput {
+            retention_period: NonZeroU64::new(60),
+            ..ArchiveOutput::default()
+        };
+        let dataset: DatasetName = "mydataset"
+            .parse()
+            .expect("name should be a valid dataset name");
+
+        assert_eq!(
+            archive_output.default_dataset_config(&dataset),
+            DatasetConfig {
+                archive_storage_path: archive_output.dataset_archive_storage_directory(&dataset),
+                retention_period_minutes: None,
+            }
         );
     }
 
