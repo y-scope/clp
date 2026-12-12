@@ -13,7 +13,7 @@ import useSearchStore, {SEARCH_STATE_DEFAULT} from "./index";
  *
  * NOTE: Results metadata only exists for Presto searches. Native (CLP/CLP-S) searches are
  * served by the API server, which doesn't maintain results metadata; their state is instead
- * driven by the results SSE stream.
+ * driven by the hit and timeline SSE streams.
  *
  * @return
  */

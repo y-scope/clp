@@ -40,7 +40,8 @@ const QueryInput = () => {
             start();
         } else if (
             searchUiState === SEARCH_UI_STATE.DONE ||
-            searchUiState === SEARCH_UI_STATE.FAILED
+            searchUiState === SEARCH_UI_STATE.FAILED ||
+            searchUiState === SEARCH_UI_STATE.CANCELLED
         ) {
             stop();
         }
@@ -52,7 +53,8 @@ const QueryInput = () => {
         if (
             searchUiState === SEARCH_UI_STATE.DEFAULT ||
             searchUiState === SEARCH_UI_STATE.DONE ||
-            searchUiState === SEARCH_UI_STATE.FAILED
+            searchUiState === SEARCH_UI_STATE.FAILED ||
+            searchUiState === SEARCH_UI_STATE.CANCELLED
         ) {
             inputRef.current?.focus();
         }

@@ -1331,11 +1331,16 @@ export interface operations {
                  */
                 raw_docs?: boolean;
                 /**
-                 * @description When `true`, results buffered in `MongoDB` are streamed sorted by timestamp descending;
-                 *     otherwise, they're streamed in insertion order. Only applies to query jobs with results
-                 *     buffered in `MongoDB`.
+                 * @description When `true`, streams `MongoDB` results by descending timestamp and ascending event ID.
+                 *     Otherwise, the results are streamed without sorting.
                  */
                 sorted?: boolean;
+                /**
+                 * @description When `true`, a limited results-cache query with a timeline can return its published hits
+                 *     before the timeline finishes. Published hits remain readable if the job fails or is
+                 *     cancelled.
+                 */
+                early_hits?: boolean;
             };
             header?: never;
             path: {
@@ -1355,7 +1360,7 @@ export interface operations {
                     "text/event-stream": string;
                 };
             };
-            /** @description The query job ID or query parameters are invalid. */
+            /** @description The query job ID is invalid, a query parameter has an invalid value, or the request contains an unknown query parameter. */
             400: {
                 headers: {
                     [name: string]: unknown;

@@ -5,7 +5,6 @@ import {
 } from "antd";
 
 import useSearchStore from "../../../../SearchState/index";
-import {SEARCH_UI_STATE} from "../../../../SearchState/typings";
 
 
 /**
@@ -15,13 +14,14 @@ import {SEARCH_UI_STATE} from "../../../../SearchState/typings";
  */
 const ActionsHeader = () => {
     const handleSearchResultsExport = useSearchStore((state) => state.handleSearchResultsExport);
-    const numResults = useSearchStore((state) => state.numSearchResultsTable);
-    const searchUiState = useSearchStore((state) => state.searchUiState);
+    const canExport = useSearchStore(
+        (state) => state.hitsComplete && 0 < (state.searchResults?.length ?? 0)
+    );
 
     return (
         <Tooltip title={"Export all results as JSONL"}>
             <Button
-                disabled={SEARCH_UI_STATE.DONE !== searchUiState || 0 === numResults}
+                disabled={false === canExport}
                 icon={<DownloadOutlined/>}
                 size={"small"}
                 type={"text"}

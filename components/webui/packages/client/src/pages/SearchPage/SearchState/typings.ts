@@ -34,12 +34,12 @@ enum SEARCH_UI_STATE {
     QUERY_ID_PENDING,
 
     /**
-     * After the client recieved the query ID, and the query is being processed on sever.
+     * After the client receives the query ID, while the query is running.
      */
     QUERYING,
 
     /**
-     * When the query is complete or cancelled.
+     * When the query is complete, or a Presto query was cancelled.
      */
     DONE,
 
@@ -47,6 +47,8 @@ enum SEARCH_UI_STATE {
      * When the query failed due to an error.
      */
     FAILED,
+
+    CANCELLED,
 }
 
 export {

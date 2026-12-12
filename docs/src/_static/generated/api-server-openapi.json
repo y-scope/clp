@@ -269,10 +269,20 @@
           {
             "name": "sorted",
             "in": "query",
-            "description": "When `true`, results buffered in `MongoDB` are streamed sorted by timestamp descending;\notherwise, they're streamed in insertion order. Only applies to query jobs with results\nbuffered in `MongoDB`.",
+            "description": "When `true`, streams `MongoDB` results by descending timestamp and ascending event ID.\nOtherwise, the results are streamed without sorting.",
             "required": false,
             "schema": {
               "type": "boolean"
+            }
+          },
+          {
+            "name": "early_hits",
+            "in": "query",
+            "description": "When `true`, a limited results-cache query with a timeline can return its published hits\nbefore the timeline finishes. Published hits remain readable if the job fails or is\ncancelled.",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false
             }
           },
           {
@@ -299,7 +309,7 @@
             }
           },
           "400": {
-            "description": "The query job ID or query parameters are invalid.",
+            "description": "The query job ID is invalid, a query parameter has an invalid value, or the request contains an unknown query parameter.",
             "content": {
               "text/plain": {
                 "schema": {

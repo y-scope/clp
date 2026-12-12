@@ -27,8 +27,9 @@ const NativeResultsTimeline = () => {
     const selectedDatasets = useSearchStore((state) => state.selectedDatasets);
     const timelineConfig = useSearchStore((state) => state.timelineConfig);
     const maxNumResults = useSearchStore((state) => state.maxNumResults);
+    const aggregationJobId = useSearchStore((state) => state.aggregationJobId);
 
-    const aggregationResults = useAggregationResults();
+    const aggregationResults = useAggregationResults(aggregationJobId);
 
     const handleTimelineZoom = useCallback((newTimeRange: [Dayjs, Dayjs]) => {
         const newTimelineConfig: TimelineConfig = computeTimelineConfig(newTimeRange);
@@ -78,12 +79,12 @@ const NativeResultsTimeline = () => {
             0
         ) ?? 0;
 
-        const {
-            updateNumSearchResultsTimeline,
-        } = useSearchStore.getState();
-
-        updateNumSearchResultsTimeline(numSearchResultsTimeline);
+        const state = useSearchStore.getState();
+        if (aggregationJobId === state.aggregationJobId) {
+            state.updateNumSearchResultsTimeline(numSearchResultsTimeline);
+        }
     }, [
+        aggregationJobId,
         aggregationResults,
     ]);
 

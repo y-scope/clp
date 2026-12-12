@@ -1,7 +1,7 @@
 import dayjs from "dayjs";
 
 import {DATETIME_FORMAT_TEMPLATE} from "../../../../../typings/datetime";
-import type {SearchResult} from "./SearchResultsVirtualTable/typings";
+import type {SearchResult} from "./typings";
 
 
 /**

@@ -49,12 +49,9 @@ const buildQueryConfig = (payload: QueryJobCreation): QueryConfig => ({
 const handleQuerySubmit = (payload: QueryJobCreation) => {
     const store = useSearchStore.getState();
 
-    // User should NOT be able to submit a new query while an existing query is in progress.
     if (
-        store.searchUiState !== SEARCH_UI_STATE.DEFAULT &&
-        store.searchUiState !== SEARCH_UI_STATE.DONE &&
-        store.searchUiState !== SEARCH_UI_STATE.FAILED
-
+        SEARCH_UI_STATE.QUERY_ID_PENDING === store.searchUiState ||
+        SEARCH_UI_STATE.QUERYING === store.searchUiState
     ) {
         console.error("Cannot submit query while existing query is in progress.");
 
@@ -81,19 +78,17 @@ const handleQuerySubmit = (payload: QueryJobCreation) => {
         }
     }
 
-    store.updateNumSearchResultsTable(SEARCH_STATE_DEFAULT.numSearchResultsTable);
-    store.updateNumSearchResultsTimeline(SEARCH_STATE_DEFAULT.numSearchResultsTimeline);
-    store.updateNumSearchResultsMetadata(SEARCH_STATE_DEFAULT.numSearchResultsMetadata);
-    store.updateSearchUiState(SEARCH_UI_STATE.QUERY_ID_PENDING);
+    store.startNativeSearch();
 
     submitQuery(buildQueryConfig(payload))
         .then((jobId) => {
-            store.updateSearchJobId(jobId.toString());
-            store.updateAggregationJobId(jobId.toString());
-            store.updateSearchUiState(SEARCH_UI_STATE.QUERYING);
-            store.updateSubmittedMaxNumResults(
-                payload.maxNumResults ?? SEARCH_STATE_DEFAULT.submittedMaxNumResults
-            );
+            useSearchStore.setState({
+                aggregationJobId: jobId.toString(),
+                searchJobId: jobId.toString(),
+                searchUiState: SEARCH_UI_STATE.QUERYING,
+                submittedMaxNumResults:
+                    payload.maxNumResults ?? SEARCH_STATE_DEFAULT.submittedMaxNumResults,
+            });
             console.debug("Search and timeline job created:", jobId);
         })
         .catch((err: unknown) => {
@@ -110,15 +105,20 @@ const handleQuerySubmit = (payload: QueryJobCreation) => {
 const handleQueryCancel = (jobId: number) => {
     const store = useSearchStore.getState();
 
-    if (store.searchUiState !== SEARCH_UI_STATE.QUERYING) {
+    if (
+        SEARCH_UI_STATE.QUERYING !== store.searchUiState ||
+        jobId.toString() !== store.searchJobId
+    ) {
         console.error("Cannot cancel query if there is no ongoing query.");
 
         return;
     }
 
-    store.updateSearchUiState(SEARCH_UI_STATE.DONE);
     cancelQuery(jobId)
         .then(() => {
+            if (jobId.toString() === useSearchStore.getState().searchJobId) {
+                store.updateSearchUiState(SEARCH_UI_STATE.CANCELLED);
+            }
             console.debug("Query cancelled successfully");
         })
         .catch((err: unknown) => {

@@ -30,15 +30,15 @@ interface UseQueryResultStreamOptions<T> {
     compareFn?: (a: T, b: T) => number;
 
     /**
-     * Called when the stream ends normally (i.e., all results have been received).
+     * Called with the job ID and all results when its stream ends normally.
      */
-    onDone?: () => void;
+    onDone?: (jobId: string, results: T[]) => void;
 
     /**
-     * Called when the stream fails. Not called when the stream is aborted (e.g., on unmount or
-     * when `jobId` changes).
+     * Called with the error and job ID when its stream fails. Not called when the stream is
+     * aborted (e.g., on unmount or when `jobId` changes).
      */
-    onError?: (err: unknown) => void;
+    onError?: (err: unknown, jobId: string) => void;
 
     fetchResponse: (
         apiClient: ApiClient,
@@ -64,7 +64,7 @@ const useQueryResultStream = <T>(
     jobId: string | null,
     options: UseQueryResultStreamOptions<T>
 ): T[] | null => {
-    const [results, setResults] = useState<T[] | null>(null);
+    const [results, setResults] = useState<{jobId: string; snapshot: T[]} | null>(null);
 
     // Keep the latest options in a ref so that the stream isn't restarted when callers pass
     // inline callbacks.
@@ -88,7 +88,7 @@ const useQueryResultStream = <T>(
         const collected: T[] = [];
         let flushTimeout: ReturnType<typeof setTimeout> | null = null;
 
-        const flush = () => {
+        const flush = (): T[] => {
             if (null !== flushTimeout) {
                 clearTimeout(flushTimeout);
                 flushTimeout = null;
@@ -99,7 +99,9 @@ const useQueryResultStream = <T>(
             if ("undefined" !== typeof compareFn) {
                 snapshot.sort(compareFn);
             }
-            setResults(snapshot);
+            setResults({jobId, snapshot});
+
+            return snapshot;
         };
 
         const streamResults = async (): Promise<void> => {
@@ -122,7 +124,7 @@ const useQueryResultStream = <T>(
 
             for (
                 let chunk = await reader.read();
-                false === chunk.done;
+                false === chunk.done && false === abortController.signal.aborted;
                 chunk = await reader.read()
             ) {
                 collected.push(optionsRef.current.parse(chunk.value.data));
@@ -132,14 +134,18 @@ const useQueryResultStream = <T>(
 
         streamResults()
             .then(() => {
-                flush();
-                optionsRef.current.onDone?.();
+                if (abortController.signal.aborted) {
+                    return;
+                }
+
+                const finalResults = flush();
+                optionsRef.current.onDone?.(jobId, finalResults);
             })
             .catch((err: unknown) => {
                 if (abortController.signal.aborted) {
                     return;
                 }
-                optionsRef.current.onError?.(err);
+                optionsRef.current.onError?.(err, jobId);
             });
 
         return () => {
@@ -153,7 +159,9 @@ const useQueryResultStream = <T>(
         jobId,
     ]);
 
-    return results;
+    return results?.jobId === jobId ?
+        results.snapshot :
+        null;
 };
 
 export type {UseQueryResultStreamOptions};
