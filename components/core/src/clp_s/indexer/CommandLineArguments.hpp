@@ -4,6 +4,8 @@
 #include <optional>
 #include <string>
 
+#include <clp_s/indexer/DatasetIdentifier.hpp>
+
 #include "../../clp/GlobalMetadataDBConfig.hpp"
 #include "../InputConfig.hpp"
 
@@ -28,7 +30,7 @@ public:
 
     std::string const& get_program_name() const { return m_program_name; }
 
-    std::string const& get_dataset_name() const { return m_dataset_name; }
+    [[nodiscard]] auto get_dataset() const -> DatasetIdentifier const& { return m_dataset; }
 
     Path const& get_archive_path() const { return m_archive_path; }
 
@@ -44,7 +46,7 @@ private:
 
     // Variables
     std::string m_program_name;
-    std::string m_dataset_name;
+    DatasetIdentifier m_dataset;
     Path m_archive_path;
 
     std::optional<clp::GlobalMetadataDBConfig> m_metadata_db_config;

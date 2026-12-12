@@ -36,7 +36,7 @@ int main(int argc, char const* argv[]) {
                 command_line_arguments.should_create_table()
         );
         index_manager.update_metadata(
-                command_line_arguments.get_dataset_name(),
+                command_line_arguments.get_dataset(),
                 command_line_arguments.get_archive_path()
         );
     } catch (std::exception& e) {
