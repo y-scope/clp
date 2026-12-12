@@ -1041,6 +1041,7 @@ dependencies = [
  "anyhow",
  "aws-config",
  "aws-sdk-s3",
+ "clp-db",
  "clp-rust-utils",
  "const_format",
  "futures",
