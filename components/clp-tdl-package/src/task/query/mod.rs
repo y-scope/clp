@@ -1,6 +1,7 @@
 //! The query tasks: the `#[task]` wrappers Spider invokes and their implementations.
 
 use clp_rust_utils::dataset::DatasetName;
+use clp_rust_utils::job_config::Aggregation;
 use clp_rust_utils::job_config::QueryJobId;
 use clp_rust_utils::job_config::QueryOutput;
 use clp_rust_utils::job_config::SearchQuery;
@@ -158,6 +159,7 @@ pub(crate) fn publish_hits_task(ctx: TaskContext) -> Result<(), TdlError> {
 pub(crate) fn launch_top_n_query_subtrees_task(
     ctx: TaskContext,
     search: TopNSearch,
+    aggregation: Option<Aggregation>,
 ) -> Result<(), TdlError> {
     let query_job_id = search.job_id();
     tracing::info!(
@@ -165,9 +167,10 @@ pub(crate) fn launch_top_n_query_subtrees_task(
         task_id = % ctx.task_id(),
         task_instance_id = ctx.task_instance_id(),
         query_job_id,
+        has_timeline = aggregation.is_some(),
         "Started the top-N query subtrees launch task."
     );
-    top_n::launch_top_n_query_subtrees(&ctx, search)
+    top_n::launch_top_n_query_subtrees(&ctx, search, aggregation)
         .inspect_err(|error| {
             tracing::error!(
                 job_id = % ctx.job_id(),

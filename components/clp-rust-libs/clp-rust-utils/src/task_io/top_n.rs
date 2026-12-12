@@ -73,7 +73,7 @@ pub enum HitProgress {
 }
 
 /// Validated settings of a search's hit-batch chain.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub struct HitBatchConfig {
     /// The initial batch width W: the first batch's width and the floor of every later width.
     initial_batch_size: NonZeroUsize,
@@ -121,7 +121,6 @@ pub struct TopNSearch {
     archives: Vec<ArchiveToSearch>,
     archive_task_max_num_retry: u32,
     limit: NonZeroU32,
-    aggregation: Option<Aggregation>,
     initial_batch_size: NonZeroUsize,
     current_batch_size: NonZeroUsize,
     previous_hit_count: u32,
@@ -140,8 +139,7 @@ impl TopNSearch {
         mut archives: Vec<ArchiveToSearch>,
         archive_task_max_num_retry: u32,
         limit: NonZeroU32,
-        aggregation: Option<Aggregation>,
-        batch_config: HitBatchConfig,
+        batch_config: &HitBatchConfig,
     ) -> Self {
         archives.sort_unstable_by_key(|archive| {
             std::cmp::Reverse(archive.timestamp_upper_bound_millisecs)
@@ -152,7 +150,6 @@ impl TopNSearch {
             archives,
             archive_task_max_num_retry,
             limit,
-            aggregation,
             initial_batch_size: batch_config.initial_batch_size,
             current_batch_size: batch_config.initial_batch_size,
             previous_hit_count: 0,
@@ -257,9 +254,12 @@ impl TopNSearch {
         self.build_batch_graph(false).map(Some)
     }
 
+    /// Builds the timeline child, which counts every selected archive's events by `aggregation`
+    /// under the original query.
+    ///
     /// # Returns
     ///
-    /// On success, `None` if the search doesn't include an aggregation, or a tuple containing:
+    /// A tuple on success, containing:
     ///
     /// * The timeline graph.
     /// * Its positional inputs.
@@ -274,13 +274,13 @@ impl TopNSearch {
     ///
     /// * [`TaskGraph::new`]'s errors.
     /// * [`Self::append_archive_tasks`]'s errors.
-    pub fn build_timeline_graph(&self) -> Result<Option<(TaskGraph, TaskGraphInput)>, Error> {
+    pub fn build_timeline_graph(
+        &self,
+        aggregation: Aggregation,
+    ) -> Result<(TaskGraph, TaskGraphInput), Error> {
         if self.archives.is_empty() {
             return Err(Error::EmptySelection);
         }
-        let Some(aggregation) = self.aggregation else {
-            return Ok(None);
-        };
         let mut graph = TaskGraph::new(None, None)?;
         let mut inputs = TaskGraphInputBuilder::new();
         self.append_archive_tasks(
@@ -294,7 +294,7 @@ impl TopNSearch {
             }),
             "query::count_timeline",
         )?;
-        Ok(Some((graph, inputs.build())))
+        Ok((graph, inputs.build()))
     }
 
     /// Updates the eligible archive suffix and the next hit batch width from observed progress.
@@ -966,6 +966,10 @@ mod tests {
         use crate::job_config::QueryOutput;
         use crate::job_config::ResultsCacheOutput;
 
+        let aggregation = crate::job_config::Aggregation::CountByTime {
+            bucket_size_millisecs: crate::types::PositiveI64::new(60_000)
+                .expect("60,000 is positive"),
+        };
         let timestamp_upper_bounds_millisecs = [130, 110, 105];
         for (user_begin_timestamp_millisecs, expected_hit_begin_timestamp_millisecs) in
             [(None, 100), (Some(90), 100), (Some(110), 110)]
@@ -975,9 +979,7 @@ mod tests {
             search.adapt_batch(&HitProgress::AtLimit {
                 nth_timestamp_millisecs: 100,
             });
-            let (timeline, inputs) = search
-                .build_timeline_graph()?
-                .expect("the fixture search includes an aggregation");
+            let (timeline, inputs) = search.build_timeline_graph(aggregation)?;
             assert_eq!(
                 timeline.get_num_tasks(),
                 timestamp_upper_bounds_millisecs.len()
@@ -1001,7 +1003,7 @@ mod tests {
                     rmp_serde::from_slice::<QueryOutput>(&inputs[4])?,
                     QueryOutput::ResultsCache(ResultsCacheOutput {
                         max_num_results: None,
-                        aggregation: search.aggregation,
+                        aggregation: Some(aggregation),
                     })
                 );
             }
@@ -1026,14 +1028,6 @@ mod tests {
                 );
             }
         }
-        Ok(())
-    }
-
-    #[test]
-    fn timeline_graph_is_absent_without_an_aggregation() -> anyhow::Result<()> {
-        let mut search = search(&[130, 110, 105]);
-        search.aggregation = None;
-        assert_eq!(search.build_timeline_graph()?, None);
         Ok(())
     }
 
@@ -1072,8 +1066,7 @@ mod tests {
 
     /// # Returns
     ///
-    /// A search with archives at the supplied timestamp upper bounds and a count-by-time
-    /// aggregation.
+    /// A search with archives at the supplied timestamp upper bounds.
     ///
     /// # Panics
     ///
@@ -1114,11 +1107,7 @@ mod tests {
             archives,
             2,
             NonZeroU32::new(3).expect("3 is positive"),
-            Some(crate::job_config::Aggregation::CountByTime {
-                bucket_size_millisecs: crate::types::PositiveI64::new(60_000)
-                    .expect("60,000 is positive"),
-            }),
-            super::HitBatchConfig::new(
+            &super::HitBatchConfig::new(
                 NonZeroUsize::new(2).expect("2 is positive"),
                 NonZeroUsize::new(4).expect("4 is positive"),
             )
