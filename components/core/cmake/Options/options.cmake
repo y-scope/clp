@@ -437,6 +437,7 @@ function(validate_clp_s_search_dependencies)
         CLP_BUILD_CLP_STRING_UTILS
         CLP_BUILD_CLP_S_ARCHIVEREADER
         CLP_BUILD_CLP_S_CLP_DEPENDENCIES
+        CLP_BUILD_CLP_S_FILTER
         CLP_BUILD_CLP_S_SEARCH_AST
         CLP_BUILD_UTILS_PROFILING
     )
@@ -449,6 +450,7 @@ function(set_clp_s_search_dependencies)
         CLP_NEED_SIMDJSON
         CLP_NEED_SPDLOG
         CLP_NEED_XXHASH
+        CLP_NEED_YSTDLIB
     )
 endfunction()
 
