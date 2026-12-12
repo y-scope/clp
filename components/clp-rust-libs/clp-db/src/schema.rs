@@ -1,6 +1,10 @@
-//! The `CREATE TABLE` statements of the shared metadata tables.
+//! The `CREATE TABLE` statements of the shared metadata tables and the job tables.
 
 use clp_rust_utils::clp_config::package::config::MetadataTables;
+use clp_rust_utils::job_config::COMPRESSION_JOBS_TABLE_NAME;
+use clp_rust_utils::job_config::CompressionJobStatus;
+use clp_rust_utils::job_config::QUERY_JOBS_TABLE_NAME;
+use clp_rust_utils::job_config::QueryJobStatus;
 
 /// # Returns
 ///
@@ -85,14 +89,79 @@ pub fn create_column_metadata_table_statement(tables: &MetadataTables) -> String
     )
 }
 
+/// # Returns
+///
+/// The statement that creates the compression jobs table if it doesn't exist yet.
+pub fn create_compression_jobs_table_statement(
+    #[expect(unused_variables, reason = "the job table names aren't prefixed yet")]
+    tables: &MetadataTables,
+) -> String {
+    let pending = i32::from(CompressionJobStatus::Pending);
+    format!(
+        "CREATE TABLE IF NOT EXISTS `{COMPRESSION_JOBS_TABLE_NAME}` (
+            `id` INT NOT NULL AUTO_INCREMENT,
+            `status` INT NOT NULL DEFAULT '{pending}',
+            `status_msg` VARCHAR(512) NOT NULL DEFAULT '',
+            `creation_time` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+            `start_time` DATETIME(3) NULL DEFAULT NULL,
+            `update_time` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP()
+                ON UPDATE CURRENT_TIMESTAMP(),
+            `duration` FLOAT NULL DEFAULT NULL,
+            `uncompressed_size` BIGINT NOT NULL DEFAULT '0',
+            `compressed_size` BIGINT NOT NULL DEFAULT '0',
+            `num_tasks` INT NOT NULL DEFAULT '0',
+            `spider_id` BIGINT UNSIGNED NULL DEFAULT NULL,
+            `dispatch_time` DATETIME NULL DEFAULT NULL,
+            `clp_config` MEDIUMBLOB NOT NULL,
+            PRIMARY KEY (`id`) USING BTREE,
+            INDEX `JOB_STATUS` (`status`) USING BTREE,
+            INDEX `JOB_UPDATE_TIME` (`update_time`) USING BTREE,
+            INDEX `JOB_START_TIME_STATUS` (`start_time`, `status`) USING BTREE,
+            INDEX `JOB_SPIDER_ID` (`spider_id`) USING BTREE
+        ) ROW_FORMAT=DYNAMIC"
+    )
+}
+
+/// # Returns
+///
+/// The statement that creates the query jobs table if it doesn't exist yet.
+pub fn create_query_jobs_table_statement(
+    #[expect(unused_variables, reason = "the job table names aren't prefixed yet")]
+    tables: &MetadataTables,
+) -> String {
+    let pending = i32::from(QueryJobStatus::Pending);
+    format!(
+        "CREATE TABLE IF NOT EXISTS `{QUERY_JOBS_TABLE_NAME}` (
+            `id` INT NOT NULL AUTO_INCREMENT,
+            `status` INT NOT NULL DEFAULT '{pending}',
+            `status_msg` TEXT NULL DEFAULT NULL,
+            `creation_time` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+            `num_tasks` INT NOT NULL DEFAULT '0',
+            `start_time` DATETIME(3) NULL DEFAULT NULL,
+            `duration` FLOAT NULL DEFAULT NULL,
+            `job_config` MEDIUMBLOB NOT NULL,
+            `spider_id` BIGINT UNSIGNED NULL DEFAULT NULL,
+            `dispatch_time` DATETIME NULL DEFAULT NULL,
+            PRIMARY KEY (`id`) USING BTREE,
+            INDEX `CREATION_TIME` (`creation_time`) USING BTREE,
+            INDEX `JOB_STATUS` (`status`) USING BTREE,
+            INDEX `JOB_SPIDER_ID` (`spider_id`) USING BTREE
+        ) ROW_FORMAT=DYNAMIC"
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use clp_rust_utils::clp_config::package::config::Database;
+    use clp_rust_utils::job_config::COMPRESSION_JOBS_TABLE_NAME;
+    use clp_rust_utils::job_config::QUERY_JOBS_TABLE_NAME;
 
     use super::create_archives_table_statement;
     use super::create_column_metadata_table_statement;
+    use super::create_compression_jobs_table_statement;
     use super::create_datasets_table_statement;
     use super::create_long_span_archives_table_statement;
+    use super::create_query_jobs_table_statement;
 
     #[test]
     fn create_table_statements_create_their_own_tables() {
@@ -107,6 +176,14 @@ mod tests {
             (
                 create_column_metadata_table_statement(&tables),
                 tables.column_metadata(),
+            ),
+            (
+                create_compression_jobs_table_statement(&tables),
+                COMPRESSION_JOBS_TABLE_NAME,
+            ),
+            (
+                create_query_jobs_table_statement(&tables),
+                QUERY_JOBS_TABLE_NAME,
             ),
         ] {
             let header = format!("CREATE TABLE IF NOT EXISTS `{table_name}` (");

@@ -217,9 +217,8 @@ async fn mark_job_succeeded(
     // time.
     const QUERY: &str = formatcp!(
         "UPDATE {COMPRESSION_JOBS_TABLE_NAME} SET status = ?, uncompressed_size = ?, \
-         compressed_size = ?, num_tasks_completed = num_tasks, duration = \
-         TIMESTAMPDIFF(MICROSECOND, start_time, CURRENT_TIMESTAMP(3)) / 1000000 WHERE id = ? AND \
-         status = ?"
+         compressed_size = ?, duration = TIMESTAMPDIFF(MICROSECOND, start_time, \
+         CURRENT_TIMESTAMP(3)) / 1000000 WHERE id = ? AND status = ?"
     );
     let query_result = sqlx::query(QUERY)
         .bind(CompressionJobStatus::Succeeded)
