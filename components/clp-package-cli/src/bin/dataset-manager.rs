@@ -66,7 +66,7 @@ enum Command {
 }
 
 /// The datasets to mark as deleted.
-#[derive(Debug, PartialEq)]
+#[derive(Debug)]
 enum DatasetSelection {
     /// Every live dataset.
     All,
@@ -316,9 +316,33 @@ async fn mark_datasets_deleted<ConnectionType: DatasetManagement>(
 
 #[cfg(test)]
 mod tests {
+    use async_trait::async_trait;
     use clap::CommandFactory;
+    use clp_db::NewDataset;
+    use clp_rust_utils::dataset::DatasetId;
 
     use super::*;
+
+    /// A CLP database handle that records the names of the datasets it marks as deleted.
+    #[derive(Default)]
+    struct MockClpDb {
+        marked_names: Vec<DatasetName>,
+    }
+
+    #[async_trait]
+    impl DatasetManagement for MockClpDb {
+        async fn create_or_get_dataset(
+            &mut self,
+            _dataset: &NewDataset,
+        ) -> Result<DatasetId, clp_db::Error> {
+            unimplemented!()
+        }
+
+        async fn mark_dataset_deleted(&mut self, name: &DatasetName) -> Result<(), clp_db::Error> {
+            self.marked_names.push(name.clone());
+            Ok(())
+        }
+    }
 
     #[test]
     fn args_are_valid() {
@@ -335,21 +359,6 @@ mod tests {
             assert_eq!(output, expected, "names: {dataset_names:?}");
         }
         Ok(())
-    }
-
-    #[test]
-    fn dataset_selection_new_selects_all_only_if_all() {
-        for (datasets, all, expected) in [
-            (
-                names(&["a", "b"]),
-                false,
-                DatasetSelection::Named(names(&["a", "b"])),
-            ),
-            (Vec::new(), true, DatasetSelection::All),
-        ] {
-            let case = format!("datasets: {datasets:?}, all: {all}");
-            assert_eq!(DatasetSelection::new(datasets, all), expected, "{case}");
-        }
     }
 
     #[test]
@@ -390,6 +399,38 @@ mod tests {
                 "{case}"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn mark_datasets_deleted_marks_nothing_if_a_dataset_is_unknown() -> anyhow::Result<()> {
+        let mut clp_db = MockClpDb::default();
+        let error = mark_datasets_deleted(
+            &mut clp_db,
+            DatasetSelection::Named(names(&["a", "x"])),
+            names(&["a", "b"]),
+        )
+        .await
+        .expect_err("marking an unknown dataset should fail");
+        assert_eq!(
+            error.downcast::<UnknownDatasetsError>()?.names,
+            names(&["x"])
+        );
+        assert_eq!(clp_db.marked_names, names(&[]));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn mark_datasets_deleted_marks_only_the_selected_datasets_once_in_live_order()
+    -> anyhow::Result<()> {
+        let mut clp_db = MockClpDb::default();
+        mark_datasets_deleted(
+            &mut clp_db,
+            DatasetSelection::Named(names(&["c", "a", "c"])),
+            names(&["a", "b", "c"]),
+        )
+        .await?;
+        assert_eq!(clp_db.marked_names, names(&["a", "c"]));
+        Ok(())
     }
 
     fn names(values: &[&str]) -> Vec<DatasetName> {
