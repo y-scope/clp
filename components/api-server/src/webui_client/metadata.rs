@@ -75,7 +75,8 @@ pub struct CompressionMetadata {
     pub start_time: Option<DateTime<Utc>>,
     /// Time the job was last updated (RFC 3339).
     pub update_time: DateTime<Utc>,
-    /// Wall-clock duration the job ran, in seconds. `null` if the job did not complete.
+    /// Wall-clock duration the job ran, in seconds. `null` if the job hasn't finished or never
+    /// started.
     pub duration: Option<f32>,
     /// Total uncompressed size of input files, in bytes.
     pub uncompressed_size: i64,
@@ -382,7 +383,7 @@ impl WebuiClient {
     ///
     /// * the job doesn't exist;
     /// * the job has no tasks over the archives of the given datasets;
-    /// * the job hasn't finished yet (its duration is `NULL`);
+    /// * the job hasn't finished yet or never started (its duration is `NULL`);
     /// * for CLP-S, `datasets` is empty.
     ///
     /// # Errors
@@ -624,7 +625,7 @@ impl From<IngestionDetailsRowProjection> for Option<IngestionDetails> {
 }
 
 /// A projection of a query job's scanned bytes and duration. The duration is `NULL` until the job
-/// finishes.
+/// finishes, or if the job never started.
 #[derive(Debug, sqlx::FromRow)]
 struct QuerySpeedRowProjection {
     bytes: f64,

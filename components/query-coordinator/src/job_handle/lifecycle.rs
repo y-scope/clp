@@ -245,7 +245,7 @@ impl JobLifecycle {
         }
     }
 
-    /// Persists the job's terminal status and message in the CLP database.
+    /// Persists the job's terminal status, message, and duration in the CLP database.
     ///
     /// The current status is read under a row lock so a concurrent cancellation cannot change it
     /// before the update is committed.
@@ -261,7 +261,9 @@ impl JobLifecycle {
     /// * [`sqlx::Transaction::commit`]'s errors.
     async fn terminate(&self, outcome: JobOutcome) -> Result<(), Error> {
         const UPDATE_QUERY: &str = formatcp!(
-            "UPDATE `{QUERY_JOBS_TABLE_NAME}` SET `status` = ?, `status_msg` = ? WHERE `id` = ?"
+            "UPDATE `{QUERY_JOBS_TABLE_NAME}` SET `status` = ?, `status_msg` = ?, `duration` = \
+             TIMESTAMPDIFF(MICROSECOND, `start_time`, CURRENT_TIMESTAMP(3)) / 1000000 WHERE `id` \
+             = ?"
         );
 
         let mut tx = self.db_pool.begin().await?;

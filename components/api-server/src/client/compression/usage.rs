@@ -126,7 +126,7 @@ pub struct CompressionUsage {
     #[sqlx(rename = "start_time")]
     pub time_begin_millisecs: DateTime<Utc>,
 
-    /// Wall-clock duration the job ran, in seconds. Absent if the job did not complete.
+    /// Wall-clock duration the job ran, in seconds. Absent if the job hasn't finished.
     #[sqlx(rename = "duration")]
     pub duration_secs: Option<f64>,
 

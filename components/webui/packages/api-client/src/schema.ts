@@ -352,7 +352,8 @@ export interface components {
             compressed_size: number;
             /**
              * Format: float
-             * @description Wall-clock duration the job ran, in seconds. `null` if the job did not complete.
+             * @description Wall-clock duration the job ran, in seconds. `null` if the job hasn't finished or never
+             *     started.
              */
             duration?: number | null;
             /**
@@ -458,7 +459,7 @@ export interface components {
             compressed_size_bytes: number;
             /**
              * Format: double
-             * @description Wall-clock duration the job ran, in seconds. Absent if the job did not complete.
+             * @description Wall-clock duration the job ran, in seconds. Absent if the job hasn't finished.
              */
             duration_secs?: number | null;
             /**
