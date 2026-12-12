@@ -4,6 +4,10 @@ version = { workspace = true }
 edition = { workspace = true }
 
 [[bin]]
+name = "archive-manager"
+path = "src/bin/archive-manager.rs"
+
+[[bin]]
 name = "clp-search"
 path = "src/bin/clp-search.rs"
 
@@ -21,6 +25,11 @@ non-empty-string = { workspace = true }
 reqwest = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
-tokio = { workspace = true, features = ["macros", "rt", "signal", "sync"] }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["fs", "io-std", "io-util", "macros", "rt", "signal", "sync"] }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
+
+[dev-dependencies]
+async-trait = { workspace = true }
+tempfile = { workspace = true }

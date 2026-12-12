@@ -983,6 +983,7 @@ name = "clp-package-cli"
 version = "0.13.1-dev"
 dependencies = [
  "anyhow",
+ "async-trait",
  "bytes",
  "clap",
  "clp-db",
@@ -991,6 +992,8 @@ dependencies = [
  "reqwest",
  "serde",
  "serde_json",
+ "tempfile",
+ "thiserror",
  "tokio",
  "tracing",
  "tracing-subscriber",
