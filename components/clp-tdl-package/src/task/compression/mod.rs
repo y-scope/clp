@@ -9,6 +9,8 @@ use spider_tdl::TaskContext;
 use spider_tdl::TdlError;
 use spider_tdl::task;
 
+use crate::task::utils::into_tdl_error;
+
 mod commit;
 mod compress;
 
@@ -35,7 +37,7 @@ pub(crate) fn s3_compress_task(
             "CLP compression task failed."
         );
     })
-    .map_err(|e| TdlError::ExecutionError(format!("{e:#}")))
+    .map_err(into_tdl_error)
 }
 
 #[task(name = "compression::clp_s_fs_compress")]
@@ -61,7 +63,7 @@ pub(crate) fn fs_compress_task(
             "CLP compression task failed."
         );
     })
-    .map_err(|e| TdlError::ExecutionError(format!("{e:#}")))
+    .map_err(into_tdl_error)
 }
 
 #[task(name = "compression::commit")]
@@ -75,8 +77,7 @@ pub(crate) fn commit_task(ctx: TaskContext) -> Result<(), TdlError> {
         .map(|output| rmp_serde::from_slice(output))
         .collect::<Result<_, _>>()
         .map_err(|e| TdlError::DeserializationError(e.to_string()))?;
-    let output =
-        commit::combine_outputs(outputs).map_err(|e| TdlError::ExecutionError(format!("{e:#}")))?;
+    let output = commit::combine_outputs(outputs).map_err(into_tdl_error)?;
     crate::common::runtime()
         .block_on(commit::commit(
             ctx.job_id(),
@@ -86,5 +87,5 @@ pub(crate) fn commit_task(ctx: TaskContext) -> Result<(), TdlError> {
         .inspect_err(|e| {
             tracing::error!(spider_job_id = % ctx.job_id(), error = ? e, "CLP commit task failed.");
         })
-        .map_err(|e| TdlError::ExecutionError(format!("{e:#}")))
+        .map_err(into_tdl_error)
 }
