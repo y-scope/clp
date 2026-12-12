@@ -15,7 +15,7 @@ import Results from "./Results";
 const {Text} = Typography;
 
 /**
- * Displays the search job ID and the number of results found.
+ * Displays the search status, job ID, and result count.
  *
  * @return
  */
@@ -116,6 +116,14 @@ const QueryStatus = () => {
             {(searchUiState === SEARCH_UI_STATE.DEFAULT ||
                 searchUiState === SEARCH_UI_STATE.CANCELLED) && (
                 <>
+                    {searchUiState === SEARCH_UI_STATE.CANCELLED && (
+                        <>
+                            <Text strong={true}>Cancellation requested</Text>
+                            <Text type={"secondary"}>
+                                {" · "}
+                            </Text>
+                        </>
+                    )}
                     <Results/>
                     {" "}
                     <Text type={"secondary"}>results</Text>
