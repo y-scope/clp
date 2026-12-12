@@ -156,6 +156,7 @@ struct QueryResultsUri {
 /// Query parameters for the query results endpoint.
 #[derive(Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
+#[serde(deny_unknown_fields)]
 struct QueryResultsParams {
     /// When `true`, each SSE event contains the raw result document from the results cache
     /// serialized as JSON (including metadata such as the timestamp and the original file path);
@@ -421,7 +422,8 @@ async fn stream_query(
             example = r#"data: {"timestamp": 1633036800, "message": "Example log message"}\n"#
         ),
         (status = BAD_REQUEST, body = String, content_type = "text/plain",
-            description = "The query job ID or query parameters are invalid."),
+            description = "The query job ID is invalid, a query parameter has an invalid value, \
+                or the request contains an unknown query parameter."),
         (
             status = NOT_FOUND,
             description = "No query job with the given ID was found."
@@ -661,6 +663,20 @@ mod tests {
             response_body.contains("output.type: unknown variant `network`"),
             "{response_body}"
         );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn query_results_rejects_an_unknown_query_parameter() -> anyhow::Result<()> {
+        use std::time::Duration;
+
+        let app = clp_s_app_with_lazy_clients().await;
+        let request = Request::get("/query_results/1?early_hit=true").body(Body::empty())?;
+        let response = tokio::time::timeout(Duration::from_secs(5), app.oneshot(request)).await??;
+
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        let body = get_body(response).await;
+        assert!(body.contains("unknown field `early_hit`"), "{body}");
         Ok(())
     }
 

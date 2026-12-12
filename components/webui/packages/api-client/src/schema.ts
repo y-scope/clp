@@ -1360,7 +1360,7 @@ export interface operations {
                     "text/event-stream": string;
                 };
             };
-            /** @description The query job ID or query parameters are invalid. */
+            /** @description The query job ID is invalid, a query parameter has an invalid value, or the request contains an unknown query parameter. */
             400: {
                 headers: {
                     [name: string]: unknown;
