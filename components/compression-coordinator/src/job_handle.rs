@@ -736,6 +736,9 @@ impl<SubmitterType: CompressionJobSubmitter> CompressionJobHandle<SubmitterType>
     /// records its duration in the CLP database, if the job is still
     /// [`CompressionJobStatus::Pending`] or [`CompressionJobStatus::Running`].
     ///
+    /// This is a best-effort update: a job in any other status is left unchanged and reported as
+    /// [`MarkJobFailedOutcome::Unchanged`].
+    ///
     /// # Returns
     ///
     /// A [`MarkJobFailedOutcome`] telling whether the job was marked as failed on success.
