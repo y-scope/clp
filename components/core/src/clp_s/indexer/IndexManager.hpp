@@ -10,6 +10,7 @@
 
 #include <clp/GlobalMetadataDBConfig.hpp>
 #include <clp_s/ErrorCode.hpp>
+#include <clp_s/indexer/DatasetIdentifier.hpp>
 #include <clp_s/InputConfig.hpp>
 #include <clp_s/SchemaTree.hpp>
 #include <clp_s/TimestampDictionaryReader.hpp>
@@ -28,8 +29,8 @@ namespace clp_s::indexer {
  * querying.
  *
  * Multiple archives related to the same topic can form a table that can be queried using a SQL
- * query engine. When indexing, a table name must be specified. This table is then used by the SQL
- * engine to resolve column metadata.
+ * query engine. When indexing, the table's dataset name or ID must be specified. This table is then
+ * used by the SQL engine to resolve column metadata.
  */
 class IndexManager {
 public:
@@ -70,11 +71,11 @@ public:
     // Methods
     /**
      * Updates the metadata for a given archive
-     * @param dataset_name
+     * @param dataset
      * @param archive_path
      * @throw OperationFailed with `ErrorCodeUnsupported` if the archive is a clpp-flavour archive.
      */
-    auto update_metadata(std::string const& dataset_name, Path const& archive_path) -> void;
+    auto update_metadata(DatasetIdentifier const& dataset, Path const& archive_path) -> void;
 
 private:
     /**

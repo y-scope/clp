@@ -17,6 +17,7 @@
 #include <clp_s/ArchiveReader.hpp>
 #include <clp_s/Defs.hpp>
 #include <clp_s/ErrorCode.hpp>
+#include <clp_s/indexer/DatasetIdentifier.hpp>
 #include <clp_s/indexer/MySQLIndexStorage.hpp>
 #include <clp_s/InputConfig.hpp>
 #include <clp_s/SchemaTree.hpp>
@@ -55,9 +56,9 @@ IndexManager::~IndexManager() {
     }
 }
 
-auto IndexManager::update_metadata(std::string const& dataset_name, Path const& archive_path)
+auto IndexManager::update_metadata(DatasetIdentifier const& dataset, Path const& archive_path)
         -> void {
-    m_mysql_index_storage->init(dataset_name, m_should_create_table);
+    m_mysql_index_storage->init(dataset, m_should_create_table);
 
     ArchiveReader archive_reader{archive_path, ArchiveReader::Options{}};
     if (ClpFlavour::Clpp == archive_reader.flavour()) {

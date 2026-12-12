@@ -734,6 +734,7 @@ if(CLP_ENABLE_TESTS)
             Boost::url
             Catch2::Catch2WithMain
             clp::unit_test_runtime
+            clp_s::indexer::unit_test_sources
             clp_s::log_converter::unit_test_sources
             clp_s::unit_test_sources
             ${CURL_LIBRARIES}
