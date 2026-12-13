@@ -17,9 +17,8 @@ use crate::task::utils::db_credentials_from_env;
 
 /// Publishes a compression job's archives and marks it succeeded.
 ///
-/// Registers the dataset and archives together with the job's final sizes, completed task count,
-/// and duration in one transaction. A no-op if the job is already
-/// [`CompressionJobStatus::Succeeded`].
+/// Registers the dataset and archives together with the job's final sizes and duration in one
+/// transaction. A no-op if the job is already [`CompressionJobStatus::Succeeded`].
 ///
 /// # Errors
 ///
@@ -237,8 +236,7 @@ async fn insert_archives(
     Ok(())
 }
 
-/// Marks a running compression job succeeded with its final sizes, completed task count, and
-/// duration.
+/// Marks a running compression job succeeded with its final sizes and duration.
 ///
 /// # Errors
 ///
