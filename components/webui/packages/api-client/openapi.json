@@ -938,7 +938,7 @@
               "null"
             ],
             "format": "float",
-            "description": "Wall-clock duration the job ran, in seconds. `null` if the job did not complete."
+            "description": "Wall-clock duration the job ran, in seconds. `null` if the job hasn't finished or never\nstarted."
           },
           "start_time": {
             "type": [
@@ -1123,7 +1123,7 @@
               "null"
             ],
             "format": "double",
-            "description": "Wall-clock duration the job ran, in seconds. Absent if the job did not complete."
+            "description": "Wall-clock duration the job ran, in seconds. Absent if the job hasn't finished."
           },
           "id": {
             "type": "integer",

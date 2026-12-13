@@ -2,11 +2,11 @@
 
 use std::cmp::Reverse;
 
+use clp_rust_utils::archive::ArchiveUuid;
 use clp_rust_utils::clp_config::package::config::Database;
 use clp_rust_utils::dataset::DatasetName;
 use clp_rust_utils::job_config::SearchQuery;
 use clp_rust_utils::job_config::TimeRange;
-use clp_rust_utils::types::ArchiveUuid;
 use spider_core::task::ExecutionPolicy;
 use sqlx::MySql;
 use sqlx::MySqlPool;
@@ -121,6 +121,8 @@ impl<'context_lifetime> ArchiveSelector<'context_lifetime> {
     /// ## Forwarded from calls
     ///
     /// * [`sqlx::query::QueryAs::fetch_all`]'s errors.
+    /// * [`str::parse`]'s errors, as [`sqlx::Error::ColumnDecode`], if an archive's ID isn't a
+    ///   valid UUID.
     async fn fetch_archives(
         &self,
         dataset: &DatasetName,
@@ -130,18 +132,27 @@ impl<'context_lifetime> ArchiveSelector<'context_lifetime> {
         let archives_table = self.db_config.archives_table_name(dataset);
         let mut query_builder =
             build_archive_query(&archives_table, time_range, retention_cutoff_millisecs);
-        Ok(query_builder
+        let rows = query_builder
             .build_query_as::<ArchiveRowProjection>()
             .fetch_all(self.db_pool)
-            .await?
-            .into_iter()
-            .map(|row| ArchiveMetadata {
-                uuid: row.uuid,
+            .await?;
+        let mut archives = Vec::with_capacity(rows.len());
+        for row in rows {
+            let uuid =
+                row.uuid
+                    .parse::<ArchiveUuid>()
+                    .map_err(|error| sqlx::Error::ColumnDecode {
+                        index: "id".to_owned(),
+                        source: error.into(),
+                    })?;
+            archives.push(ArchiveMetadata {
+                uuid,
                 dataset: dataset.clone(),
                 uncompressed_size: row.uncompressed_size,
                 end_timestamp: row.end_timestamp,
-            })
-            .collect())
+            });
+        }
+        Ok(archives)
     }
 }
 
@@ -152,7 +163,7 @@ impl<'context_lifetime> ArchiveSelector<'context_lifetime> {
 #[derive(sqlx::FromRow)]
 struct ArchiveRowProjection {
     #[sqlx(rename = "id")]
-    uuid: ArchiveUuid,
+    uuid: String,
     #[sqlx(try_from = "i64")]
     uncompressed_size: u64,
     end_timestamp: i64,

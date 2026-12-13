@@ -48,7 +48,4 @@ pub enum Error {
 
     #[error("failed to serialize a task input: {0}")]
     TaskInputSerialization(#[from] spider_core::types::io::TaskGraphInputError),
-
-    #[error("number of tasks {0} exceeds `i32::MAX`")]
-    TooManyTasks(usize),
 }

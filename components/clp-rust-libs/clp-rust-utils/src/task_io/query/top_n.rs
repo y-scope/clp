@@ -11,19 +11,17 @@ use spider_core::task::ExecutionPolicy;
 use spider_core::task::TaskDescriptor;
 use spider_core::task::TaskGraph;
 use spider_core::task::TdlContext;
-use spider_core::task::TimeoutPolicy;
 use spider_core::task::ValueTypeDescriptor;
 use spider_core::types::io::TaskGraphInput;
 use spider_core::types::io::TaskGraphInputBuilder;
 
-use crate::dataset::DatasetName;
 use crate::job_config::Aggregation;
 use crate::job_config::QueryJobId;
 use crate::job_config::QueryOutput;
 use crate::job_config::ResultsCacheOutput;
 use crate::job_config::ReversedTimeRangeError;
 use crate::job_config::SearchQuery;
-use crate::types::ArchiveUuid;
+use crate::task_io::query::SelectedArchive;
 
 /// An error building a top-N search graph.
 #[derive(Debug, thiserror::Error)]
@@ -48,16 +46,6 @@ pub enum Error {
 
     #[error(transparent)]
     TimeRange(#[from] ReversedTimeRangeError),
-}
-
-/// An archive's identity, conservative timestamp upper bound, and timeout policy.
-#[derive(Debug, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct ArchiveToSearch {
-    pub dataset: DatasetName,
-    pub uuid: ArchiveUuid,
-    pub timestamp_upper_bound_millisecs: i64,
-    pub timeout_policy: TimeoutPolicy,
 }
 
 /// The capped progress of a hit collection after a batch.
@@ -118,7 +106,7 @@ pub struct TopNSearch {
     job_id: QueryJobId,
     query: SearchQuery,
     #[serde(deserialize_with = "TopNSearch::deserialize_ordered_archives")]
-    archives: Vec<ArchiveToSearch>,
+    archives: Vec<SelectedArchive>,
     archive_task_max_num_retry: u32,
     limit: NonZeroU32,
     initial_batch_size: NonZeroUsize,
@@ -136,13 +124,15 @@ impl TopNSearch {
     pub fn new(
         job_id: QueryJobId,
         query: SearchQuery,
-        mut archives: Vec<ArchiveToSearch>,
+        mut archives: Vec<SelectedArchive>,
         archive_task_max_num_retry: u32,
         limit: NonZeroU32,
         batch_config: &HitBatchConfig,
     ) -> Self {
         archives.sort_unstable_by_key(|archive| {
-            std::cmp::Reverse(archive.timestamp_upper_bound_millisecs)
+            std::cmp::Reverse(timestamp_upper_bound_millisecs(
+                archive.end_timestamp_millisecs,
+            ))
         });
         Self {
             job_id,
@@ -337,7 +327,8 @@ impl TopNSearch {
                 nth_timestamp_millisecs,
             } => {
                 let eligible = self.archives.partition_point(|archive| {
-                    archive.timestamp_upper_bound_millisecs >= nth_timestamp_millisecs
+                    timestamp_upper_bound_millisecs(archive.end_timestamp_millisecs)
+                        >= nth_timestamp_millisecs
                 });
                 self.archives.truncate(eligible);
                 self.cutoff_timestamp_millisecs = Some(nth_timestamp_millisecs);
@@ -512,7 +503,7 @@ impl TopNSearch {
         &self,
         graph: &mut TaskGraph,
         inputs: &mut TaskGraphInputBuilder,
-        archives: &[ArchiveToSearch],
+        archives: &[SelectedArchive],
         query: &SearchQuery,
         output: &QueryOutput,
         task_function: &str,
@@ -587,10 +578,11 @@ impl TopNSearch {
     /// * [`Vec::deserialize`]'s errors.
     fn deserialize_ordered_archives<'input, DeserializerType: Deserializer<'input>>(
         deserializer: DeserializerType,
-    ) -> Result<Vec<ArchiveToSearch>, DeserializerType::Error> {
-        let archives = Vec::<ArchiveToSearch>::deserialize(deserializer)?;
+    ) -> Result<Vec<SelectedArchive>, DeserializerType::Error> {
+        let archives = Vec::<SelectedArchive>::deserialize(deserializer)?;
         if !archives.is_sorted_by(|left, right| {
-            left.timestamp_upper_bound_millisecs >= right.timestamp_upper_bound_millisecs
+            timestamp_upper_bound_millisecs(left.end_timestamp_millisecs)
+                >= timestamp_upper_bound_millisecs(right.end_timestamp_millisecs)
         }) {
             return Err(serde::de::Error::custom(
                 "archives must be ordered by descending upper bound",
@@ -624,6 +616,14 @@ fn control_execution_policy() -> ExecutionPolicy {
     }
 }
 
+/// # Returns
+///
+/// The timestamp upper bound of an archive that ends at `end_timestamp_millisecs`: the end
+/// timestamp, or 0 if it's negative.
+fn timestamp_upper_bound_millisecs(end_timestamp_millisecs: i64) -> i64 {
+    end_timestamp_millisecs.max(0)
+}
+
 #[cfg(test)]
 mod tests {
     use std::convert::identity;
@@ -635,9 +635,9 @@ mod tests {
 
     use super::HitProgress;
     use super::TopNSearch;
+    use crate::archive::ArchiveUuid;
     use crate::job_config::SearchQuery;
     use crate::job_config::TimeRange;
-    use crate::types::ArchiveUuid;
 
     #[test]
     fn hit_finisher_waits_for_all_archives_and_keeps_its_external_input() -> anyhow::Result<()> {
@@ -970,25 +970,22 @@ mod tests {
             bucket_size_millisecs: crate::types::PositiveI64::new(60_000)
                 .expect("60,000 is positive"),
         };
-        let timestamp_upper_bounds_millisecs = [130, 110, 105];
+        let end_timestamps_millisecs = [130, 110, 105];
         for (user_begin_timestamp_millisecs, expected_hit_begin_timestamp_millisecs) in
             [(None, 100), (Some(90), 100), (Some(110), 110)]
         {
-            let mut search = search(&timestamp_upper_bounds_millisecs);
+            let mut search = search(&end_timestamps_millisecs);
             search.query.time_range = TimeRange::new(user_begin_timestamp_millisecs, Some(150))?;
             search.adapt_batch(&HitProgress::AtLimit {
                 nth_timestamp_millisecs: 100,
             });
             let (timeline, inputs) = search.build_timeline_graph(aggregation)?;
-            assert_eq!(
-                timeline.get_num_tasks(),
-                timestamp_upper_bounds_millisecs.len()
-            );
+            assert_eq!(timeline.get_num_tasks(), end_timestamps_millisecs.len());
             assert_eq!(timeline.get_commit_task_descriptor(), None);
             let values = inputs.into_positional_inputs(identity);
             let (archive_inputs, remainder) = values.as_chunks::<5>();
             assert_eq!(remainder, &[] as &[Vec<u8>]);
-            assert_eq!(archive_inputs.len(), timestamp_upper_bounds_millisecs.len());
+            assert_eq!(archive_inputs.len(), end_timestamps_millisecs.len());
             for (index, inputs) in archive_inputs.iter().enumerate() {
                 let task = timeline
                     .get_task(index)
@@ -1012,7 +1009,7 @@ mod tests {
             let values = inputs.into_positional_inputs(identity);
             let (archive_inputs, remainder) = values.as_chunks::<5>();
             assert_eq!(remainder, &[] as &[Vec<u8>]);
-            assert_eq!(archive_inputs.len(), timestamp_upper_bounds_millisecs.len());
+            assert_eq!(archive_inputs.len(), end_timestamps_millisecs.len());
             for inputs in archive_inputs {
                 let query: SearchQuery = rmp_serde::from_slice(&inputs[1])?;
                 assert_eq!(
@@ -1064,15 +1061,28 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    fn negative_end_timestamps_bound_archives_at_zero() -> anyhow::Result<()> {
+        let mut search = search(&[10, 0, 0]);
+        search.archives[1].end_timestamp_millisecs = -5;
+        let mut search = rmp_serde::from_slice::<TopNSearch>(&rmp_serde::to_vec(&search)?)?;
+        assert_eq!(timestamp_upper_bounds_millisecs(&search), [10, 0, 0]);
+        search.adapt_batch(&HitProgress::AtLimit {
+            nth_timestamp_millisecs: 0,
+        });
+        assert_eq!(search.num_remaining_archives(), 3);
+        Ok(())
+    }
+
     /// # Returns
     ///
-    /// A search with archives at the supplied timestamp upper bounds.
+    /// A search with archives at the supplied end timestamps.
     ///
     /// # Panics
     ///
-    /// Panics if a timestamp upper bound cannot be represented as a nonnegative twelve-digit UUID
-    /// suffix. Also panics if an archive index is too large for its hard timeout.
-    fn search(timestamp_upper_bounds_millisecs: &[i64]) -> TopNSearch {
+    /// Panics if an end timestamp cannot be represented as a nonnegative twelve-digit UUID suffix.
+    /// Also panics if an archive index is too large for its hard timeout.
+    fn search(end_timestamps_millisecs: &[i64]) -> TopNSearch {
         use crate::types::non_empty_string::ExpectedNonEmpty;
 
         let dataset = crate::dataset::DatasetName::default();
@@ -1083,23 +1093,21 @@ mod tests {
             time_range: TimeRange::default(),
             ignore_case: false,
         };
-        let archives = timestamp_upper_bounds_millisecs
+        let archives = end_timestamps_millisecs
             .iter()
             .enumerate()
-            .map(
-                |(index, &timestamp_upper_bound_millisecs)| super::ArchiveToSearch {
-                    dataset: dataset.clone(),
-                    uuid: format!("00000000-0000-0000-0000-{timestamp_upper_bound_millisecs:012}")
-                        .parse()
-                        .expect("the timestamp upper bound must form a valid UUID suffix"),
-                    timestamp_upper_bound_millisecs,
-                    timeout_policy: spider_core::task::TimeoutPolicy {
-                        soft_timeout_ms: 150_000,
-                        hard_timeout_ms: 300_000
-                            + u64::try_from(index).expect("the archive index must fit in a u64"),
-                    },
+            .map(|(index, &end_timestamp_millisecs)| super::SelectedArchive {
+                dataset: dataset.clone(),
+                uuid: format!("00000000-0000-0000-0000-{end_timestamp_millisecs:012}")
+                    .parse()
+                    .expect("the end timestamp must form a valid UUID suffix"),
+                end_timestamp_millisecs,
+                timeout_policy: spider_core::task::TimeoutPolicy {
+                    soft_timeout_ms: 150_000,
+                    hard_timeout_ms: 300_000
+                        + u64::try_from(index).expect("the archive index must fit in a u64"),
                 },
-            )
+            })
             .collect();
         TopNSearch::new(
             42,
@@ -1142,7 +1150,7 @@ mod tests {
         search
             .archives
             .iter()
-            .map(|archive| archive.timestamp_upper_bound_millisecs)
+            .map(|archive| super::timestamp_upper_bound_millisecs(archive.end_timestamp_millisecs))
             .collect()
     }
 }
