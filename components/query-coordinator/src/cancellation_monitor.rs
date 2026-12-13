@@ -265,6 +265,11 @@ impl<SubmitterType: SpiderJobSubmitter> CancellationMonitor<SubmitterType> {
         const UPDATE_QUERY: &str = formatcp!(
             "UPDATE `{QUERY_JOBS_TABLE_NAME}` SET `status` = ?, `status_msg` = ? WHERE `id` = ?"
         );
+        const TERMINAL_UPDATE_QUERY: &str = formatcp!(
+            "UPDATE `{QUERY_JOBS_TABLE_NAME}` SET `status` = ?, `status_msg` = ?, `duration` = \
+             TIMESTAMPDIFF(MICROSECOND, `start_time`, CURRENT_TIMESTAMP(3)) / 1000000 WHERE `id` \
+             = ?"
+        );
 
         let mut tx = self.db_pool.begin().await?;
         let observed_status = sqlx::query_scalar::<_, QueryJobStatus>(SELECT_QUERY)
@@ -283,7 +288,12 @@ impl<SubmitterType: SpiderJobSubmitter> CancellationMonitor<SubmitterType> {
             return Ok(());
         }
 
-        sqlx::query(UPDATE_QUERY)
+        let update_query = if to.is_terminal() {
+            TERMINAL_UPDATE_QUERY
+        } else {
+            UPDATE_QUERY
+        };
+        sqlx::query(update_query)
             .bind(to)
             .bind(status_msg)
             .bind(query_job_id)

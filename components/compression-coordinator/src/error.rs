@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 
 use clp_rust_utils::dataset::DatasetName;
+use clp_rust_utils::job_config::CompressionJobId;
 use clp_rust_utils::job_config::ingestion::JobId as IngestionJobId;
 use clp_rust_utils::logs_input::LogsInputError;
 use clp_rust_utils::s3::S3ObjectMetadataId;
@@ -11,6 +12,9 @@ use spider_core::types::resource_group::ExternalResourceGroupCredentialsError;
 /// Errors returned by the compression coordinator.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[error("compression job {0} not found")]
+    CompressionJobNotFound(CompressionJobId),
+
     #[error("failed to create or get dataset `{dataset}`: {source}")]
     DatasetCreation {
         dataset: DatasetName,
