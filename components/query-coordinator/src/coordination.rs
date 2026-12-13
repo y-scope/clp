@@ -389,7 +389,7 @@ impl Coordinator {
                 match job_config {
                     JobConfig::Query(config) => {
                         query::plan(
-                            &context,
+                            context,
                             job_id,
                             config,
                             job_row.job_creation_timestamp_millisecs,

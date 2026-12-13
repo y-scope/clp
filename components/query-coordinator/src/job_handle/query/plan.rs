@@ -2,6 +2,7 @@
 
 use std::num::NonZeroU32;
 use std::num::NonZeroUsize;
+use std::sync::Arc;
 
 use clp_rust_utils::job_config::Aggregation;
 use clp_rust_utils::job_config::QueryJobConfig;
@@ -39,7 +40,7 @@ use crate::job_handle::JobPlan;
 /// * [`mongodb::Collection::create_index`]'s errors.
 /// * [`build_query_task_graph`]'s errors.
 pub async fn plan(
-    context: &JobHandleContext,
+    context: Arc<JobHandleContext>,
     job_id: QueryJobId,
     query_job_config: QueryJobConfig,
     job_creation_timestamp_millisecs: i64,
