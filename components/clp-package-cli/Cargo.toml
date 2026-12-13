@@ -7,10 +7,15 @@ edition = { workspace = true }
 name = "clp-search"
 path = "src/bin/clp-search.rs"
 
+[[bin]]
+name = "db-table-creator"
+path = "src/bin/db-table-creator.rs"
+
 [dependencies]
 anyhow = { workspace = true }
 bytes = { workspace = true }
 clap = { workspace = true }
+clp-db = { workspace = true }
 clp-rust-utils = { workspace = true }
 non-empty-string = { workspace = true }
 reqwest = { workspace = true }

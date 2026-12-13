@@ -31,6 +31,7 @@ axum = { version = "0.8.9", features = ["json"] }
 bytes = "1.11.1"
 chrono = { version = "0.4.45", features = ["serde"] }
 clap = { version = "4.6.6", features = ["derive"] }
+clp-db = { path = "components/clp-rust-libs/clp-db" }
 clp-db-macros = { path = "components/clp-rust-libs/clp-db-macros" }
 clp-rust-utils = { path = "components/clp-rust-libs/clp-rust-utils" }
 const_format = "0.2.36"
