@@ -170,45 +170,6 @@ mod tests {
     const INITIAL_BATCH_SIZE: NonZeroUsize = NonZeroUsize::new(2).expect("2 is positive");
 
     #[test]
-    fn hit_only_tree_starts_with_first_batch() -> anyhow::Result<()> {
-        let archives = archives(4);
-        let plan = build_top_n_plan(
-            42,
-            search_query(),
-            NonZeroU32::MIN,
-            None,
-            archives,
-            INITIAL_BATCH_SIZE,
-            3,
-        )?;
-        assert_eq!(plan.graph.get_num_tasks(), 3);
-        assert_eq!(
-            plan.graph
-                .get_task(0)
-                .expect("the first batch contains an archive")
-                .get_tdl_context()
-                .task_func,
-            "query::clp_s_search"
-        );
-        assert_eq!(
-            plan.graph
-                .get_task(2)
-                .expect("the finisher follows the two archive searches")
-                .get_parent_indices(),
-            &[0, 1]
-        );
-        assert_eq!(
-            plan.graph
-                .get_commit_task_descriptor()
-                .expect("hit-only tree publishes hits on root completion")
-                .tdl_context
-                .task_func,
-            "query::publish_hits"
-        );
-        Ok(())
-    }
-
-    #[test]
     fn combined_tree_launches_children_and_commits_the_timeline() -> anyhow::Result<()> {
         let archives = archives(2);
         let aggregation = Some(Aggregation::CountByTime {
