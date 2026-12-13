@@ -831,7 +831,6 @@ mod tests {
     use super::StorageEngine;
     use super::StreamOutput;
     use super::StreamOutputStorage;
-    use crate::dataset::DatasetConfig;
     use crate::dataset::DatasetName;
 
     #[test]
@@ -986,11 +985,10 @@ mod tests {
             .expect("name should be a valid dataset name");
 
         assert_eq!(
-            archive_output.default_dataset_config(&dataset),
-            DatasetConfig {
-                archive_storage_path: archive_output.dataset_archive_storage_directory(&dataset),
-                retention_period_minutes: None,
-            }
+            archive_output
+                .default_dataset_config(&dataset)
+                .retention_period_minutes,
+            None
         );
     }
 

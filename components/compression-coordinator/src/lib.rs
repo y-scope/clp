@@ -2,12 +2,9 @@
 
 pub mod compression_job_submitter;
 pub mod coordination;
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the coordinator calls it once it switches to the shared metadata tables"
-    )
+#[expect(
+    dead_code,
+    reason = "the coordinator calls it once it switches to the shared metadata tables"
 )]
 mod dataset;
 mod error;
