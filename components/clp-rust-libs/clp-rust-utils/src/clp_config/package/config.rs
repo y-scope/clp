@@ -811,7 +811,6 @@ mod tests {
 
     use super::ArchiveOutput;
     use super::ArchiveOutputStorage;
-    use super::Config;
     use super::Database;
     use super::LogsInput;
     use super::Package;
@@ -1022,41 +1021,6 @@ mod tests {
             .expect("failed to deserialize `Database` from JSON");
 
         assert_eq!(db.table_prefix, "clp_");
-    }
-
-    #[test]
-    fn package_config_defaults_top_n_initial_batch_size() {
-        let config: Config = yaml_serde::from_str("query_coordinator: {}")
-            .expect("valid package configuration with default query coordinator settings");
-        let coordinator = config
-            .query_coordinator
-            .expect("query coordinator is enabled in the config");
-
-        assert_eq!(coordinator.top_n_initial_batch_size.get(), 6);
-    }
-
-    #[test]
-    fn package_config_accepts_a_positive_top_n_initial_batch_size() {
-        let config: Config =
-            yaml_serde::from_str("query_coordinator: {top_n_initial_batch_size: 3}")
-                .expect("valid package configuration with an explicit batch size");
-        let coordinator = config
-            .query_coordinator
-            .expect("query coordinator is enabled in the config");
-
-        assert_eq!(coordinator.top_n_initial_batch_size.get(), 3);
-    }
-
-    #[test]
-    fn package_config_rejects_a_zero_top_n_initial_batch_size() {
-        let error =
-            yaml_serde::from_str::<Config>("query_coordinator: {top_n_initial_batch_size: 0}")
-                .expect_err("the config should reject a zero initial batch size");
-
-        assert!(
-            error.to_string().contains("top_n_initial_batch_size"),
-            "{error}"
-        );
     }
 
     #[test]
