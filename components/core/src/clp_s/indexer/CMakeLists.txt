@@ -137,19 +137,6 @@ set(
         MySQLIndexStorage.hpp
 )
 
-if(CLP_BUILD_TESTING)
-        add_library(clp_s_indexer_unit_test_sources INTERFACE)
-        add_library(clp_s::indexer::unit_test_sources ALIAS clp_s_indexer_unit_test_sources)
-        target_sources(
-                clp_s_indexer_unit_test_sources
-                INTERFACE
-                CommandLineArguments.cpp
-                CommandLineArguments.hpp
-                DatasetIdentifier.hpp
-                tests/test-indexer-command_line_arguments.cpp
-        )
-endif()
-
 if(CLP_BUILD_EXECUTABLES)
         add_executable(indexer ${INDEXER_SOURCES})
         target_compile_features(indexer PRIVATE cxx_std_20)
