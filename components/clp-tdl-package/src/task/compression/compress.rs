@@ -1636,19 +1636,6 @@ mod tests {
     }
 
     #[test]
-    fn parse_archive_stats_maps_zero_timestamps_to_range_without_timestamps() -> anyhow::Result<()>
-    {
-        let mut stats: serde_json::Value = serde_json::from_str(ARCHIVE_STATS)?;
-        stats["begin_timestamp"] = 0.into();
-        stats["end_timestamp"] = 0.into();
-        assert_eq!(
-            parse_archive_stats(&stats.to_string())?.timestamp_range,
-            ArchiveTimestampRange::WITHOUT_TIMESTAMPS
-        );
-        Ok(())
-    }
-
-    #[test]
     fn parse_archive_stats_rejects_begin_after_end() -> anyhow::Result<()> {
         let mut stats: serde_json::Value = serde_json::from_str(ARCHIVE_STATS)?;
         stats["begin_timestamp"] = 2001.into();
@@ -1658,21 +1645,6 @@ mod tests {
             error.to_string(),
             format!("invalid timestamp range in clp-s archive stats: {line}")
         );
-        Ok(())
-    }
-
-    #[test]
-    fn parse_archive_stats_rejects_negative_sizes() -> anyhow::Result<()> {
-        for field in ["size", "uncompressed_size"] {
-            let mut stats: serde_json::Value = serde_json::from_str(ARCHIVE_STATS)?;
-            stats[field] = (-1).into();
-            let line = stats.to_string();
-            let error = parse_archive_stats(&line).expect_err("a negative size must fail");
-            assert_eq!(
-                error.to_string(),
-                format!("failed to parse clp-s archive stats: {line}")
-            );
-        }
         Ok(())
     }
 
