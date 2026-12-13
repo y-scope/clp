@@ -8,17 +8,33 @@ use clp_db::DatasetLocking;
 use clp_rust_utils::dataset::DatasetId;
 use clp_rust_utils::dataset::DatasetName;
 use clp_rust_utils::job_config::SearchQuery;
-use spider_core::task::ExecutionPolicy;
+use spider_core::task::TimeoutPolicy;
 
 use crate::Error;
 use crate::job_handle::ArchiveSelectionOptions;
 use crate::job_handle::archive::NonEmptyDatasetNameSet;
 use crate::job_handle::archive::SEARCH_TIMEOUT_RATES;
 use crate::job_handle::archive::retention_cutoff_millisecs;
-use crate::job_handle::archive::task_execution_policy;
+use crate::job_handle::archive::task_timeout_policy;
+
+/// An archive selected for a query job to search.
+#[derive(Debug, Eq, PartialEq)]
+pub(super) struct SelectedArchive {
+    /// The name of the archive's dataset.
+    pub(super) dataset: DatasetName,
+
+    /// The archive's UUID.
+    pub(super) uuid: clp_rust_utils::archive::ArchiveUuid,
+
+    /// The archive's end timestamp in Unix epoch milliseconds.
+    pub(super) end_timestamp_millisecs: i64,
+
+    /// The timeout policy of the task that searches the archive.
+    pub(super) timeout_policy: TimeoutPolicy,
+}
 
 /// Selects the archives a query job should search from the shared metadata tables, and derives each
-/// one's task execution policy.
+/// one's task timeout policy.
 ///
 /// # Type Parameters
 ///
@@ -49,17 +65,14 @@ impl<'context_lifetime, ClpDbType: DatasetLocking + ArchiveLookup>
     /// This method validates and deduplicates the job's requested datasets, locks them in shared
     /// mode until the transaction ends, then retrieves from the CLP database the metadata of the
     /// archives matching the query, ordered by descending archive end timestamp, and pairs each
-    /// archive's UUID with its dataset's name and an execution policy derived from the archive's
-    /// uncompressed size. The retention filter excludes archives that end before the cutoff, except
-    /// archives without timestamps.
+    /// archive with its dataset's name and a timeout policy derived from the archive's uncompressed
+    /// size. The retention filter excludes archives that end before the cutoff, except archives
+    /// without timestamps.
     ///
     /// # Returns
     ///
-    /// A vector of tuples on success, where each tuple contains:
-    ///
-    /// * The UUID of the archive searched by a single query task.
-    /// * The name of the archive's dataset.
-    /// * The [`ExecutionPolicy`] for that task.
+    /// A vector of [`SelectedArchive`] on success, one per archive searched by a single query task,
+    /// ordered by descending archive end timestamp.
     ///
     /// # Errors
     ///
@@ -73,15 +86,7 @@ impl<'context_lifetime, ClpDbType: DatasetLocking + ArchiveLookup>
         &mut self,
         query: &SearchQuery,
         job_creation_timestamp_millisecs: i64,
-        max_num_retry: u32,
-    ) -> Result<
-        Vec<(
-            clp_rust_utils::archive::ArchiveUuid,
-            DatasetName,
-            ExecutionPolicy,
-        )>,
-        Error,
-    > {
+    ) -> Result<Vec<SelectedArchive>, Error> {
         let dataset_names: Vec<DatasetName> = NonEmptyDatasetNameSet::deduplicate_and_validate(
             &query.datasets,
             self.options.max_datasets_per_query,
@@ -112,13 +117,14 @@ impl<'context_lifetime, ClpDbType: DatasetLocking + ArchiveLookup>
 
         Ok(selected_archives
             .into_iter()
-            .map(|(archive, dataset)| {
-                let execution_policy = task_execution_policy(
+            .map(|(archive, dataset)| SelectedArchive {
+                dataset,
+                uuid: archive.uuid,
+                end_timestamp_millisecs: archive.end_timestamp_millisecs,
+                timeout_policy: task_timeout_policy(
                     archive.num_uncompressed_bytes,
                     &SEARCH_TIMEOUT_RATES,
-                    max_num_retry,
-                );
-                (archive.uuid, dataset, execution_policy)
+                ),
             })
             .collect())
     }
@@ -186,11 +192,12 @@ mod tests {
     use non_empty_string::NonEmptyString;
 
     use super::ArchiveSelector;
+    use super::SelectedArchive;
     use super::resolve_dataset_ids;
     use crate::Error;
     use crate::job_handle::ArchiveSelectionOptions;
     use crate::job_handle::archive::SEARCH_TIMEOUT_RATES;
-    use crate::job_handle::archive::task_execution_policy;
+    use crate::job_handle::archive::task_timeout_policy;
 
     /// A CLP database handle with canned datasets and archives that records its archive lookups.
     #[derive(Default)]
@@ -270,7 +277,6 @@ mod tests {
     async fn select_merges_the_datasets_archives_by_descending_end_timestamp_within_retention()
     -> anyhow::Result<()> {
         const MIB: u64 = 1024 * 1024;
-        const MAX_NUM_RETRY: u32 = 2;
 
         let [logs, metrics]: [DatasetName; 2] = ["logs".parse()?, "metrics".parse()?];
         let [logs_id, metrics_id] = [DatasetId::new(1), DatasetId::new(2)];
@@ -322,21 +328,22 @@ mod tests {
         };
 
         let selected_archives = ArchiveSelector::new(&mut clp_db, &options)
-            .select(&query, 1_050, MAX_NUM_RETRY)
+            .select(&query, 1_050)
             .await?;
 
         let expected_archives = [
-            (uuid_300, &logs, size_300),
-            (uuid_200, &metrics, size_200),
-            (uuid_100, &logs, size_100),
+            (&logs, uuid_300, 300, size_300),
+            (&metrics, uuid_200, 200, size_200),
+            (&logs, uuid_100, 100, size_100),
         ]
-        .map(|(uuid, dataset, num_uncompressed_bytes)| {
-            (
+        .map(
+            |(dataset, uuid, end_timestamp_millisecs, num_uncompressed_bytes)| SelectedArchive {
+                dataset: dataset.clone(),
                 uuid,
-                dataset.clone(),
-                task_execution_policy(num_uncompressed_bytes, &SEARCH_TIMEOUT_RATES, MAX_NUM_RETRY),
-            )
-        });
+                end_timestamp_millisecs,
+                timeout_policy: task_timeout_policy(num_uncompressed_bytes, &SEARCH_TIMEOUT_RATES),
+            },
+        );
         assert_eq!(selected_archives, expected_archives);
 
         let mut find_archives_for_query_calls = clp_db.find_archives_for_query_calls;
@@ -371,7 +378,7 @@ mod tests {
         };
 
         let error = ArchiveSelector::new(&mut clp_db, &options)
-            .select(&query, 0, 0)
+            .select(&query, 0)
             .await
             .expect_err("a missing dataset should fail the selection");
         assert!(

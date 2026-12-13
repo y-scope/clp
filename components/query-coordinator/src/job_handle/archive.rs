@@ -164,17 +164,34 @@ pub(super) const fn retention_cutoff_millisecs(
 
 /// Derives a task's execution policy from the size of the archive it processes.
 ///
-/// The soft timeout is an aggressive estimate of the task's execution time, whereas the hard
-/// timeout is a conservative deadline that assumes the entire archive is extracted.
-///
 /// # Returns
 ///
-/// The task's execution policy.
+/// The task's execution policy, with the given maximum number of retries and the timeout policy
+/// from [`task_timeout_policy`].
 pub(super) fn task_execution_policy(
     archive_uncompressed_size: u64,
     rates: &ArchiveTaskTimeoutRates,
     max_num_retry: u32,
 ) -> ExecutionPolicy {
+    ExecutionPolicy {
+        max_num_retry,
+        timeout_policy: task_timeout_policy(archive_uncompressed_size, rates),
+        ..ExecutionPolicy::default()
+    }
+}
+
+/// Derives a task's timeout policy from the size of the archive it processes.
+///
+/// The soft timeout is an aggressive estimate of the task's execution time, whereas the hard
+/// timeout is a conservative deadline that assumes the entire archive is extracted.
+///
+/// # Returns
+///
+/// The task's timeout policy.
+pub(super) fn task_timeout_policy(
+    archive_uncompressed_size: u64,
+    rates: &ArchiveTaskTimeoutRates,
+) -> TimeoutPolicy {
     const BYTES_PER_MIB: u64 = 1024 * 1024;
     const MIN_SOFT_TIMEOUT_MILLISECS: u64 = 1000;
     const MIN_HARD_TIMEOUT_MILLISECS: u64 = 10_000;
@@ -192,13 +209,9 @@ pub(super) fn task_execution_policy(
         / BYTES_PER_MIB)
         .clamp(MIN_SOFT_TIMEOUT_MILLISECS, hard_timeout_ms - 1);
 
-    ExecutionPolicy {
-        max_num_retry,
-        timeout_policy: TimeoutPolicy {
-            soft_timeout_ms,
-            hard_timeout_ms,
-        },
-        ..ExecutionPolicy::default()
+    TimeoutPolicy {
+        soft_timeout_ms,
+        hard_timeout_ms,
     }
 }
 
@@ -209,11 +222,13 @@ mod tests {
 
     use clp_rust_utils::dataset::DatasetName;
     use clp_rust_utils::dataset::NonEmptyDatasetNames;
+    use spider_core::task::TimeoutPolicy;
 
     use super::NonEmptyDatasetNameSet;
     use super::SEARCH_TIMEOUT_RATES;
     use super::retention_cutoff_millisecs;
     use super::task_execution_policy;
+    use super::task_timeout_policy;
     use crate::Error;
 
     #[test]
@@ -272,16 +287,21 @@ mod tests {
             (1024 * MIB + MIB / 2, 10_245, 2_049_000),
             (u64::MAX, 86_399_999, 86_400_000),
         ] {
-            let policy = task_execution_policy(archive_size, &SEARCH_TIMEOUT_RATES, MAX_NUM_RETRY);
             assert_eq!(
-                policy.timeout_policy.soft_timeout_ms, expected_soft_timeout_ms,
-                "soft timeout for {archive_size} bytes"
+                task_timeout_policy(archive_size, &SEARCH_TIMEOUT_RATES),
+                TimeoutPolicy {
+                    soft_timeout_ms: expected_soft_timeout_ms,
+                    hard_timeout_ms: expected_hard_timeout_ms,
+                },
+                "timeout policy for {archive_size} bytes"
             );
-            assert_eq!(
-                policy.timeout_policy.hard_timeout_ms, expected_hard_timeout_ms,
-                "hard timeout for {archive_size} bytes"
-            );
-            assert_eq!(policy.max_num_retry, MAX_NUM_RETRY);
         }
+
+        let policy = task_execution_policy(MIB, &SEARCH_TIMEOUT_RATES, MAX_NUM_RETRY);
+        assert_eq!(policy.max_num_retry, MAX_NUM_RETRY);
+        assert_eq!(
+            policy.timeout_policy,
+            task_timeout_policy(MIB, &SEARCH_TIMEOUT_RATES)
+        );
     }
 }
