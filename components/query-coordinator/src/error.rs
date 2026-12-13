@@ -50,5 +50,5 @@ pub enum Error {
     TaskInputSerialization(#[from] spider_core::types::io::TaskGraphInputError),
 
     #[error(transparent)]
-    TopN(#[from] clp_rust_utils::task_io::top_n::Error),
+    TopN(#[from] clp_rust_utils::task_io::query::top_n::Error),
 }

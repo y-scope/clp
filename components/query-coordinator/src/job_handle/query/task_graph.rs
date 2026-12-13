@@ -3,16 +3,15 @@
 use clp_rust_utils::job_config::QueryJobId;
 use clp_rust_utils::job_config::QueryOutput;
 use clp_rust_utils::job_config::SearchQuery;
-use clp_rust_utils::task_io::top_n::append_archive_search_tasks;
-use clp_rust_utils::task_io::top_n::timeline_commit_task;
-use spider_core::task::ExecutionPolicy;
+use clp_rust_utils::task_io::query::SelectedArchive;
+use clp_rust_utils::task_io::query::top_n::append_archive_search_tasks;
+use clp_rust_utils::task_io::query::top_n::timeline_commit_task;
 use spider_core::task::TaskDescriptor;
 use spider_core::task::TaskGraph;
 use spider_core::types::io::TaskGraphInput;
 use spider_core::types::io::TaskGraphInputBuilder;
 
 use crate::Error;
-use crate::job_handle::ArchiveMetadata;
 
 /// Builds archive-search tasks and a final publication task for timeline queries.
 ///
@@ -40,7 +39,8 @@ pub(super) fn build_query_task_graph(
     query_job_id: QueryJobId,
     query: &SearchQuery,
     output: &QueryOutput,
-    archives_to_search: &[(ArchiveMetadata, ExecutionPolicy)],
+    archives_to_search: &[SelectedArchive],
+    archive_task_max_num_retry: u32,
 ) -> Result<(TaskGraph, TaskGraphInput), Error> {
     let commit_task = output.has_timeline().then(timeline_commit_task);
     if archives_to_search.is_empty()
@@ -59,13 +59,11 @@ pub(super) fn build_query_task_graph(
     }
     let (graph, inputs) = append_archive_search_tasks(
         TaskGraph::new(commit_task, None)?,
-        TaskGraphInputBuilder::new(),
         query_job_id,
         query,
         output,
-        archives_to_search
-            .iter()
-            .map(|(archive, policy)| (&archive.dataset, archive.uuid, policy.clone())),
+        archives_to_search,
+        archive_task_max_num_retry,
     )?;
     Ok((graph, inputs.build()))
 }
@@ -82,14 +80,14 @@ mod tests {
     use clp_rust_utils::job_config::ResultsCacheOutput;
     use clp_rust_utils::job_config::SearchQuery;
     use clp_rust_utils::job_config::TimeRange;
+    use clp_rust_utils::task_io::query::SelectedArchive;
     use clp_rust_utils::types::PositiveI64;
     use clp_rust_utils::types::SessionToken;
     use clp_rust_utils::types::non_empty_string::ExpectedNonEmpty;
     use non_empty_string::NonEmptyString;
-    use spider_core::task::ExecutionPolicy;
+    use spider_core::task::TimeoutPolicy;
 
     use super::build_query_task_graph;
-    use crate::job_handle::ArchiveMetadata;
 
     #[test]
     fn commit_task_is_attached_only_for_count_by_time_output() -> anyhow::Result<()> {
@@ -130,15 +128,13 @@ mod tests {
                 42,
                 &query,
                 &output,
-                &[(
-                    ArchiveMetadata {
-                        uuid: "00000000-0000-0000-0000-000000000001".parse()?,
-                        dataset: DatasetName::default(),
-                        uncompressed_size: 1,
-                        end_timestamp: 0,
-                    },
-                    ExecutionPolicy::default(),
-                )],
+                &[SelectedArchive {
+                    uuid: "00000000-0000-0000-0000-000000000001".parse()?,
+                    dataset: DatasetName::default(),
+                    end_timestamp_millisecs: 0,
+                    timeout_policy: TimeoutPolicy::default(),
+                }],
+                3,
             )?;
             let commit = graph.get_commit_task_descriptor();
             assert_eq!(commit.is_some(), has_commit);
@@ -170,7 +166,7 @@ mod tests {
                 bucket_size_millisecs: PositiveI64::new(60_000).expect("60,000 is positive"),
             }),
         });
-        let (graph, inputs) = build_query_task_graph(42, &query, &output, &[])?;
+        let (graph, inputs) = build_query_task_graph(42, &query, &output, &[], 3)?;
         assert_eq!(graph.get_num_tasks(), 1);
         assert_eq!(graph.get_commit_task_descriptor(), None);
         assert_eq!(inputs.get_positional_inputs(), &[]);

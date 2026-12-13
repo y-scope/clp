@@ -10,15 +10,13 @@ use clp_rust_utils::job_config::QueryJobId;
 use clp_rust_utils::job_config::QueryOutput;
 use clp_rust_utils::job_config::ResultsCacheOutput;
 use clp_rust_utils::job_config::SearchQuery;
-use clp_rust_utils::task_io::top_n::ArchiveToSearch;
-use clp_rust_utils::task_io::top_n::HitBatchConfig;
-use clp_rust_utils::task_io::top_n::TopNSearch;
-use spider_core::task::ExecutionPolicy;
+use clp_rust_utils::task_io::query::SelectedArchive;
+use clp_rust_utils::task_io::query::top_n::HitBatchConfig;
+use clp_rust_utils::task_io::query::top_n::TopNSearch;
 
 use super::archive_selector::ArchiveSelector;
 use super::task_graph::build_query_task_graph;
 use crate::Error;
-use crate::job_handle::ArchiveMetadata;
 use crate::job_handle::JobHandleContext;
 use crate::job_handle::JobPlan;
 
@@ -42,7 +40,8 @@ pub async fn plan(
     query_job_config: QueryJobConfig,
     job_creation_timestamp_millisecs: i64,
 ) -> Result<Option<JobPlan>, Error> {
-    let archives_to_search = ArchiveSelector::new(
+    let archive_task_max_num_retry = context.spider_option.query_task_max_retry;
+    let selected_archives: Vec<SelectedArchive> = ArchiveSelector::new(
         &context.db_pool,
         &context.db_config,
         &context.archive_selection_options,
@@ -50,12 +49,20 @@ pub async fn plan(
     .select(
         &query_job_config.query,
         job_creation_timestamp_millisecs,
-        context.spider_option.query_task_max_retry,
+        archive_task_max_num_retry,
     )
-    .await?;
+    .await?
+    .into_iter()
+    .map(|(archive, policy)| SelectedArchive {
+        dataset: archive.dataset,
+        uuid: archive.uuid,
+        end_timestamp_millisecs: archive.end_timestamp,
+        timeout_policy: policy.timeout_policy,
+    })
+    .collect();
 
     // A timeline still needs a commit task to publish an empty result.
-    if archives_to_search.is_empty() && !query_job_config.output.has_timeline() {
+    if selected_archives.is_empty() && !query_job_config.output.has_timeline() {
         return Ok(None);
     }
 
@@ -64,7 +71,7 @@ pub async fn plan(
             max_num_results: Some(limit),
             aggregation,
         }) if is_top_n_search(
-            archives_to_search.len(),
+            selected_archives.len(),
             context.top_n_initial_batch_size,
             aggregation.is_some(),
         ) =>
@@ -74,9 +81,9 @@ pub async fn plan(
                 query_job_config.query,
                 *limit,
                 *aggregation,
-                &archives_to_search,
+                selected_archives,
                 context.top_n_initial_batch_size,
-                context.spider_option.query_task_max_retry,
+                archive_task_max_num_retry,
             )?;
             context.create_search_results_index(job_id).await?;
             plan
@@ -86,7 +93,8 @@ pub async fn plan(
                 job_id,
                 &query_job_config.query,
                 output,
-                &archives_to_search,
+                &selected_archives,
+                archive_task_max_num_retry,
             )?;
             JobPlan { graph, input }
         }
@@ -122,20 +130,10 @@ fn build_top_n_plan(
     query: SearchQuery,
     limit: NonZeroU32,
     aggregation: Option<Aggregation>,
-    archives: &[(ArchiveMetadata, ExecutionPolicy)],
+    archives: Vec<SelectedArchive>,
     initial_batch_size: NonZeroUsize,
     archive_task_max_num_retry: u32,
 ) -> Result<JobPlan, Error> {
-    // Archive selection varies only the timeout policy per archive; retries are shared.
-    let archives = archives
-        .iter()
-        .map(|(archive, policy)| ArchiveToSearch {
-            dataset: archive.dataset.clone(),
-            uuid: archive.uuid,
-            timestamp_upper_bound_millisecs: archive.end_timestamp.max(0),
-            timeout_policy: policy.timeout_policy.clone(),
-        })
-        .collect();
     let search = TopNSearch::new(
         job_id,
         query,
@@ -158,16 +156,16 @@ mod tests {
     use clp_rust_utils::job_config::Aggregation;
     use clp_rust_utils::job_config::SearchQuery;
     use clp_rust_utils::job_config::TimeRange;
-    use clp_rust_utils::task_io::top_n::TopNSearch;
+    use clp_rust_utils::task_io::query::SelectedArchive;
+    use clp_rust_utils::task_io::query::top_n::TopNSearch;
     use clp_rust_utils::types::PositiveI64;
     use clp_rust_utils::types::non_empty_string::ExpectedNonEmpty;
     use non_empty_string::NonEmptyString;
-    use spider_core::task::ExecutionPolicy;
+    use spider_core::task::TimeoutPolicy;
     use spider_core::types::io::TaskGraphInputEntry;
 
     use super::build_top_n_plan;
     use super::is_top_n_search;
-    use crate::job_handle::ArchiveMetadata;
 
     const INITIAL_BATCH_SIZE: NonZeroUsize = NonZeroUsize::new(2).expect("2 is positive");
 
@@ -179,7 +177,7 @@ mod tests {
             search_query(),
             NonZeroU32::MIN,
             None,
-            &archives,
+            archives,
             INITIAL_BATCH_SIZE,
             3,
         )?;
@@ -221,7 +219,7 @@ mod tests {
             search_query(),
             NonZeroU32::MIN,
             aggregation,
-            &archives,
+            archives,
             INITIAL_BATCH_SIZE,
             3,
         )?;
@@ -281,20 +279,15 @@ mod tests {
         }
     }
 
-    fn archives(count: u32) -> Vec<(ArchiveMetadata, ExecutionPolicy)> {
+    fn archives(count: u32) -> Vec<SelectedArchive> {
         (0..count)
-            .map(|index| {
-                (
-                    ArchiveMetadata {
-                        uuid: format!("00000000-0000-0000-0000-{index:012x}")
-                            .parse()
-                            .expect("fixture archive UUID should be valid"),
-                        dataset: DatasetName::default(),
-                        uncompressed_size: 1,
-                        end_timestamp: i64::from(index),
-                    },
-                    ExecutionPolicy::default(),
-                )
+            .map(|index| SelectedArchive {
+                uuid: format!("00000000-0000-0000-0000-{index:012x}")
+                    .parse()
+                    .expect("fixture archive UUID should be valid"),
+                dataset: DatasetName::default(),
+                end_timestamp_millisecs: i64::from(index),
+                timeout_policy: TimeoutPolicy::default(),
             })
             .collect()
     }

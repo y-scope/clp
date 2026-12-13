@@ -10,8 +10,8 @@ use clp_rust_utils::job_config::QueryJobId;
 use clp_rust_utils::search_results::HITS_READY_MARKER_ID;
 use clp_rust_utils::search_results::search_document_filter;
 use clp_rust_utils::search_results::search_document_sort;
-use clp_rust_utils::task_io::top_n::HitProgress;
-use clp_rust_utils::task_io::top_n::TopNSearch;
+use clp_rust_utils::task_io::query::top_n::HitProgress;
+use clp_rust_utils::task_io::query::top_n::TopNSearch;
 use mongodb::Client;
 use mongodb::Collection;
 use mongodb::bson::Document;
@@ -213,7 +213,7 @@ async fn read_hit_progress(
 mod tests {
     use std::num::NonZeroUsize;
 
-    use clp_rust_utils::task_io::top_n::TopNSearch;
+    use clp_rust_utils::task_io::query::top_n::TopNSearch;
     use spider_tdl::TaskContextBuilder;
     use spider_tdl::TdlError;
 
@@ -286,7 +286,7 @@ mod tests {
     #[test]
     fn launch_top_n_query_subtrees_rejects_an_over_budget_launcher_root_before_submitting_children()
     -> anyhow::Result<()> {
-        use clp_rust_utils::task_io::top_n::Error;
+        use clp_rust_utils::task_io::query::top_n::Error;
 
         let (ctx, submissions) = TaskContextBuilder::index(0).build()?;
         let max_launcher_root_batches = spider_core::job::submission::MAX_DEPTH as usize;
@@ -367,13 +367,13 @@ mod tests {
 
     /// # Returns
     ///
-    /// A search with archives at the supplied timestamp upper bounds.
+    /// A search with archives at the supplied end timestamps.
     ///
     /// # Panics
     ///
-    /// Panics if a timestamp upper bound cannot be represented as a nonnegative twelve-digit UUID
-    /// suffix. Also panics if `max_batches` exceeds the hit root's limit.
-    fn search(timestamp_upper_bounds_millisecs: &[i64], max_batches: NonZeroUsize) -> TopNSearch {
+    /// Panics if an end timestamp cannot be represented as a nonnegative twelve-digit UUID suffix.
+    /// Also panics if `max_batches` exceeds the hit root's limit.
+    fn search(end_timestamps_millisecs: &[i64], max_batches: NonZeroUsize) -> TopNSearch {
         use clp_rust_utils::types::non_empty_string::ExpectedNonEmpty;
 
         let dataset = clp_rust_utils::dataset::DatasetName::default();
@@ -386,18 +386,18 @@ mod tests {
             time_range: clp_rust_utils::job_config::TimeRange::default(),
             ignore_case: false,
         };
-        let archives = timestamp_upper_bounds_millisecs
+        let archives = end_timestamps_millisecs
             .iter()
-            .map(|&timestamp_upper_bound_millisecs| {
-                clp_rust_utils::task_io::top_n::ArchiveToSearch {
+            .map(
+                |&end_timestamp_millisecs| clp_rust_utils::task_io::query::SelectedArchive {
                     dataset: dataset.clone(),
-                    uuid: format!("00000000-0000-0000-0000-{timestamp_upper_bound_millisecs:012}")
+                    uuid: format!("00000000-0000-0000-0000-{end_timestamp_millisecs:012}")
                         .parse()
-                        .expect("the timestamp upper bound must form a valid UUID suffix"),
-                    timestamp_upper_bound_millisecs,
+                        .expect("the end timestamp must form a valid UUID suffix"),
+                    end_timestamp_millisecs,
                     timeout_policy: spider_core::task::TimeoutPolicy::default(),
-                }
-            })
+                },
+            )
             .collect();
         TopNSearch::new(
             42,
@@ -405,8 +405,11 @@ mod tests {
             archives,
             0,
             std::num::NonZeroU32::MIN,
-            &clp_rust_utils::task_io::top_n::HitBatchConfig::new(NonZeroUsize::MIN, max_batches)
-                .expect("the batch budget must fit below the hit root"),
+            &clp_rust_utils::task_io::query::top_n::HitBatchConfig::new(
+                NonZeroUsize::MIN,
+                max_batches,
+            )
+            .expect("the batch budget must fit below the hit root"),
         )
     }
 }
