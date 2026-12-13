@@ -10,7 +10,7 @@ use crate::archive::ArchiveUuid;
 use crate::dataset::DatasetName;
 
 /// An archive selected for a search, with the timeout policy of the task that searches it.
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct SelectedArchive {
     /// The archive's dataset.
