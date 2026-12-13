@@ -7,8 +7,8 @@ use serde::Serialize;
 use serde_with::DisplayFromStr;
 use serde_with::serde_as;
 
+use crate::archive::ArchiveUuid;
 use crate::dataset::DatasetName;
-use crate::types::ArchiveUuid;
 
 /// Config of a job that extracts an archive's JSON stream as ordered chunks.
 #[serde_as]
