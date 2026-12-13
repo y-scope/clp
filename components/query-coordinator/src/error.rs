@@ -7,6 +7,9 @@ use spider_core::types::resource_group::ExternalResourceGroupCredentialsError;
 /// Errors returned by the query coordinator.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[error("clp-db error: {0}")]
+    ClpDb(#[from] clp_db::Error),
+
     #[error("invalid coordinator configuration: {0}")]
     InvalidConfiguration(String),
 
@@ -45,7 +48,4 @@ pub enum Error {
 
     #[error("failed to serialize a task input: {0}")]
     TaskInputSerialization(#[from] spider_core::types::io::TaskGraphInputError),
-
-    #[error("number of tasks {0} exceeds `i32::MAX`")]
-    TooManyTasks(usize),
 }
