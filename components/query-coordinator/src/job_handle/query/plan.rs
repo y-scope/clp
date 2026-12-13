@@ -98,7 +98,6 @@ pub async fn plan(
 ///
 /// ## Forwarded from calls
 ///
-/// * [`TopNSearch::serialized_size`]'s errors.
 /// * [`TopNSearch::build_root_graph`]'s errors.
 fn build_top_n_plan(
     job_id: QueryJobId,
@@ -107,8 +106,7 @@ fn build_top_n_plan(
     initial_batch_size: NonZeroUsize,
     archive_task_max_num_retry: u32,
 ) -> Result<Option<JobPlan>, Error> {
-    const MAX_ARCHIVES: usize = 4096;
-    const MAX_SEARCH_STATE_SIZE: usize = 1024 * 1024;
+    const MAX_ARCHIVES: usize = 32_768;
 
     let QueryOutput::ResultsCache(output) = &config.output else {
         return Ok(None);
@@ -142,9 +140,6 @@ fn build_top_n_plan(
         limit,
         &HitBatchConfig::for_root(initial_batch_size, output.aggregation.is_some()),
     );
-    if search.serialized_size()? > MAX_SEARCH_STATE_SIZE {
-        return Ok(None);
-    }
     let (graph, input) = search.build_root_graph(output.aggregation)?;
     Ok(Some(JobPlan {
         graph,
@@ -286,14 +281,13 @@ mod tests {
     }
 
     #[test]
-    fn selection_size_and_serialized_state_bound_tree_admission() -> anyhow::Result<()> {
-        let archives = archives(4097);
-        let mut config = search_config(None);
-        assert!(build_top_n_plan(42, &config, &archives[..4096], INITIAL_BATCH_SIZE, 3)?.is_some());
+    fn archive_count_bounds_tree_admission() -> anyhow::Result<()> {
+        let archives = archives(32_769);
+        let config = search_config(None);
+        assert!(
+            build_top_n_plan(42, &config, &archives[..32_768], INITIAL_BATCH_SIZE, 3)?.is_some()
+        );
         assert!(build_top_n_plan(42, &config, &archives, INITIAL_BATCH_SIZE, 3)?.is_none());
-
-        config.query.query_string = NonEmptyString::from_string("x".repeat(1024 * 1024));
-        assert!(build_top_n_plan(42, &config, &archives[..3], INITIAL_BATCH_SIZE, 3)?.is_none());
         Ok(())
     }
 

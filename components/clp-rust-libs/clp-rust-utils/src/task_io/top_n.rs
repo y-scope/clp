@@ -49,9 +49,6 @@ pub enum Error {
     #[error(transparent)]
     Input(#[from] spider_core::types::io::TaskGraphInputError),
 
-    #[error("failed to serialize the frozen search state: {0}")]
-    SearchStateSerialization(#[from] rmp_serde::encode::Error),
-
     #[error(transparent)]
     TimeRange(#[from] ReversedTimeRangeError),
 }
@@ -224,19 +221,6 @@ impl TopNSearch {
             });
         }
         Ok(())
-    }
-
-    /// # Returns
-    ///
-    /// The size of the frozen search state in named-field `MessagePack` on success.
-    ///
-    /// # Errors
-    ///
-    /// ## Forwarded from calls
-    ///
-    /// * [`rmp_serde::to_vec_named`]'s errors.
-    pub fn serialized_size(&self) -> Result<usize, Error> {
-        Ok(rmp_serde::to_vec_named(self)?.len())
     }
 
     /// Builds the root graph for this search.
