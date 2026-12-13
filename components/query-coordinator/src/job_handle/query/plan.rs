@@ -13,9 +13,6 @@ use clp_rust_utils::job_config::SearchQuery;
 use clp_rust_utils::task_io::top_n::ArchiveToSearch;
 use clp_rust_utils::task_io::top_n::HitBatchConfig;
 use clp_rust_utils::task_io::top_n::TopNSearch;
-use mongodb::IndexModel;
-use mongodb::bson::Document;
-use mongodb::bson::doc;
 use spider_core::task::ExecutionPolicy;
 
 use super::archive_selector::ArchiveSelector;
@@ -37,7 +34,7 @@ use crate::job_handle::JobPlan;
 ///
 /// * [`ArchiveSelector::select`]'s errors.
 /// * [`build_top_n_plan`]'s errors.
-/// * [`mongodb::Collection::create_index`]'s errors.
+/// * [`JobHandleContext::create_search_results_index`]'s errors.
 /// * [`build_query_task_graph`]'s errors.
 pub async fn plan(
     context: Arc<JobHandleContext>,
@@ -81,15 +78,7 @@ pub async fn plan(
                 context.top_n_initial_batch_size,
                 context.spider_option.query_task_max_retry,
             )?;
-            context
-                .results_cache
-                .collection::<Document>(&job_id.to_string())
-                .create_index(
-                    IndexModel::builder()
-                        .keys(doc! {"timestamp": -1, "_id": 1})
-                        .build(),
-                )
-                .await?;
+            context.create_search_results_index(job_id).await?;
             plan
         }
         output => {
