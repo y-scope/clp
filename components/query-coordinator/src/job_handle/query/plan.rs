@@ -99,11 +99,7 @@ pub async fn plan(
                 output,
                 &archives_to_search,
             )?;
-            JobPlan {
-                num_tasks_to_record: graph.get_num_tasks(),
-                graph,
-                input,
-            }
+            JobPlan { graph, input }
         }
     };
     Ok(Some(plan))
@@ -141,8 +137,6 @@ fn build_top_n_plan(
     initial_batch_size: NonZeroUsize,
     archive_task_max_num_retry: u32,
 ) -> Result<JobPlan, Error> {
-    let archive_count = archives.len();
-
     // Archive selection varies only the timeout policy per archive; retries are shared.
     let archives = archives
         .iter()
@@ -162,11 +156,7 @@ fn build_top_n_plan(
         &HitBatchConfig::for_root(initial_batch_size, aggregation.is_some()),
     );
     let (graph, input) = search.build_root_graph(aggregation)?;
-    Ok(JobPlan {
-        graph,
-        input,
-        num_tasks_to_record: archive_count,
-    })
+    Ok(JobPlan { graph, input })
 }
 
 #[cfg(test)]
@@ -193,7 +183,7 @@ mod tests {
     const INITIAL_BATCH_SIZE: NonZeroUsize = NonZeroUsize::new(2).expect("2 is positive");
 
     #[test]
-    fn hit_only_tree_starts_with_first_batch_and_records_selection() -> anyhow::Result<()> {
+    fn hit_only_tree_starts_with_first_batch() -> anyhow::Result<()> {
         let archives = archives(4);
         let plan = build_top_n_plan(
             42,
@@ -204,7 +194,6 @@ mod tests {
             INITIAL_BATCH_SIZE,
             3,
         )?;
-        assert_eq!(plan.num_tasks_to_record, 4);
         assert_eq!(plan.graph.get_num_tasks(), 3);
         assert_eq!(
             plan.graph
@@ -247,7 +236,6 @@ mod tests {
             INITIAL_BATCH_SIZE,
             3,
         )?;
-        assert_eq!(plan.num_tasks_to_record, 2);
         assert_eq!(plan.graph.get_num_tasks(), 1);
         assert_eq!(
             plan.graph

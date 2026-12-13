@@ -17,9 +17,8 @@ use super::lifecycle::JobLifecycle;
 use crate::Error;
 use crate::spider_job_submitter::SpiderJobSubmitter;
 
-/// The task graph, positional inputs, and task count to record for a job submitted to Spider.
+/// The task graph and positional inputs for a job submitted to Spider.
 pub struct JobPlan {
-    pub(super) num_tasks_to_record: usize,
     pub(super) graph: TaskGraph,
     pub(super) input: TaskGraphInput,
 }
