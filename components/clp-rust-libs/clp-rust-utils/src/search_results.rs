@@ -18,3 +18,11 @@ pub fn search_document_filter() -> Document {
         "count": { "$exists": false },
     }
 }
+
+/// # Returns
+///
+/// The search result order with `timestamp` descending and `_id` ascending.
+#[must_use]
+pub fn search_document_sort() -> Document {
+    doc! { "timestamp": -1, "_id": 1 }
+}
