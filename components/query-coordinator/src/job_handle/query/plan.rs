@@ -1,10 +1,14 @@
 //! Archive selection and task graph construction for search queries.
 
+use std::num::NonZeroU32;
 use std::num::NonZeroUsize;
 
+use clp_rust_utils::job_config::Aggregation;
 use clp_rust_utils::job_config::QueryJobConfig;
 use clp_rust_utils::job_config::QueryJobId;
 use clp_rust_utils::job_config::QueryOutput;
+use clp_rust_utils::job_config::ResultsCacheOutput;
+use clp_rust_utils::job_config::SearchQuery;
 use clp_rust_utils::task_io::top_n::ArchiveToSearch;
 use clp_rust_utils::task_io::top_n::HitBatchConfig;
 use clp_rust_utils::task_io::top_n::TopNSearch;
@@ -58,41 +62,70 @@ pub async fn plan(
         return Ok(None);
     }
 
-    if let Some(plan) = build_top_n_plan(
-        job_id,
-        &query_job_config,
-        &archives_to_search,
-        top_n_initial_batch_size,
-        context.spider_option.query_task_max_retry,
-    )? {
-        context
-            .results_cache
-            .collection::<Document>(&job_id.to_string())
-            .create_index(
-                IndexModel::builder()
-                    .keys(doc! {"timestamp": -1, "_id": 1})
-                    .build(),
-            )
-            .await?;
-        return Ok(Some(plan));
-    }
-
-    let (graph, input) = build_query_task_graph(
-        job_id,
-        &query_job_config.query,
-        &query_job_config.output,
-        &archives_to_search,
-    )?;
-    Ok(Some(JobPlan {
-        num_tasks_to_record: graph.get_num_tasks(),
-        graph,
-        input,
-    }))
+    let plan = match &query_job_config.output {
+        QueryOutput::ResultsCache(ResultsCacheOutput {
+            max_num_results: Some(limit),
+            aggregation,
+        }) if is_top_n_search(
+            archives_to_search.len(),
+            top_n_initial_batch_size,
+            aggregation.is_some(),
+        ) =>
+        {
+            let plan = build_top_n_plan(
+                job_id,
+                query_job_config.query,
+                *limit,
+                *aggregation,
+                &archives_to_search,
+                top_n_initial_batch_size,
+                context.spider_option.query_task_max_retry,
+            )?;
+            context
+                .results_cache
+                .collection::<Document>(&job_id.to_string())
+                .create_index(
+                    IndexModel::builder()
+                        .keys(doc! {"timestamp": -1, "_id": 1})
+                        .build(),
+                )
+                .await?;
+            plan
+        }
+        output => {
+            let (graph, input) = build_query_task_graph(
+                job_id,
+                &query_job_config.query,
+                output,
+                &archives_to_search,
+            )?;
+            JobPlan {
+                num_tasks_to_record: graph.get_num_tasks(),
+                graph,
+                input,
+            }
+        }
+    };
+    Ok(Some(plan))
 }
 
 /// # Returns
 ///
-/// A tree job plan for an eligible query, or `None` if the query should use a flat graph.
+/// Whether a finite results-cache search with the given archive count should use a top-N tree.
+fn is_top_n_search(
+    archive_count: usize,
+    initial_batch_size: NonZeroUsize,
+    has_aggregation: bool,
+) -> bool {
+    const MAX_ARCHIVES: usize = 32_768;
+
+    (1..=MAX_ARCHIVES).contains(&archive_count)
+        && (has_aggregation || archive_count > initial_batch_size.get())
+}
+
+/// # Returns
+///
+/// A top-N tree job plan on success.
 ///
 /// # Errors
 ///
@@ -101,26 +134,14 @@ pub async fn plan(
 /// * [`TopNSearch::build_root_graph`]'s errors.
 fn build_top_n_plan(
     job_id: QueryJobId,
-    config: &QueryJobConfig,
+    query: SearchQuery,
+    limit: NonZeroU32,
+    aggregation: Option<Aggregation>,
     archives: &[(ArchiveMetadata, ExecutionPolicy)],
     initial_batch_size: NonZeroUsize,
     archive_task_max_num_retry: u32,
-) -> Result<Option<JobPlan>, Error> {
-    const MAX_ARCHIVES: usize = 32_768;
-
-    let QueryOutput::ResultsCache(output) = &config.output else {
-        return Ok(None);
-    };
-    let Some(limit) = output.max_num_results else {
-        return Ok(None);
-    };
+) -> Result<JobPlan, Error> {
     let archive_count = archives.len();
-    if archive_count == 0
-        || archive_count > MAX_ARCHIVES
-        || (archive_count <= initial_batch_size.get() && output.aggregation.is_none())
-    {
-        return Ok(None);
-    }
 
     // Archive selection varies only the timeout policy per archive; retries are shared.
     let archives = archives
@@ -134,44 +155,39 @@ fn build_top_n_plan(
         .collect();
     let search = TopNSearch::new(
         job_id,
-        config.query.clone(),
+        query,
         archives,
         archive_task_max_num_retry,
         limit,
-        &HitBatchConfig::for_root(initial_batch_size, output.aggregation.is_some()),
+        &HitBatchConfig::for_root(initial_batch_size, aggregation.is_some()),
     );
-    let (graph, input) = search.build_root_graph(output.aggregation)?;
-    Ok(Some(JobPlan {
+    let (graph, input) = search.build_root_graph(aggregation)?;
+    Ok(JobPlan {
         graph,
         input,
         num_tasks_to_record: archive_count,
-    }))
+    })
 }
 
 #[cfg(test)]
 mod tests {
-    use std::num::NonZeroU16;
     use std::num::NonZeroU32;
     use std::num::NonZeroUsize;
 
     use clp_rust_utils::dataset::DatasetName;
     use clp_rust_utils::dataset::NonEmptyDatasetNames;
     use clp_rust_utils::job_config::Aggregation;
-    use clp_rust_utils::job_config::NetworkOutput;
-    use clp_rust_utils::job_config::QueryJobConfig;
-    use clp_rust_utils::job_config::QueryOutput;
-    use clp_rust_utils::job_config::ResultsCacheOutput;
     use clp_rust_utils::job_config::SearchQuery;
     use clp_rust_utils::job_config::TimeRange;
     use clp_rust_utils::task_io::top_n::TopNSearch;
     use clp_rust_utils::types::PositiveI64;
-    use clp_rust_utils::types::SessionToken;
     use clp_rust_utils::types::non_empty_string::ExpectedNonEmpty;
     use non_empty_string::NonEmptyString;
     use spider_core::task::ExecutionPolicy;
     use spider_core::types::io::TaskGraphInputEntry;
 
     use super::build_top_n_plan;
+    use super::is_top_n_search;
     use crate::job_handle::ArchiveMetadata;
 
     const INITIAL_BATCH_SIZE: NonZeroUsize = NonZeroUsize::new(2).expect("2 is positive");
@@ -179,12 +195,15 @@ mod tests {
     #[test]
     fn hit_only_tree_starts_with_first_batch_and_records_selection() -> anyhow::Result<()> {
         let archives = archives(4);
-        let config = search_config(None);
-        assert!(build_top_n_plan(42, &config, &archives[..0], INITIAL_BATCH_SIZE, 3)?.is_none());
-        assert!(build_top_n_plan(42, &config, &archives[..2], INITIAL_BATCH_SIZE, 3)?.is_none());
-        assert!(build_top_n_plan(42, &config, &archives[..3], INITIAL_BATCH_SIZE, 3)?.is_some());
-        let plan = build_top_n_plan(42, &config, &archives, INITIAL_BATCH_SIZE, 3)?
-            .expect("four hit-only archives exceed a width of two");
+        let plan = build_top_n_plan(
+            42,
+            search_query(),
+            NonZeroU32::MIN,
+            None,
+            &archives,
+            INITIAL_BATCH_SIZE,
+            3,
+        )?;
         assert_eq!(plan.num_tasks_to_record, 4);
         assert_eq!(plan.graph.get_num_tasks(), 3);
         assert_eq!(
@@ -219,10 +238,15 @@ mod tests {
         let aggregation = Some(Aggregation::CountByTime {
             bucket_size_millisecs: PositiveI64::new(60_000).expect("60,000 is positive"),
         });
-        let config = search_config(aggregation);
-        assert!(build_top_n_plan(42, &config, &archives[..0], INITIAL_BATCH_SIZE, 3)?.is_none());
-        let plan = build_top_n_plan(42, &config, &archives, INITIAL_BATCH_SIZE, 3)?
-            .expect("the combined search needs separate branches at the initial width");
+        let plan = build_top_n_plan(
+            42,
+            search_query(),
+            NonZeroU32::MIN,
+            aggregation,
+            &archives,
+            INITIAL_BATCH_SIZE,
+            3,
+        )?;
         assert_eq!(plan.num_tasks_to_record, 2);
         assert_eq!(plan.graph.get_num_tasks(), 1);
         assert_eq!(
@@ -259,51 +283,24 @@ mod tests {
     }
 
     #[test]
-    fn non_cache_or_unlimited_queries_are_ineligible_for_trees() -> anyhow::Result<()> {
-        let archives = archives(3);
-        let mut config = search_config(None);
-        for output in [
-            QueryOutput::File {},
-            QueryOutput::Network(NetworkOutput {
-                host: NonEmptyString::from_static_str("localhost"),
-                port: NonZeroU16::new(1_234).expect("1,234 is positive"),
-                session_token: SessionToken::from(uuid::Uuid::nil()),
-            }),
-            QueryOutput::ResultsCache(ResultsCacheOutput {
-                max_num_results: None,
-                aggregation: None,
-            }),
-        ] {
-            config.output = output;
-            assert!(build_top_n_plan(42, &config, &archives, INITIAL_BATCH_SIZE, 3)?.is_none());
-        }
-        Ok(())
+    fn archive_count_bounds_tree_admission() {
+        assert!(!is_top_n_search(0, INITIAL_BATCH_SIZE, false));
+        assert!(!is_top_n_search(0, INITIAL_BATCH_SIZE, true));
+        assert!(!is_top_n_search(2, INITIAL_BATCH_SIZE, false));
+        assert!(is_top_n_search(2, INITIAL_BATCH_SIZE, true));
+        assert!(is_top_n_search(3, INITIAL_BATCH_SIZE, false));
+        assert!(is_top_n_search(32_768, INITIAL_BATCH_SIZE, false));
+        assert!(!is_top_n_search(32_769, INITIAL_BATCH_SIZE, false));
+        assert!(!is_top_n_search(32_769, INITIAL_BATCH_SIZE, true));
     }
 
-    #[test]
-    fn archive_count_bounds_tree_admission() -> anyhow::Result<()> {
-        let archives = archives(32_769);
-        let config = search_config(None);
-        assert!(
-            build_top_n_plan(42, &config, &archives[..32_768], INITIAL_BATCH_SIZE, 3)?.is_some()
-        );
-        assert!(build_top_n_plan(42, &config, &archives, INITIAL_BATCH_SIZE, 3)?.is_none());
-        Ok(())
-    }
-
-    fn search_config(aggregation: Option<Aggregation>) -> QueryJobConfig {
-        QueryJobConfig {
-            query: SearchQuery {
-                datasets: NonEmptyDatasetNames::try_from(vec![DatasetName::default()])
-                    .expect("the query should specify a dataset"),
-                query_string: NonEmptyString::from_static_str("*"),
-                time_range: TimeRange::default(),
-                ignore_case: false,
-            },
-            output: QueryOutput::ResultsCache(ResultsCacheOutput {
-                max_num_results: Some(NonZeroU32::MIN),
-                aggregation,
-            }),
+    fn search_query() -> SearchQuery {
+        SearchQuery {
+            datasets: NonEmptyDatasetNames::try_from(vec![DatasetName::default()])
+                .expect("the query should specify a dataset"),
+            query_string: NonEmptyString::from_static_str("*"),
+            time_range: TimeRange::default(),
+            ignore_case: false,
         }
     }
 
