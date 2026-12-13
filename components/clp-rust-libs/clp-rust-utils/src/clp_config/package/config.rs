@@ -685,13 +685,7 @@ impl Default for Telemetry {
     }
 }
 
-/// Mirror of `clp_py_utils.clp_config.QueryCoordinator`.
-///
-/// # NOTE
-///
-/// * This type is partially defined: unused fields are omitted and discarded through
-///   deserialization.
-/// * The default values must be kept in sync with the Python definition.
+/// Query coordinator configuration.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
 #[serde(default)]
 pub struct QueryCoordinator {
