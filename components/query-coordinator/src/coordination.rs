@@ -293,18 +293,20 @@ impl Coordinator {
         Ok(())
     }
 
-    /// Marks a job with an unreadable config as [`QueryJobStatus::Failed`] only if it is still
-    /// pending and has no Spider ID.
+    /// Marks a job with an unreadable config as [`QueryJobStatus::Failed`] and records its
+    /// duration, if the job is still [`QueryJobStatus::Pending`] and has no Spider job ID.
     ///
-    /// This is a best-effort update; if it fails, the error is logged and otherwise ignored.
+    /// This is a best-effort update: a job in any other state is left unchanged, and a database
+    /// error is logged and otherwise ignored.
     async fn mark_undecodable_job_failed(&self, job_id: QueryJobId) {
         const QUERY: &str = formatcp!(
-            "UPDATE `{table}` SET `status` = ?, `status_msg` = ?, `duration` = 0 WHERE `id` = ? \
-             AND `status` = ? AND `spider_id` IS NULL;",
+            "UPDATE `{table}` SET `status` = ?, `status_msg` = ?, `duration` = \
+             TIMESTAMPDIFF(MICROSECOND, `start_time`, CURRENT_TIMESTAMP(3)) / 1000000 WHERE `id` \
+             = ? AND `status` = ? AND `spider_id` IS NULL;",
             table = QUERY_JOBS_TABLE_NAME,
         );
         tracing::info!(job_id = % job_id, "Failing the query job.");
-        if let Err(e) = sqlx::query(QUERY)
+        match sqlx::query(QUERY)
             .bind(QueryJobStatus::Failed)
             .bind("Failed to deserialize query job config")
             .bind(job_id)
@@ -312,11 +314,21 @@ impl Coordinator {
             .execute(&self.db_pool)
             .await
         {
-            tracing::error!(
-                error = % e,
-                job_id = % job_id,
-                "Failed to mark the query job as failed."
-            );
+            Ok(result) if result.rows_affected() == 0 => {
+                tracing::info!(
+                    job_id = % job_id,
+                    "Query job is no longer pending or already has a Spider job ID; skipped \
+                     marking it as failed."
+                );
+            }
+            Ok(_) => {}
+            Err(e) => {
+                tracing::error!(
+                    error = % e,
+                    job_id = % job_id,
+                    "Failed to mark the query job as failed."
+                );
+            }
         }
     }
 

@@ -15,7 +15,6 @@ use sqlx::Transaction;
 
 use super::JobPlan;
 use crate::Error;
-use crate::UPDATE_TERMINAL_JOB;
 use crate::spider_job_submitter::JobOutcome;
 use crate::spider_job_submitter::SpiderJobSubmitter;
 
@@ -262,6 +261,12 @@ impl JobLifecycle {
     /// * [`sqlx::query::Query::execute`]'s errors.
     /// * [`sqlx::Transaction::commit`]'s errors.
     async fn terminate(&self, outcome: JobOutcome) -> Result<(), Error> {
+        const UPDATE_QUERY: &str = formatcp!(
+            "UPDATE `{QUERY_JOBS_TABLE_NAME}` SET `status` = ?, `status_msg` = ?, `duration` = \
+             TIMESTAMPDIFF(MICROSECOND, `start_time`, CURRENT_TIMESTAMP(3)) / 1000000 WHERE `id` \
+             = ?"
+        );
+
         let mut tx = self.db_pool.begin().await?;
         let current_status = self.lock_and_get_status(&mut tx).await?;
         let transition = resolve_terminal_transition(outcome, current_status)?;
@@ -284,7 +289,7 @@ impl JobLifecycle {
             | TerminalTransition::Failed { .. } => {}
         }
 
-        sqlx::query(UPDATE_TERMINAL_JOB)
+        sqlx::query(UPDATE_QUERY)
             .bind(transition.status())
             .bind(transition.into_message())
             .bind(self.job_id)
