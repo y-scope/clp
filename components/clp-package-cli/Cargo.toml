@@ -8,6 +8,10 @@ name = "clp-search"
 path = "src/bin/clp-search.rs"
 
 [[bin]]
+name = "dataset-manager"
+path = "src/bin/dataset-manager.rs"
+
+[[bin]]
 name = "db-table-creator"
 path = "src/bin/db-table-creator.rs"
 
@@ -21,6 +25,6 @@ non-empty-string = { workspace = true }
 reqwest = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
-tokio = { workspace = true, features = ["macros", "rt", "signal", "sync"] }
+tokio = { workspace = true, features = ["io-std", "io-util", "macros", "rt", "signal", "sync"] }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
