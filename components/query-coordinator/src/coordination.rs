@@ -21,7 +21,6 @@
 
 use std::future::Future;
 use std::num::NonZeroU64;
-use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -62,7 +61,6 @@ pub struct Coordinator {
     spider_client: SpiderClient,
     db_pool: sqlx::MySqlPool,
     job_handle_context: Arc<JobHandleContext>,
-    top_n_initial_batch_size: NonZeroUsize,
     is_first_fetch: bool,
     job_polling_interval: Duration,
     cancellation_token: CancellationToken,
@@ -150,6 +148,7 @@ impl Coordinator {
                     .map(|period| period.saturating_mul(MILLISECS_PER_MINUTE)),
                 max_datasets_per_query: coordinator_config.max_datasets_per_query,
             },
+            top_n_initial_batch_size: coordinator_config.top_n_initial_batch_size,
             spider_option: SpiderOption {
                 poll_interval: Duration::from_millis(
                     coordinator_config.result_polling_interval_millisecs.get(),
@@ -173,7 +172,6 @@ impl Coordinator {
             spider_client,
             db_pool,
             job_handle_context,
-            top_n_initial_batch_size: coordinator_config.top_n_initial_batch_size,
             is_first_fetch: true,
             job_polling_interval,
             cancellation_token: cancellation_token.clone(),
@@ -387,7 +385,6 @@ impl Coordinator {
 
             let job_handle = self.create_job_handle(job_id);
             let context = self.job_handle_context.clone();
-            let top_n_initial_batch_size = self.top_n_initial_batch_size;
             let plan = async move {
                 match job_config {
                     JobConfig::Query(config) => {
@@ -396,7 +393,6 @@ impl Coordinator {
                             job_id,
                             config,
                             job_row.job_creation_timestamp_millisecs,
-                            top_n_initial_batch_size,
                         )
                         .await
                     }

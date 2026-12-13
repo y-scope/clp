@@ -43,7 +43,6 @@ pub async fn plan(
     job_id: QueryJobId,
     query_job_config: QueryJobConfig,
     job_creation_timestamp_millisecs: i64,
-    top_n_initial_batch_size: NonZeroUsize,
 ) -> Result<Option<JobPlan>, Error> {
     let archives_to_search = ArchiveSelector::new(
         &context.db_pool,
@@ -68,7 +67,7 @@ pub async fn plan(
             aggregation,
         }) if is_top_n_search(
             archives_to_search.len(),
-            top_n_initial_batch_size,
+            context.top_n_initial_batch_size,
             aggregation.is_some(),
         ) =>
         {
@@ -78,7 +77,7 @@ pub async fn plan(
                 *limit,
                 *aggregation,
                 &archives_to_search,
-                top_n_initial_batch_size,
+                context.top_n_initial_batch_size,
                 context.spider_option.query_task_max_retry,
             )?;
             context
