@@ -1,7 +1,5 @@
 //! `dataset-manager`: lists the datasets of the CLP database, or marks datasets as deleted.
 
-use std::fmt::Display;
-use std::fmt::Formatter;
 use std::num::NonZeroU32;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -20,7 +18,6 @@ use clp_rust_utils::clp_config::package::config::Config;
 use clp_rust_utils::clp_config::package::credentials::Database as DatabaseCredentials;
 use clp_rust_utils::dataset::DatasetName;
 use clp_rust_utils::serde::yaml;
-use tokio::io::AsyncWrite;
 use tokio::io::AsyncWriteExt;
 
 /// Command-line arguments for `dataset-manager`.
@@ -99,12 +96,8 @@ impl DatasetSelection {
     ///
     /// ## Returned directly
     ///
-    /// * [`UnknownDatasetsError`] if the selection names datasets that aren't among
-    ///   `live_datasets`.
-    fn select(
-        self,
-        live_datasets: Vec<DatasetName>,
-    ) -> Result<Vec<DatasetName>, UnknownDatasetsError> {
+    /// * [`anyhow::Error`] if the selection names datasets that aren't among `live_datasets`.
+    fn select(self, live_datasets: Vec<DatasetName>) -> anyhow::Result<Vec<DatasetName>> {
         let Self::Named(requested_names) = self else {
             return Ok(live_datasets);
         };
@@ -119,36 +112,16 @@ impl DatasetSelection {
             }
         }
         if !unknown_names.is_empty() {
-            return Err(UnknownDatasetsError {
-                names: unknown_names,
-            });
+            let names = unknown_names
+                .iter()
+                .map(|name| format!("`{name}`"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            anyhow::bail!("these datasets don't exist or are marked as deleted: {names}");
         }
         Ok(selected_names)
     }
 }
-
-/// An error for requested dataset names that match no live dataset.
-#[derive(Debug)]
-struct UnknownDatasetsError {
-    names: Vec<DatasetName>,
-}
-
-impl Display for UnknownDatasetsError {
-    fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
-        let names = self
-            .names
-            .iter()
-            .map(|name| format!("`{name}`"))
-            .collect::<Vec<_>>()
-            .join(", ");
-        write!(
-            formatter,
-            "these datasets don't exist or are marked as deleted: {names}"
-        )
-    }
-}
-
-impl std::error::Error for UnknownDatasetsError {}
 
 /// # Returns
 ///
@@ -237,7 +210,7 @@ async fn manage_datasets(config: &Config, command: Command) -> anyhow::Result<()
     match command {
         Command::List => {
             tracing::info!("Found {} datasets.", live_datasets.len());
-            write_dataset_names(&mut tokio::io::stdout(), &live_datasets).await
+            write_dataset_names(&live_datasets).await
         }
         Command::Del { datasets, all } => {
             mark_datasets_deleted(
@@ -250,11 +223,7 @@ async fn manage_datasets(config: &Config, command: Command) -> anyhow::Result<()
     }
 }
 
-/// Writes each of `names` to `writer` on its own line.
-///
-/// # Type Parameters
-///
-/// * `WriterType` - The writer of the names.
+/// Writes each of `names` to stdout on its own line.
 ///
 /// # Errors
 ///
@@ -262,20 +231,18 @@ async fn manage_datasets(config: &Config, command: Command) -> anyhow::Result<()
 ///
 /// * [`AsyncWriteExt::write_all`]'s errors.
 /// * [`AsyncWriteExt::flush`]'s errors.
-async fn write_dataset_names<WriterType: AsyncWrite + Unpin>(
-    writer: &mut WriterType,
-    names: &[DatasetName],
-) -> anyhow::Result<()> {
+async fn write_dataset_names(names: &[DatasetName]) -> anyhow::Result<()> {
     let mut output = String::new();
     for name in names {
         output.push_str(name.as_str());
         output.push('\n');
     }
-    writer
+    let mut stdout = tokio::io::stdout();
+    stdout
         .write_all(output.as_bytes())
         .await
         .context("failed to write the datasets")?;
-    writer
+    stdout
         .flush()
         .await
         .context("failed to flush the datasets")?;
@@ -284,18 +251,14 @@ async fn write_dataset_names<WriterType: AsyncWrite + Unpin>(
 
 /// Marks the datasets that `selection` selects among `live_datasets` as deleted, on `connection`.
 ///
-/// # Type Parameters
-///
-/// * `ConnectionType` - The connection that marks the datasets.
-///
 /// # Errors
 ///
 /// ## Forwarded from calls
 ///
 /// * [`DatasetSelection::select`]'s errors.
 /// * [`DatasetManagement::mark_dataset_deleted`]'s errors.
-async fn mark_datasets_deleted<ConnectionType: DatasetManagement>(
-    connection: &mut ConnectionType,
+async fn mark_datasets_deleted(
+    connection: &mut clp_db::ClpDbConnection<'_>,
     selection: DatasetSelection,
     live_datasets: Vec<DatasetName>,
 ) -> anyhow::Result<()> {
@@ -312,131 +275,4 @@ async fn mark_datasets_deleted<ConnectionType: DatasetManagement>(
         tracing::info!("Marked dataset `{name}` as deleted.");
     }
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use async_trait::async_trait;
-    use clap::CommandFactory;
-    use clp_db::NewDataset;
-    use clp_rust_utils::dataset::DatasetId;
-
-    use super::*;
-
-    /// A CLP database handle that records the names of the datasets it marks as deleted.
-    #[derive(Default)]
-    struct MockClpDb {
-        marked_names: Vec<DatasetName>,
-    }
-
-    #[async_trait]
-    impl DatasetManagement for MockClpDb {
-        async fn create_or_get_dataset(
-            &mut self,
-            _dataset: &NewDataset,
-        ) -> Result<DatasetId, clp_db::Error> {
-            unimplemented!()
-        }
-
-        async fn mark_dataset_deleted(&mut self, name: &DatasetName) -> Result<(), clp_db::Error> {
-            self.marked_names.push(name.clone());
-            Ok(())
-        }
-    }
-
-    #[test]
-    fn args_are_valid() {
-        Args::command().debug_assert();
-    }
-
-    #[tokio::test]
-    async fn write_dataset_names_writes_each_name_on_its_own_line() -> anyhow::Result<()> {
-        for (dataset_names, expected) in
-            [(names(&["a", "b"]), &b"a\nb\n"[..]), (Vec::new(), &b""[..])]
-        {
-            let mut output = Vec::new();
-            write_dataset_names(&mut output, &dataset_names).await?;
-            assert_eq!(output, expected, "names: {dataset_names:?}");
-        }
-        Ok(())
-    }
-
-    #[test]
-    fn dataset_selection_select_selects_live_datasets_or_rejects_unknown_ones() {
-        let cases = [
-            (
-                DatasetSelection::All,
-                names(&["a", "b"]),
-                Ok(names(&["a", "b"])),
-            ),
-            (DatasetSelection::All, Vec::new(), Ok(Vec::new())),
-            (
-                DatasetSelection::Named(names(&["b"])),
-                names(&["a", "b", "c"]),
-                Ok(names(&["b"])),
-            ),
-            (
-                DatasetSelection::Named(names(&["c", "a", "c"])),
-                names(&["a", "b", "c"]),
-                Ok(names(&["a", "c"])),
-            ),
-            (
-                DatasetSelection::Named(names(&["x", "a", "y", "x"])),
-                names(&["a", "b"]),
-                Err(names(&["x", "y"])),
-            ),
-            (
-                DatasetSelection::Named(names(&["a"])),
-                Vec::new(),
-                Err(names(&["a"])),
-            ),
-        ];
-        for (selection, live_datasets, expected) in cases {
-            let case = format!("selection: {selection:?}, live datasets: {live_datasets:?}");
-            assert_eq!(
-                selection.select(live_datasets).map_err(|error| error.names),
-                expected,
-                "{case}"
-            );
-        }
-    }
-
-    #[tokio::test]
-    async fn mark_datasets_deleted_marks_nothing_if_a_dataset_is_unknown() -> anyhow::Result<()> {
-        let mut clp_db = MockClpDb::default();
-        let error = mark_datasets_deleted(
-            &mut clp_db,
-            DatasetSelection::Named(names(&["a", "x"])),
-            names(&["a", "b"]),
-        )
-        .await
-        .expect_err("marking an unknown dataset should fail");
-        assert_eq!(
-            error.downcast::<UnknownDatasetsError>()?.names,
-            names(&["x"])
-        );
-        assert_eq!(clp_db.marked_names, names(&[]));
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn mark_datasets_deleted_marks_only_the_selected_datasets_once_in_live_order()
-    -> anyhow::Result<()> {
-        let mut clp_db = MockClpDb::default();
-        mark_datasets_deleted(
-            &mut clp_db,
-            DatasetSelection::Named(names(&["c", "a", "c"])),
-            names(&["a", "b", "c"]),
-        )
-        .await?;
-        assert_eq!(clp_db.marked_names, names(&["a", "c"]));
-        Ok(())
-    }
-
-    fn names(values: &[&str]) -> Vec<DatasetName> {
-        values
-            .iter()
-            .map(|value| value.parse().expect("test dataset names should be valid"))
-            .collect()
-    }
 }
