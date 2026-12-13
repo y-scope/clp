@@ -119,8 +119,7 @@ pub(super) fn combine_outputs(
     Ok(combined)
 }
 
-/// A CLP compression job that [`lock_compression_job`] locked, by the status it can be committed
-/// from.
+/// A CLP compression job that [`lock_compression_job`] locked, in a status that a commit accepts.
 #[derive(Debug, Eq, PartialEq)]
 enum LockedCompressionJob {
     /// The job is [`CompressionJobStatus::Running`], so its archives can be committed.
