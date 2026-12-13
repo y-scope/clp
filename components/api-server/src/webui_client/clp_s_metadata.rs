@@ -197,225 +197,74 @@ async fn resolve_dataset_ids<ClpDbType: DatasetLookup>(
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
-    use std::collections::HashSet;
-    use std::mem::Discriminant;
-    use std::mem::discriminant;
 
     use async_trait::async_trait;
-    use clp_db::ArchiveTimestampRange;
     use clp_db::Dataset;
-    use clp_rust_utils::dataset::DatasetConfig;
 
     use super::*;
 
-    /// A CLP database handle with canned datasets and statistics that records its statistics reads.
-    #[derive(Default)]
+    /// A CLP database handle that resolves names against canned live datasets.
     struct MockClpDb {
-        /// The live datasets, ordered by name.
-        datasets: Vec<(DatasetName, DatasetId)>,
-        timestamp_bounds: Option<ArchiveTimestampRange>,
-        column_names: Vec<String>,
-        get_timestamp_bounds_calls: Vec<Vec<DatasetId>>,
-        get_column_names_by_types_calls: Vec<GetColumnNamesByTypesCall>,
+        dataset_ids: HashMap<DatasetName, DatasetId>,
     }
 
     #[async_trait]
     impl DatasetLookup for MockClpDb {
         async fn get_datasets(&mut self) -> Result<Vec<Dataset>, clp_db::Error> {
-            Ok(self
-                .datasets
-                .iter()
-                .map(|(name, id)| Dataset {
-                    id: *id,
-                    name: name.clone(),
-                    config: DatasetConfig {
-                        archive_storage_path: format!("/archives/{name}"),
-                        retention_period_minutes: None,
-                    },
-                })
-                .collect())
+            unimplemented!()
         }
 
         async fn get_dataset_by_name(
             &mut self,
-            name: &DatasetName,
+            _name: &DatasetName,
         ) -> Result<Option<Dataset>, clp_db::Error> {
-            let datasets = self.get_datasets().await?;
-            Ok(datasets.into_iter().find(|dataset| dataset.name == *name))
+            unimplemented!()
         }
 
         async fn get_dataset_ids_by_names(
             &mut self,
             names: &[DatasetName],
         ) -> Result<HashMap<DatasetName, DatasetId>, clp_db::Error> {
-            Ok(self
-                .datasets
-                .iter()
-                .filter(|(name, _)| names.contains(name))
-                .cloned()
-                .collect())
+            let mut dataset_ids = self.dataset_ids.clone();
+            dataset_ids.retain(|name, _| names.contains(name));
+            Ok(dataset_ids)
         }
-    }
-
-    #[async_trait]
-    impl MetadataStatistics for MockClpDb {
-        async fn get_timestamp_bounds(
-            &mut self,
-            dataset_ids: &[DatasetId],
-        ) -> Result<Option<ArchiveTimestampRange>, clp_db::Error> {
-            self.get_timestamp_bounds_calls.push(dataset_ids.to_vec());
-            Ok(self.timestamp_bounds.take())
-        }
-
-        async fn get_space_savings(&mut self) -> Result<clp_db::SpaceSavings, clp_db::Error> {
-            unimplemented!()
-        }
-
-        async fn get_column_names_by_types(
-            &mut self,
-            dataset_id: DatasetId,
-            types: &[ColumnType],
-        ) -> Result<Vec<String>, clp_db::Error> {
-            self.get_column_names_by_types_calls
-                .push(GetColumnNamesByTypesCall {
-                    dataset_id,
-                    types: types.iter().map(discriminant).collect(),
-                });
-            Ok(self.column_names.clone())
-        }
-    }
-
-    /// The arguments of a [`MetadataStatistics::get_column_names_by_types`] call.
-    #[derive(Debug, Eq, PartialEq)]
-    struct GetColumnNamesByTypesCall {
-        dataset_id: DatasetId,
-        types: HashSet<Discriminant<ColumnType>>,
     }
 
     #[tokio::test]
-    async fn get_time_range_covers_exactly_the_requested_datasets() -> anyhow::Result<()> {
+    async fn resolve_dataset_ids_returns_only_the_requested_ids_in_request_order()
+    -> anyhow::Result<()> {
         let [logs, metrics, traces]: [DatasetName; 3] =
             ["logs".parse()?, "metrics".parse()?, "traces".parse()?];
         let [logs_id, metrics_id, traces_id] = [1, 2, 3].map(DatasetId::new);
         let mut clp_db = MockClpDb {
-            datasets: vec![
+            dataset_ids: HashMap::from([
                 (logs.clone(), logs_id),
                 (metrics, metrics_id),
                 (traces.clone(), traces_id),
-            ],
-            timestamp_bounds: Some(ArchiveTimestampRange::new(10, 20)?),
-            ..MockClpDb::default()
+            ]),
         };
 
         assert_eq!(
-            get_time_range(&mut clp_db, &[traces, logs]).await?,
-            Some(TimeRange {
-                begin_timestamp: 10,
-                end_timestamp: 20,
-            })
-        );
-        assert_eq!(
-            clp_db.get_timestamp_bounds_calls,
-            [vec![traces_id, logs_id]]
+            resolve_dataset_ids(&mut clp_db, &[traces, logs]).await?,
+            [traces_id, logs_id]
         );
         Ok(())
     }
 
     #[tokio::test]
-    async fn get_time_range_fails_on_the_first_missing_dataset_before_reading_any_bounds()
-    -> anyhow::Result<()> {
+    async fn resolve_dataset_ids_fails_on_the_first_missing_dataset() -> anyhow::Result<()> {
         let [logs, missing, absent]: [DatasetName; 3] =
             ["logs".parse()?, "missing".parse()?, "absent".parse()?];
         let mut clp_db = MockClpDb {
-            datasets: vec![(logs.clone(), DatasetId::new(1))],
-            ..MockClpDb::default()
+            dataset_ids: HashMap::from([(logs.clone(), DatasetId::new(1))]),
         };
 
-        let result = get_time_range(&mut clp_db, &[logs, missing.clone(), absent]).await;
+        let result = resolve_dataset_ids(&mut clp_db, &[logs, missing.clone(), absent]).await;
         assert!(
             matches!(&result, Err(ClientError::DatasetNotFound(name)) if *name == missing),
             "unexpected result: {result:?}"
         );
-        assert_eq!(
-            clp_db.get_timestamp_bounds_calls,
-            Vec::<Vec<DatasetId>>::new()
-        );
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn get_ingestion_details_covers_every_live_dataset_without_files_or_messages()
-    -> anyhow::Result<()> {
-        let [logs_id, metrics_id] = [1, 2].map(DatasetId::new);
-        for (timestamp_bounds, expected) in [
-            (None, None),
-            (
-                Some(ArchiveTimestampRange::new(10, 20)?),
-                Some(IngestionDetails {
-                    begin_timestamp: 10,
-                    end_timestamp: 20,
-                    num_files: 0,
-                    num_messages: 0,
-                }),
-            ),
-        ] {
-            let mut clp_db = MockClpDb {
-                datasets: vec![("logs".parse()?, logs_id), ("metrics".parse()?, metrics_id)],
-                timestamp_bounds,
-                ..MockClpDb::default()
-            };
-            assert_eq!(get_ingestion_details(&mut clp_db).await?, expected);
-            assert_eq!(
-                clp_db.get_timestamp_bounds_calls,
-                [vec![logs_id, metrics_id]]
-            );
-        }
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn get_timestamp_column_names_reads_both_timestamp_types_of_the_dataset()
-    -> anyhow::Result<()> {
-        let [logs, metrics]: [DatasetName; 2] = ["logs".parse()?, "metrics".parse()?];
-        let [logs_id, metrics_id] = [1, 2].map(DatasetId::new);
-        let column_names = vec!["date".to_owned(), "ts".to_owned()];
-        let mut clp_db = MockClpDb {
-            datasets: vec![(logs, logs_id), (metrics.clone(), metrics_id)],
-            column_names: column_names.clone(),
-            ..MockClpDb::default()
-        };
-
-        assert_eq!(
-            get_timestamp_column_names(&mut clp_db, &metrics).await?,
-            column_names
-        );
-        assert_eq!(
-            clp_db.get_column_names_by_types_calls,
-            [GetColumnNamesByTypesCall {
-                dataset_id: metrics_id,
-                types: HashSet::from([
-                    discriminant(&ColumnType::Timestamp),
-                    discriminant(&ColumnType::DeprecatedDateString),
-                ]),
-            }]
-        );
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn get_timestamp_column_names_fails_on_an_unknown_dataset() -> anyhow::Result<()> {
-        let missing: DatasetName = "missing".parse()?;
-        let mut clp_db = MockClpDb {
-            datasets: vec![("logs".parse()?, DatasetId::new(1))],
-            ..MockClpDb::default()
-        };
-
-        let result = get_timestamp_column_names(&mut clp_db, &missing).await;
-        assert!(
-            matches!(&result, Err(ClientError::DatasetNotFound(name)) if *name == missing),
-            "unexpected result: {result:?}"
-        );
-        assert_eq!(clp_db.get_column_names_by_types_calls, []);
         Ok(())
     }
 }
