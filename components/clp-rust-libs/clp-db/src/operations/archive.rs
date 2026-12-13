@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use async_trait::async_trait;
 use clp_rust_utils::archive::ArchiveId;
 use clp_rust_utils::archive::ArchiveUuid;
+use clp_rust_utils::archive::NewArchive;
 use clp_rust_utils::dataset::DatasetId;
 use clp_rust_utils::job_config::CompressionJobId;
 use clp_rust_utils::job_config::TimeRange;
@@ -12,7 +13,6 @@ use clp_rust_utils::job_config::TimeRange;
 use crate::error::Error;
 use crate::types::ArchiveForView;
 use crate::types::ArchiveToQuery;
-use crate::types::NewArchive;
 
 /// Operations that view archive metadata. They skip the archives of datasets marked as deleted.
 #[async_trait]
