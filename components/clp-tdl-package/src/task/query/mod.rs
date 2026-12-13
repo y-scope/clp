@@ -7,7 +7,7 @@ use clp_rust_utils::job_config::QueryJobId;
 use clp_rust_utils::job_config::QueryOutput;
 use clp_rust_utils::job_config::SearchQuery;
 use clp_rust_utils::task_io::extraction::ExtractTaskInput;
-use clp_rust_utils::task_io::top_n::TopNSearch;
+use clp_rust_utils::task_io::query::top_n::TopNSearch;
 use spider_tdl::TaskContext;
 use spider_tdl::TdlError;
 use spider_tdl::task;
