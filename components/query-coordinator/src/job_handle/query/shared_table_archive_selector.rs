@@ -8,7 +8,7 @@ use clp_db::DatasetLocking;
 use clp_rust_utils::dataset::DatasetId;
 use clp_rust_utils::dataset::DatasetName;
 use clp_rust_utils::job_config::SearchQuery;
-use spider_core::task::TimeoutPolicy;
+use clp_rust_utils::task_io::query::SelectedArchive;
 
 use crate::Error;
 use crate::job_handle::ArchiveSelectionOptions;
@@ -16,22 +16,6 @@ use crate::job_handle::archive::NonEmptyDatasetNameSet;
 use crate::job_handle::archive::SEARCH_TIMEOUT_RATES;
 use crate::job_handle::archive::retention_cutoff_millisecs;
 use crate::job_handle::archive::task_timeout_policy;
-
-/// An archive selected for a query job to search.
-#[derive(Debug, Eq, PartialEq)]
-pub(super) struct SelectedArchive {
-    /// The name of the archive's dataset.
-    pub(super) dataset: DatasetName,
-
-    /// The archive's UUID.
-    pub(super) uuid: clp_rust_utils::archive::ArchiveUuid,
-
-    /// The archive's end timestamp in Unix epoch milliseconds.
-    pub(super) end_timestamp_millisecs: i64,
-
-    /// The timeout policy of the task that searches the archive.
-    pub(super) timeout_policy: TimeoutPolicy,
-}
 
 /// Selects the archives a query job should search from the shared metadata tables, and derives each
 /// one's task timeout policy.
@@ -188,11 +172,11 @@ mod tests {
     use clp_rust_utils::dataset::NonEmptyDatasetNames;
     use clp_rust_utils::job_config::SearchQuery;
     use clp_rust_utils::job_config::TimeRange;
+    use clp_rust_utils::task_io::query::SelectedArchive;
     use clp_rust_utils::types::non_empty_string::ExpectedNonEmpty;
     use non_empty_string::NonEmptyString;
 
     use super::ArchiveSelector;
-    use super::SelectedArchive;
     use super::resolve_dataset_ids;
     use crate::Error;
     use crate::job_handle::ArchiveSelectionOptions;
