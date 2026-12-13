@@ -710,7 +710,6 @@ mod tests {
             (QueryJobStatus::CancelRequested, cancelled_after_completion),
             (QueryJobStatus::Cancelling, cancelled_after_completion),
             (QueryJobStatus::Cancelled, rejected),
-            (QueryJobStatus::Killed, rejected),
         ] {
             assert_terminal_transition(JobOutcome::Succeeded, status, expected);
         }
@@ -732,7 +731,6 @@ mod tests {
             (QueryJobStatus::CancelRequested, failed),
             (QueryJobStatus::Cancelling, failed),
             (QueryJobStatus::Cancelled, rejected),
-            (QueryJobStatus::Killed, rejected),
         ] {
             assert_terminal_transition(
                 JobOutcome::Failed {
@@ -758,7 +756,6 @@ mod tests {
             (QueryJobStatus::CancelRequested, cancelled),
             (QueryJobStatus::Cancelling, cancelled),
             (QueryJobStatus::Cancelled, rejected),
-            (QueryJobStatus::Killed, rejected),
         ] {
             assert_terminal_transition(JobOutcome::Cancelled, status, expected);
         }

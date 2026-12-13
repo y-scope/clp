@@ -57,9 +57,9 @@ pub(super) fn router() -> OpenApiRouter<AppState> {
         ),
         (
             status = INTERNAL_SERVER_ERROR,
-            description = "The extraction job failed, was killed, was cancelled, or disappeared \
-                from the query jobs table before it finished; or a database, results-cache, or S3 \
-                request failed"
+            description = "The extraction job failed, was cancelled, or disappeared from the \
+                query jobs table before it finished; or a database, results-cache, or S3 request \
+                failed"
         ),
         (
             status = GATEWAY_TIMEOUT,

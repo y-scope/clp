@@ -71,8 +71,7 @@ def _get_expired_job_ids(
                         AND status IN (
                             {QueryJobStatus.SUCCEEDED},
                             {QueryJobStatus.FAILED},
-                            {QueryJobStatus.CANCELLED},
-                            {QueryJobStatus.KILLED}
+                            {QueryJobStatus.CANCELLED}
                         )
                         AND creation_time < TIMESTAMPADD(MINUTE, %s, CURRENT_TIMESTAMP(3))
                     )

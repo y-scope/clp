@@ -577,8 +577,7 @@
           "Failed",
           "CancelRequested",
           "Cancelling",
-          "Cancelled",
-          "Killed"
+          "Cancelled"
         ]
       },
       "QueryOutputConfig": {

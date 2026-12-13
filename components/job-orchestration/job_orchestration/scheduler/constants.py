@@ -56,7 +56,6 @@ class QueryJobStatus(StatusIntEnum):
     CANCEL_REQUESTED = auto()
     CANCELLING = auto()
     CANCELLED = auto()
-    KILLED = auto()
 
     @staticmethod
     def from_str(label: str) -> QueryJobStatus:

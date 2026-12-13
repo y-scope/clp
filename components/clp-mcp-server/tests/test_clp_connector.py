@@ -92,7 +92,6 @@ async def test_wait_query_completion_succeeded(mock_clp_config: Any) -> None:
     [
         (QueryJobStatus.FAILED, RuntimeError),
         (QueryJobStatus.CANCELLED, RuntimeError),
-        (QueryJobStatus.KILLED, RuntimeError),
         (999, RuntimeError),  # unknown status
     ],
 )

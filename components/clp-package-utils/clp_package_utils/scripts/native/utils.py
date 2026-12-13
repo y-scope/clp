@@ -118,7 +118,6 @@ def wait_for_query_job(sql_adapter: SqlAdapter, job_id: int) -> QueryJobStatus:
                 QueryJobStatus.SUCCEEDED,
                 QueryJobStatus.FAILED,
                 QueryJobStatus.CANCELLED,
-                QueryJobStatus.KILLED,
             ):
                 return new_status
 
