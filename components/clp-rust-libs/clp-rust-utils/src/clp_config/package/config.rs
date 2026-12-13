@@ -714,7 +714,7 @@ impl Default for QueryCoordinator {
                 .expect("default result polling interval should not be zero"),
             termination_timeout_secs: NonZeroU64::new(30)
                 .expect("default termination timeout should not be zero"),
-            top_n_initial_batch_size: NonZeroUsize::new(6)
+            top_n_initial_batch_size: NonZeroUsize::new(4)
                 .expect("default top-N initial batch size should not be zero"),
         }
     }

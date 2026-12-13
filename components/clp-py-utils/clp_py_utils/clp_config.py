@@ -960,7 +960,7 @@ class QueryCoordinator(BaseModel):
     query_task_max_retry: NonNegativeInt = 1
     result_polling_interval_millisecs: PositiveInt = 100
     termination_timeout_secs: PositiveInt = 30
-    top_n_initial_batch_size: PositiveInt = 6
+    top_n_initial_batch_size: PositiveInt = 4
     # This field is loaded at runtime through `load_credentials_from_file`.
     resource_group_password: str | None = None
 
