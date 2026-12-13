@@ -244,28 +244,44 @@ impl Coordinator {
         Ok(())
     }
 
-    /// Marks the compression job identified by `job_id` as [`CompressionJobStatus::Failed`].
+    /// Marks the compression job identified by `job_id` as [`CompressionJobStatus::Failed`] and
+    /// records its duration, if the job is still [`CompressionJobStatus::Pending`] or
+    /// [`CompressionJobStatus::Running`].
     ///
-    /// This is a best-effort update; if it fails, the error is logged and otherwise ignored.
+    /// This is a best-effort update: a job in any other status is left unchanged, and a database
+    /// error is logged and otherwise ignored.
     async fn mark_job_failed(&self, job_id: CompressionJobId, status_msg: &str) {
         const QUERY: &str = formatcp!(
             "UPDATE `{table}` SET `status` = ?, `status_msg` = ?, `update_time` = \
-             CURRENT_TIMESTAMP() WHERE `id` = ?;",
+             CURRENT_TIMESTAMP(), `duration` = TIMESTAMPDIFF(MICROSECOND, `start_time`, \
+             CURRENT_TIMESTAMP(3)) / 1000000 WHERE `id` = ? AND `status` IN (?, ?);",
             table = COMPRESSION_JOBS_TABLE_NAME,
         );
         tracing::info!(job_id = % job_id, "Failing the compression job.");
-        if let Err(e) = sqlx::query(QUERY)
+        match sqlx::query(QUERY)
             .bind(CompressionJobStatus::Failed)
             .bind(status_msg)
             .bind(job_id)
+            .bind(CompressionJobStatus::Pending)
+            .bind(CompressionJobStatus::Running)
             .execute(&self.context.db_pool)
             .await
         {
-            tracing::error!(
-                error = % e,
-                job_id = % job_id,
-                "Failed to mark the compression job as failed."
-            );
+            Ok(result) if result.rows_affected() == 0 => {
+                tracing::warn!(
+                    job_id = % job_id,
+                    "Compression job is no longer pending or running; skipped marking it as \
+                     failed."
+                );
+            }
+            Ok(_) => {}
+            Err(e) => {
+                tracing::error!(
+                    error = % e,
+                    job_id = % job_id,
+                    "Failed to mark the compression job as failed."
+                );
+            }
         }
     }
 
