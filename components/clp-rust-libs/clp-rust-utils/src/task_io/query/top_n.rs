@@ -1,5 +1,7 @@
 //! Spider task graphs and continuation state for bounded results-cache searches.
 
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::num::NonZeroU32;
 use std::num::NonZeroUsize;
 
@@ -11,19 +13,18 @@ use spider_core::task::ExecutionPolicy;
 use spider_core::task::TaskDescriptor;
 use spider_core::task::TaskGraph;
 use spider_core::task::TdlContext;
-use spider_core::task::TimeoutPolicy;
+use spider_core::task::TerminationTaskDescriptor;
 use spider_core::task::ValueTypeDescriptor;
 use spider_core::types::io::TaskGraphInput;
 use spider_core::types::io::TaskGraphInputBuilder;
 
-use crate::dataset::DatasetName;
 use crate::job_config::Aggregation;
 use crate::job_config::QueryJobId;
 use crate::job_config::QueryOutput;
 use crate::job_config::ResultsCacheOutput;
 use crate::job_config::ReversedTimeRangeError;
 use crate::job_config::SearchQuery;
-use crate::types::ArchiveUuid;
+use crate::task_io::query::SelectedArchive;
 
 /// An error building a top-N search graph.
 #[derive(Debug, thiserror::Error)]
@@ -50,16 +51,6 @@ pub enum Error {
     TimeRange(#[from] ReversedTimeRangeError),
 }
 
-/// An archive's identity, conservative timestamp upper bound, and timeout policy.
-#[derive(Debug, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct ArchiveToSearch {
-    pub dataset: DatasetName,
-    pub uuid: ArchiveUuid,
-    pub timestamp_upper_bound_millisecs: i64,
-    pub timeout_policy: TimeoutPolicy,
-}
-
 /// The capped progress of a hit collection after a batch.
 #[derive(Debug)]
 pub enum HitProgress {
@@ -83,6 +74,27 @@ pub struct HitBatchConfig {
 }
 
 impl HitBatchConfig {
+    /// # Returns
+    ///
+    /// The batch settings for a root search, using as many levels as Spider permits.
+    ///
+    /// # Panics
+    ///
+    /// Panics if Spider's depth limit does not allow any hit batches.
+    #[must_use]
+    pub const fn for_root(initial_batch_size: NonZeroUsize, has_timeline: bool) -> Self {
+        let max_batches = if has_timeline {
+            MAX_LAUNCHER_ROOT_BATCHES
+        } else {
+            MAX_HIT_ROOT_BATCHES
+        };
+        Self {
+            initial_batch_size,
+            max_batches: NonZeroUsize::new(max_batches)
+                .expect("Spider permits at least one level of hit batches"),
+        }
+    }
+
     /// Factory function.
     ///
     /// # Returns
@@ -118,7 +130,7 @@ pub struct TopNSearch {
     job_id: QueryJobId,
     query: SearchQuery,
     #[serde(deserialize_with = "TopNSearch::deserialize_ordered_archives")]
-    archives: Vec<ArchiveToSearch>,
+    archives: Vec<SelectedArchive>,
     archive_task_max_num_retry: u32,
     limit: NonZeroU32,
     initial_batch_size: NonZeroUsize,
@@ -136,13 +148,15 @@ impl TopNSearch {
     pub fn new(
         job_id: QueryJobId,
         query: SearchQuery,
-        mut archives: Vec<ArchiveToSearch>,
+        mut archives: Vec<SelectedArchive>,
         archive_task_max_num_retry: u32,
         limit: NonZeroU32,
         batch_config: &HitBatchConfig,
     ) -> Self {
         archives.sort_unstable_by_key(|archive| {
-            std::cmp::Reverse(archive.timestamp_upper_bound_millisecs)
+            std::cmp::Reverse(timestamp_upper_bound_millisecs(
+                archive.end_timestamp_millisecs,
+            ))
         });
         Self {
             job_id,
@@ -197,6 +211,60 @@ impl TopNSearch {
             });
         }
         Ok(())
+    }
+
+    /// Builds the root graph for this search.
+    ///
+    /// # Returns
+    ///
+    /// A tuple on success, containing:
+    ///
+    /// * The root task graph.
+    /// * Its positional inputs.
+    ///
+    /// # Errors
+    ///
+    /// ## Returned directly
+    ///
+    /// * [`Error::EmptySelection`] if there are no archives.
+    ///
+    /// ## Forwarded from calls
+    ///
+    /// * [`Self::build_first_hit_graph`]'s errors.
+    /// * [`Self::validate_launcher_root_depth`]'s errors.
+    /// * [`TaskGraph::new`]'s errors.
+    /// * [`ValueTypeDescriptor::struct_from_name`]'s errors.
+    /// * [`TaskGraph::insert_task`]'s errors.
+    /// * [`TaskGraphInputBuilder::append_task_input`]'s errors.
+    pub fn build_root_graph(
+        self,
+        aggregation: Option<Aggregation>,
+    ) -> Result<(TaskGraph, TaskGraphInput), Error> {
+        let Some(aggregation) = aggregation else {
+            return self.build_first_hit_graph(true);
+        };
+        if self.archives.is_empty() {
+            return Err(Error::EmptySelection);
+        }
+        self.validate_launcher_root_depth()?;
+        let mut graph = TaskGraph::new(Some(timeline_commit_task()), None)?;
+        graph.insert_task(TaskDescriptor {
+            tdl_context: tdl_context("query::launch_top_n_query_subtrees"),
+            execution_policy: Some(control_execution_policy()),
+            inputs: vec![
+                DataTypeDescriptor::Value(ValueTypeDescriptor::struct_from_name("TopNSearch")?),
+                DataTypeDescriptor::Value(ValueTypeDescriptor::struct_from_name(
+                    "Option<Aggregation>",
+                )?),
+            ],
+            outputs: vec![],
+            input_sources: None,
+            wait_for: vec![],
+        })?;
+        let mut inputs = TaskGraphInputBuilder::new();
+        inputs.append_task_input(&self)?;
+        inputs.append_task_input(&Some(aggregation))?;
+        Ok((graph, inputs.build()))
     }
 
     /// Builds the first hit batch of a chain.
@@ -273,7 +341,7 @@ impl TopNSearch {
     /// ## Forwarded from calls
     ///
     /// * [`TaskGraph::new`]'s errors.
-    /// * [`Self::append_archive_tasks`]'s errors.
+    /// * [`append_archive_tasks`]'s errors.
     pub fn build_timeline_graph(
         &self,
         aggregation: Aggregation,
@@ -281,18 +349,17 @@ impl TopNSearch {
         if self.archives.is_empty() {
             return Err(Error::EmptySelection);
         }
-        let mut graph = TaskGraph::new(None, None)?;
-        let mut inputs = TaskGraphInputBuilder::new();
-        self.append_archive_tasks(
-            &mut graph,
-            &mut inputs,
-            &self.archives,
+        let (graph, inputs) = append_archive_tasks(
+            TaskGraph::new(None, None)?,
+            self.job_id,
             &self.query,
             &QueryOutput::ResultsCache(ResultsCacheOutput {
                 max_num_results: None,
                 aggregation: Some(aggregation),
             }),
             "query::count_timeline",
+            &self.archives,
+            self.archive_task_max_num_retry,
         )?;
         Ok((graph, inputs.build()))
     }
@@ -337,7 +404,8 @@ impl TopNSearch {
                 nth_timestamp_millisecs,
             } => {
                 let eligible = self.archives.partition_point(|archive| {
-                    archive.timestamp_upper_bound_millisecs >= nth_timestamp_millisecs
+                    timestamp_upper_bound_millisecs(archive.end_timestamp_millisecs)
+                        >= nth_timestamp_millisecs
                 });
                 self.archives.truncate(eligible);
                 self.cutoff_timestamp_millisecs = Some(nth_timestamp_millisecs);
@@ -386,7 +454,7 @@ impl TopNSearch {
     ///
     /// * [`TaskGraph::new`]'s errors.
     /// * [`crate::job_config::TimeRange::new`]'s errors.
-    /// * [`Self::append_archive_tasks`]'s errors.
+    /// * [`append_archive_search_tasks`]'s errors.
     /// * [`Self::append_finisher`]'s errors.
     ///
     /// # Panics
@@ -409,12 +477,11 @@ impl TopNSearch {
             });
         }
 
-        let commit = publish_hits.then(|| spider_core::task::TerminationTaskDescriptor {
+        let commit = publish_hits.then(|| TerminationTaskDescriptor {
             tdl_context: tdl_context("query::publish_hits"),
             execution_policy: Some(control_execution_policy()),
         });
-        let mut graph = TaskGraph::new(commit, None)?;
-        let mut inputs = TaskGraphInputBuilder::new();
+        let graph = TaskGraph::new(commit, None)?;
         let batch_len = self.batch_len();
         let adjusted_query;
         // Nonpositive cutoffs can leave zero-bound archives that cannot apply time filters.
@@ -436,16 +503,16 @@ impl TopNSearch {
         } else {
             &self.query
         };
-        self.append_archive_tasks(
-            &mut graph,
-            &mut inputs,
-            &self.archives[..batch_len],
+        let (mut graph, mut inputs) = append_archive_search_tasks(
+            graph,
+            self.job_id,
             query,
             &QueryOutput::ResultsCache(ResultsCacheOutput {
                 max_num_results: Some(self.limit),
                 aggregation: None,
             }),
-            "query::clp_s_search",
+            &self.archives[..batch_len],
+            self.archive_task_max_num_retry,
         )?;
 
         if batch_len < self.archives.len() || publish_hits {
@@ -497,75 +564,6 @@ impl TopNSearch {
         Ok(())
     }
 
-    /// Appends a regular task and positional inputs for each archive.
-    ///
-    /// # Errors
-    ///
-    /// ## Forwarded from calls
-    ///
-    /// * [`TaskGraphInputBuilder::create_shared_input_payload`]'s errors.
-    /// * [`ValueTypeDescriptor::struct_from_name`]'s errors.
-    /// * [`TaskGraph::insert_task`]'s errors.
-    /// * [`TaskGraphInputBuilder::append_shared_task_input`]'s errors.
-    /// * [`TaskGraphInputBuilder::append_task_input`]'s errors.
-    fn append_archive_tasks(
-        &self,
-        graph: &mut TaskGraph,
-        inputs: &mut TaskGraphInputBuilder,
-        archives: &[ArchiveToSearch],
-        query: &SearchQuery,
-        output: &QueryOutput,
-        task_function: &str,
-    ) -> Result<(), Error> {
-        use std::collections::hash_map::Entry;
-
-        let job_id_input = inputs.create_shared_input_payload(&self.job_id)?;
-        let query_input = inputs.create_shared_input_payload(query)?;
-        let output_input = inputs.create_shared_input_payload(output)?;
-        let mut dataset_inputs = std::collections::HashMap::new();
-        for archive in archives {
-            graph.insert_task(TaskDescriptor {
-                tdl_context: tdl_context(task_function),
-                execution_policy: Some(ExecutionPolicy {
-                    max_num_retry: self.archive_task_max_num_retry,
-                    timeout_policy: archive.timeout_policy.clone(),
-                    ..ExecutionPolicy::default()
-                }),
-                inputs: vec![
-                    DataTypeDescriptor::Value(ValueTypeDescriptor::int32()),
-                    DataTypeDescriptor::Value(ValueTypeDescriptor::struct_from_name(
-                        "SearchQuery",
-                    )?),
-                    DataTypeDescriptor::Value(ValueTypeDescriptor::struct_from_name(
-                        "DatasetName",
-                    )?),
-                    DataTypeDescriptor::Value(ValueTypeDescriptor::struct_from_name(
-                        "NonEmptyString",
-                    )?),
-                    DataTypeDescriptor::Value(ValueTypeDescriptor::struct_from_name(
-                        "QueryOutput",
-                    )?),
-                ],
-                outputs: vec![],
-                input_sources: None,
-                wait_for: vec![],
-            })?;
-            let dataset_input = match dataset_inputs.entry(&archive.dataset) {
-                Entry::Occupied(entry) => *entry.get(),
-                Entry::Vacant(entry) => {
-                    let input = inputs.create_shared_input_payload(*entry.key())?;
-                    *entry.insert(input)
-                }
-            };
-            inputs.append_shared_task_input(job_id_input)?;
-            inputs.append_shared_task_input(query_input)?;
-            inputs.append_shared_task_input(dataset_input)?;
-            inputs.append_task_input(&archive.uuid)?;
-            inputs.append_shared_task_input(output_input)?;
-        }
-        Ok(())
-    }
-
     /// # Type Parameters
     ///
     /// * `'input` - Lifetime of the input data.
@@ -587,10 +585,11 @@ impl TopNSearch {
     /// * [`Vec::deserialize`]'s errors.
     fn deserialize_ordered_archives<'input, DeserializerType: Deserializer<'input>>(
         deserializer: DeserializerType,
-    ) -> Result<Vec<ArchiveToSearch>, DeserializerType::Error> {
-        let archives = Vec::<ArchiveToSearch>::deserialize(deserializer)?;
+    ) -> Result<Vec<SelectedArchive>, DeserializerType::Error> {
+        let archives = Vec::<SelectedArchive>::deserialize(deserializer)?;
         if !archives.is_sorted_by(|left, right| {
-            left.timestamp_upper_bound_millisecs >= right.timestamp_upper_bound_millisecs
+            timestamp_upper_bound_millisecs(left.end_timestamp_millisecs)
+                >= timestamp_upper_bound_millisecs(right.end_timestamp_millisecs)
         }) {
             return Err(serde::de::Error::custom(
                 "archives must be ordered by descending upper bound",
@@ -600,8 +599,120 @@ impl TopNSearch {
     }
 }
 
+/// Appends a search task and positional inputs for each archive.
+///
+/// # Returns
+///
+/// A tuple on success, containing:
+///
+/// * The graph with the new archive tasks.
+/// * The builder with the corresponding positional inputs.
+///
+/// # Errors
+///
+/// ## Forwarded from calls
+///
+/// * [`append_archive_tasks`]'s errors.
+pub fn append_archive_search_tasks(
+    graph: TaskGraph,
+    job_id: QueryJobId,
+    query: &SearchQuery,
+    output: &QueryOutput,
+    archives: &[SelectedArchive],
+    max_num_retry: u32,
+) -> Result<(TaskGraph, TaskGraphInputBuilder), Error> {
+    append_archive_tasks(
+        graph,
+        job_id,
+        query,
+        output,
+        "query::clp_s_search",
+        archives,
+        max_num_retry,
+    )
+}
+
+/// # Returns
+///
+/// The commit task that publishes the query's completed timeline.
+#[must_use]
+pub fn timeline_commit_task() -> TerminationTaskDescriptor {
+    TerminationTaskDescriptor {
+        tdl_context: tdl_context("query::commit_timeline"),
+        execution_policy: Some(control_execution_policy()),
+    }
+}
+
 const MAX_LAUNCHER_ROOT_BATCHES: usize = spider_core::job::submission::MAX_DEPTH as usize;
 const MAX_HIT_ROOT_BATCHES: usize = MAX_LAUNCHER_ROOT_BATCHES + 1;
+
+/// Appends a regular task and positional inputs for each archive.
+///
+/// # Returns
+///
+/// A tuple on success, containing:
+///
+/// * The graph with the new archive tasks.
+/// * The builder with the corresponding positional inputs.
+///
+/// # Errors
+///
+/// ## Forwarded from calls
+///
+/// * [`TaskGraphInputBuilder::create_shared_input_payload`]'s errors.
+/// * [`ValueTypeDescriptor::struct_from_name`]'s errors.
+/// * [`TaskGraph::insert_task`]'s errors.
+/// * [`TaskGraphInputBuilder::append_shared_task_input`]'s errors.
+/// * [`TaskGraphInputBuilder::append_task_input`]'s errors.
+fn append_archive_tasks(
+    mut graph: TaskGraph,
+    job_id: QueryJobId,
+    query: &SearchQuery,
+    output: &QueryOutput,
+    task_function: &str,
+    archives: &[SelectedArchive],
+    max_num_retry: u32,
+) -> Result<(TaskGraph, TaskGraphInputBuilder), Error> {
+    let mut inputs = TaskGraphInputBuilder::new();
+    // Keep task names and positional input order in sync with the TDL package.
+    let job_id_input = inputs.create_shared_input_payload(&job_id)?;
+    let query_input = inputs.create_shared_input_payload(query)?;
+    let output_input = inputs.create_shared_input_payload(output)?;
+    let mut dataset_inputs = HashMap::new();
+    for archive in archives {
+        graph.insert_task(TaskDescriptor {
+            tdl_context: tdl_context(task_function),
+            execution_policy: Some(ExecutionPolicy {
+                max_num_retry,
+                timeout_policy: archive.timeout_policy.clone(),
+                ..ExecutionPolicy::default()
+            }),
+            inputs: vec![
+                DataTypeDescriptor::Value(ValueTypeDescriptor::int32()),
+                DataTypeDescriptor::Value(ValueTypeDescriptor::struct_from_name("SearchQuery")?),
+                DataTypeDescriptor::Value(ValueTypeDescriptor::struct_from_name("DatasetName")?),
+                DataTypeDescriptor::Value(ValueTypeDescriptor::struct_from_name("NonEmptyString")?),
+                DataTypeDescriptor::Value(ValueTypeDescriptor::struct_from_name("QueryOutput")?),
+            ],
+            outputs: vec![],
+            input_sources: None,
+            wait_for: vec![],
+        })?;
+        let dataset_input = match dataset_inputs.entry(&archive.dataset) {
+            Entry::Occupied(entry) => *entry.get(),
+            Entry::Vacant(entry) => {
+                let input = inputs.create_shared_input_payload(*entry.key())?;
+                *entry.insert(input)
+            }
+        };
+        inputs.append_shared_task_input(job_id_input)?;
+        inputs.append_shared_task_input(query_input)?;
+        inputs.append_shared_task_input(dataset_input)?;
+        inputs.append_task_input(&archive.uuid)?;
+        inputs.append_shared_task_input(output_input)?;
+    }
+    Ok((graph, inputs))
+}
 
 /// # Returns
 ///
@@ -615,13 +726,21 @@ fn tdl_context(task_function: &str) -> TdlContext {
 
 /// # Returns
 ///
-/// The execution policy for hit batch control and publication tasks.
+/// The execution policy for top-N control tasks and result publication tasks.
 fn control_execution_policy() -> ExecutionPolicy {
     ExecutionPolicy {
         max_num_retry: 3,
         max_num_instances: 1,
         ..ExecutionPolicy::default()
     }
+}
+
+/// # Returns
+///
+/// The timestamp upper bound of an archive that ends at `end_timestamp_millisecs`: the end
+/// timestamp, or 0 if it's negative.
+fn timestamp_upper_bound_millisecs(end_timestamp_millisecs: i64) -> i64 {
+    end_timestamp_millisecs.max(0)
 }
 
 #[cfg(test)]
@@ -635,9 +754,60 @@ mod tests {
 
     use super::HitProgress;
     use super::TopNSearch;
+    use crate::archive::ArchiveUuid;
     use crate::job_config::SearchQuery;
     use crate::job_config::TimeRange;
-    use crate::types::ArchiveUuid;
+
+    #[test]
+    fn root_with_aggregation_launches_subtrees_and_commits_timeline() -> anyhow::Result<()> {
+        use spider_core::types::io::TaskGraphInputEntry;
+
+        use crate::job_config::Aggregation;
+        use crate::types::PositiveI64;
+
+        let end_timestamps_millisecs = [130, 110];
+        let search = search(&end_timestamps_millisecs);
+        let job_id = search.job_id();
+        let aggregation = Some(Aggregation::CountByTime {
+            bucket_size_millisecs: PositiveI64::new(60_000).expect("60,000 is positive"),
+        });
+        let (graph, inputs) = search.build_root_graph(aggregation)?;
+        assert_eq!(graph.get_num_tasks(), 1);
+        assert_eq!(
+            graph
+                .get_task(0)
+                .expect("the root contains the launcher")
+                .get_tdl_context()
+                .task_func,
+            "query::launch_top_n_query_subtrees"
+        );
+        assert_eq!(
+            graph
+                .get_commit_task_descriptor()
+                .expect("the root publishes the merged timeline")
+                .tdl_context
+                .task_func,
+            "query::commit_timeline"
+        );
+        let [
+            TaskGraphInputEntry::ValuePayload(search_input),
+            TaskGraphInputEntry::ValuePayload(aggregation_input),
+        ] = inputs.get_positional_inputs()
+        else {
+            anyhow::bail!("expected search state and aggregation as positional values");
+        };
+        let search = rmp_serde::from_slice::<TopNSearch>(search_input)?;
+        assert_eq!(search.job_id(), job_id);
+        assert_eq!(
+            search.num_remaining_archives(),
+            end_timestamps_millisecs.len()
+        );
+        assert_eq!(
+            rmp_serde::from_slice::<Option<Aggregation>>(aggregation_input)?,
+            aggregation
+        );
+        Ok(())
+    }
 
     #[test]
     fn hit_finisher_waits_for_all_archives_and_keeps_its_external_input() -> anyhow::Result<()> {
@@ -970,25 +1140,22 @@ mod tests {
             bucket_size_millisecs: crate::types::PositiveI64::new(60_000)
                 .expect("60,000 is positive"),
         };
-        let timestamp_upper_bounds_millisecs = [130, 110, 105];
+        let end_timestamps_millisecs = [130, 110, 105];
         for (user_begin_timestamp_millisecs, expected_hit_begin_timestamp_millisecs) in
             [(None, 100), (Some(90), 100), (Some(110), 110)]
         {
-            let mut search = search(&timestamp_upper_bounds_millisecs);
+            let mut search = search(&end_timestamps_millisecs);
             search.query.time_range = TimeRange::new(user_begin_timestamp_millisecs, Some(150))?;
             search.adapt_batch(&HitProgress::AtLimit {
                 nth_timestamp_millisecs: 100,
             });
             let (timeline, inputs) = search.build_timeline_graph(aggregation)?;
-            assert_eq!(
-                timeline.get_num_tasks(),
-                timestamp_upper_bounds_millisecs.len()
-            );
+            assert_eq!(timeline.get_num_tasks(), end_timestamps_millisecs.len());
             assert_eq!(timeline.get_commit_task_descriptor(), None);
             let values = inputs.into_positional_inputs(identity);
             let (archive_inputs, remainder) = values.as_chunks::<5>();
             assert_eq!(remainder, &[] as &[Vec<u8>]);
-            assert_eq!(archive_inputs.len(), timestamp_upper_bounds_millisecs.len());
+            assert_eq!(archive_inputs.len(), end_timestamps_millisecs.len());
             for (index, inputs) in archive_inputs.iter().enumerate() {
                 let task = timeline
                     .get_task(index)
@@ -1012,7 +1179,7 @@ mod tests {
             let values = inputs.into_positional_inputs(identity);
             let (archive_inputs, remainder) = values.as_chunks::<5>();
             assert_eq!(remainder, &[] as &[Vec<u8>]);
-            assert_eq!(archive_inputs.len(), timestamp_upper_bounds_millisecs.len());
+            assert_eq!(archive_inputs.len(), end_timestamps_millisecs.len());
             for inputs in archive_inputs {
                 let query: SearchQuery = rmp_serde::from_slice(&inputs[1])?;
                 assert_eq!(
@@ -1064,15 +1231,28 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    fn negative_end_timestamps_bound_archives_at_zero() -> anyhow::Result<()> {
+        let mut search = search(&[10, 0, 0]);
+        search.archives[1].end_timestamp_millisecs = -5;
+        let mut search = rmp_serde::from_slice::<TopNSearch>(&rmp_serde::to_vec(&search)?)?;
+        assert_eq!(timestamp_upper_bounds_millisecs(&search), [10, 0, 0]);
+        search.adapt_batch(&HitProgress::AtLimit {
+            nth_timestamp_millisecs: 0,
+        });
+        assert_eq!(search.num_remaining_archives(), 3);
+        Ok(())
+    }
+
     /// # Returns
     ///
-    /// A search with archives at the supplied timestamp upper bounds.
+    /// A search with archives at the supplied end timestamps.
     ///
     /// # Panics
     ///
-    /// Panics if a timestamp upper bound cannot be represented as a nonnegative twelve-digit UUID
-    /// suffix. Also panics if an archive index is too large for its hard timeout.
-    fn search(timestamp_upper_bounds_millisecs: &[i64]) -> TopNSearch {
+    /// Panics if an end timestamp cannot be represented as a nonnegative twelve-digit UUID suffix.
+    /// Also panics if an archive index is too large for its hard timeout.
+    fn search(end_timestamps_millisecs: &[i64]) -> TopNSearch {
         use crate::types::non_empty_string::ExpectedNonEmpty;
 
         let dataset = crate::dataset::DatasetName::default();
@@ -1083,23 +1263,21 @@ mod tests {
             time_range: TimeRange::default(),
             ignore_case: false,
         };
-        let archives = timestamp_upper_bounds_millisecs
+        let archives = end_timestamps_millisecs
             .iter()
             .enumerate()
-            .map(
-                |(index, &timestamp_upper_bound_millisecs)| super::ArchiveToSearch {
-                    dataset: dataset.clone(),
-                    uuid: format!("00000000-0000-0000-0000-{timestamp_upper_bound_millisecs:012}")
-                        .parse()
-                        .expect("the timestamp upper bound must form a valid UUID suffix"),
-                    timestamp_upper_bound_millisecs,
-                    timeout_policy: spider_core::task::TimeoutPolicy {
-                        soft_timeout_ms: 150_000,
-                        hard_timeout_ms: 300_000
-                            + u64::try_from(index).expect("the archive index must fit in a u64"),
-                    },
+            .map(|(index, &end_timestamp_millisecs)| super::SelectedArchive {
+                dataset: dataset.clone(),
+                uuid: format!("00000000-0000-0000-0000-{end_timestamp_millisecs:012}")
+                    .parse()
+                    .expect("the end timestamp must form a valid UUID suffix"),
+                end_timestamp_millisecs,
+                timeout_policy: spider_core::task::TimeoutPolicy {
+                    soft_timeout_ms: 150_000,
+                    hard_timeout_ms: 300_000
+                        + u64::try_from(index).expect("the archive index must fit in a u64"),
                 },
-            )
+            })
             .collect();
         TopNSearch::new(
             42,
@@ -1142,7 +1320,7 @@ mod tests {
         search
             .archives
             .iter()
-            .map(|archive| archive.timestamp_upper_bound_millisecs)
+            .map(|archive| super::timestamp_upper_bound_millisecs(archive.end_timestamp_millisecs))
             .collect()
     }
 }
