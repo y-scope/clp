@@ -2,6 +2,7 @@
 
 use std::collections::HashSet;
 use std::num::NonZeroU64;
+use std::num::NonZeroUsize;
 
 use clp_rust_utils::archive::ArchiveUuid;
 use clp_rust_utils::clp_config::package::config::Database;
@@ -51,6 +52,39 @@ pub(super) struct NonEmptyDatasetNameSet<'dataset_lifetime> {
 }
 
 impl<'dataset_lifetime> NonEmptyDatasetNameSet<'dataset_lifetime> {
+    /// Factory function.
+    ///
+    /// Deduplicates the datasets requested by a query job and validates their number.
+    ///
+    /// # Returns
+    ///
+    /// The distinct requested datasets on success.
+    ///
+    /// # Errors
+    ///
+    /// ## Returned directly
+    ///
+    /// * [`Error::InvalidJobConfig`] if the number of distinct datasets exceeds
+    ///   `max_datasets_per_query`.
+    pub(super) fn deduplicate_and_validate(
+        requested_datasets: &'dataset_lifetime NonEmptyDatasetNames,
+        max_datasets_per_query: Option<NonZeroUsize>,
+    ) -> Result<Self, Error> {
+        let datasets = Self::from(requested_datasets);
+
+        if let Some(max_datasets_per_query) = max_datasets_per_query
+            && datasets.len() > max_datasets_per_query.get()
+        {
+            return Err(Error::InvalidJobConfig(format!(
+                "the number of requested datasets ({}) exceeds `max_datasets_per_query` \
+                 ({max_datasets_per_query})",
+                datasets.len()
+            )));
+        }
+
+        Ok(datasets)
+    }
+
     /// # Returns
     ///
     /// An iterator over the distinct dataset names.
@@ -130,17 +164,34 @@ pub(super) const fn retention_cutoff_millisecs(
 
 /// Derives a task's execution policy from the size of the archive it processes.
 ///
-/// The soft timeout is an aggressive estimate of the task's execution time, whereas the hard
-/// timeout is a conservative deadline that assumes the entire archive is extracted.
-///
 /// # Returns
 ///
-/// The task's execution policy.
+/// The task's execution policy, with the given maximum number of retries and the timeout policy
+/// from [`task_timeout_policy`].
 pub(super) fn task_execution_policy(
     archive_uncompressed_size: u64,
     rates: &ArchiveTaskTimeoutRates,
     max_num_retry: u32,
 ) -> ExecutionPolicy {
+    ExecutionPolicy {
+        max_num_retry,
+        timeout_policy: task_timeout_policy(archive_uncompressed_size, rates),
+        ..ExecutionPolicy::default()
+    }
+}
+
+/// Derives a task's timeout policy from the size of the archive it processes.
+///
+/// The soft timeout is an aggressive estimate of the task's execution time, whereas the hard
+/// timeout is a conservative deadline that assumes the entire archive is extracted.
+///
+/// # Returns
+///
+/// The task's timeout policy.
+pub(super) fn task_timeout_policy(
+    archive_uncompressed_size: u64,
+    rates: &ArchiveTaskTimeoutRates,
+) -> TimeoutPolicy {
     const BYTES_PER_MIB: u64 = 1024 * 1024;
     const MIN_SOFT_TIMEOUT_MILLISECS: u64 = 1000;
     const MIN_HARD_TIMEOUT_MILLISECS: u64 = 10_000;
@@ -158,23 +209,58 @@ pub(super) fn task_execution_policy(
         / BYTES_PER_MIB)
         .clamp(MIN_SOFT_TIMEOUT_MILLISECS, hard_timeout_ms - 1);
 
-    ExecutionPolicy {
-        max_num_retry,
-        timeout_policy: TimeoutPolicy {
-            soft_timeout_ms,
-            hard_timeout_ms,
-        },
-        ..ExecutionPolicy::default()
+    TimeoutPolicy {
+        soft_timeout_ms,
+        hard_timeout_ms,
     }
 }
 
 #[cfg(test)]
 mod tests {
     use std::num::NonZeroU64;
+    use std::num::NonZeroUsize;
 
+    use clp_rust_utils::dataset::DatasetName;
+    use clp_rust_utils::dataset::NonEmptyDatasetNames;
+    use spider_core::task::TimeoutPolicy;
+
+    use super::NonEmptyDatasetNameSet;
     use super::SEARCH_TIMEOUT_RATES;
     use super::retention_cutoff_millisecs;
     use super::task_execution_policy;
+    use super::task_timeout_policy;
+    use crate::Error;
+
+    #[test]
+    fn duplicate_requested_datasets_count_once_toward_max_datasets_per_query() -> anyhow::Result<()>
+    {
+        let max_datasets_per_query = NonZeroUsize::new(1);
+        let default_dataset = DatasetName::default();
+        let duplicates =
+            NonEmptyDatasetNames::try_from(vec![default_dataset.clone(), default_dataset.clone()])?;
+        assert_eq!(
+            NonEmptyDatasetNameSet::deduplicate_and_validate(&duplicates, max_datasets_per_query)
+                .expect("duplicate datasets should count once")
+                .iter()
+                .collect::<Vec<_>>(),
+            [&default_dataset]
+        );
+        let other_dataset: DatasetName = "other".parse()?;
+        let distinct = NonEmptyDatasetNames::try_from(vec![default_dataset, other_dataset])?;
+        let error =
+            NonEmptyDatasetNameSet::deduplicate_and_validate(&distinct, max_datasets_per_query)
+                .expect_err("two distinct datasets should exceed the limit");
+        assert!(
+            matches!(
+                &error,
+                Error::InvalidJobConfig(message)
+                    if message == "the number of requested datasets (2) exceeds \
+                                   `max_datasets_per_query` (1)"
+            ),
+            "unexpected error: {error:?}"
+        );
+        Ok(())
+    }
 
     #[test]
     fn retention_cutoff_is_relative_to_job_creation() {
@@ -201,16 +287,21 @@ mod tests {
             (1024 * MIB + MIB / 2, 10_245, 2_049_000),
             (u64::MAX, 86_399_999, 86_400_000),
         ] {
-            let policy = task_execution_policy(archive_size, &SEARCH_TIMEOUT_RATES, MAX_NUM_RETRY);
             assert_eq!(
-                policy.timeout_policy.soft_timeout_ms, expected_soft_timeout_ms,
-                "soft timeout for {archive_size} bytes"
+                task_timeout_policy(archive_size, &SEARCH_TIMEOUT_RATES),
+                TimeoutPolicy {
+                    soft_timeout_ms: expected_soft_timeout_ms,
+                    hard_timeout_ms: expected_hard_timeout_ms,
+                },
+                "timeout policy for {archive_size} bytes"
             );
-            assert_eq!(
-                policy.timeout_policy.hard_timeout_ms, expected_hard_timeout_ms,
-                "hard timeout for {archive_size} bytes"
-            );
-            assert_eq!(policy.max_num_retry, MAX_NUM_RETRY);
         }
+
+        let policy = task_execution_policy(MIB, &SEARCH_TIMEOUT_RATES, MAX_NUM_RETRY);
+        assert_eq!(policy.max_num_retry, MAX_NUM_RETRY);
+        assert_eq!(
+            policy.timeout_policy,
+            task_timeout_policy(MIB, &SEARCH_TIMEOUT_RATES)
+        );
     }
 }
