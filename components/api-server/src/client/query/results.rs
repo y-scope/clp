@@ -9,6 +9,7 @@ use clp_rust_utils::clp_config::package::config::StreamOutputStorage;
 use clp_rust_utils::job_config::QueryOutput;
 use clp_rust_utils::job_config::ResultsCacheOutput;
 use clp_rust_utils::search_results::search_document_filter;
+use clp_rust_utils::search_results::search_document_sort;
 use futures::Stream;
 use futures::StreamExt;
 use pin_project_lite::pin_project;
@@ -281,10 +282,7 @@ impl Client {
             find_options.limit = Some(i64::from(limit.get()));
         }
         if sorted {
-            find_options.sort = Some(mongodb::bson::doc! {
-                "timestamp": -1,
-                "_id": 1,
-            });
+            find_options.sort = Some(search_document_sort());
         }
         let cursor = collection
             .find(search_document_filter())

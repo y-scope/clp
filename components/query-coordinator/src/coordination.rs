@@ -27,6 +27,7 @@ use std::time::Duration;
 use clp_rust_utils::clp_config::package::config::ArchiveOutput as ArchiveOutputConfig;
 use clp_rust_utils::clp_config::package::config::Database as DatabaseConfig;
 use clp_rust_utils::clp_config::package::config::QueryCoordinator as CoordinatorConfig;
+use clp_rust_utils::clp_config::package::config::ResultsCache;
 use clp_rust_utils::clp_config::package::config::Spider as SpiderConfig;
 use clp_rust_utils::job_config::JobConfig;
 use clp_rust_utils::job_config::QUERY_JOBS_TABLE_NAME;
@@ -90,6 +91,7 @@ impl Coordinator {
     ///
     /// ## Forwarded from calls
     ///
+    /// * [`mongodb::Client::with_uri_str`]'s errors.
     /// * [`spider_client::SpiderClientBuilder::connect`]'s errors.
     /// * [`ExternalResourceGroupCredentials::from_env`]'s errors.
     /// * [`SpiderClient::add_or_verify_resource_group`]'s errors.
@@ -101,6 +103,7 @@ impl Coordinator {
         coordinator_config: &CoordinatorConfig,
         spider_config: &SpiderConfig,
         archive_output_config: &ArchiveOutputConfig,
+        results_cache_config: &ResultsCache,
         db_pool: sqlx::MySqlPool,
         db_config: DatabaseConfig,
     ) -> Result<(Self, CancellationToken), Error> {
@@ -112,6 +115,8 @@ impl Coordinator {
             )));
         }
 
+        let mongodb_client =
+            mongodb::Client::with_uri_str(results_cache_config.uri().as_str()).await?;
         let spider_host = spider_config.host.as_str();
         let spider_port = spider_config.port;
         let endpoint_str = format!("http://{spider_host}:{spider_port}");
@@ -136,12 +141,14 @@ impl Coordinator {
         let job_handle_context = Arc::new(JobHandleContext {
             db_pool: db_pool.clone(),
             db_config,
+            results_cache: mongodb_client.database(&results_cache_config.db_name),
             archive_selection_options: ArchiveSelectionOptions {
                 archive_retention_period_millisecs: archive_output_config
                     .retention_period
                     .map(|period| period.saturating_mul(MILLISECS_PER_MINUTE)),
                 max_datasets_per_query: coordinator_config.max_datasets_per_query,
             },
+            top_n_initial_batch_size: coordinator_config.top_n_initial_batch_size,
             spider_option: SpiderOption {
                 poll_interval: Duration::from_millis(
                     coordinator_config.result_polling_interval_millisecs.get(),

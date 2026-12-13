@@ -34,6 +34,9 @@ pub enum Error {
     #[error("failed to load the resource group credentials: {0}")]
     ResourceGroupCredentials(#[from] ExternalResourceGroupCredentialsError),
 
+    #[error("results-cache error: {0}")]
+    ResultsCache(#[from] mongodb::error::Error),
+
     #[error("semaphore error: {0}")]
     Semaphore(String),
 
@@ -48,4 +51,7 @@ pub enum Error {
 
     #[error("failed to serialize a task input: {0}")]
     TaskInputSerialization(#[from] spider_core::types::io::TaskGraphInputError),
+
+    #[error(transparent)]
+    TopN(#[from] clp_rust_utils::task_io::query::top_n::Error),
 }
