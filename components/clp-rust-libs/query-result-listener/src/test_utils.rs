@@ -4,7 +4,7 @@ use std::convert::Infallible;
 use std::ops::Range;
 use std::time::Duration;
 
-use clp_rust_utils::types::ArchiveUuid;
+use clp_rust_utils::archive::ArchiveUuid;
 use spider_core::task::TaskIndex;
 
 use crate::encoding::ResultEncoder;

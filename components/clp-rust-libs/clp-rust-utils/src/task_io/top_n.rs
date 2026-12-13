@@ -16,6 +16,7 @@ use spider_core::task::ValueTypeDescriptor;
 use spider_core::types::io::TaskGraphInput;
 use spider_core::types::io::TaskGraphInputBuilder;
 
+use crate::archive::ArchiveUuid;
 use crate::dataset::DatasetName;
 use crate::job_config::Aggregation;
 use crate::job_config::QueryJobId;
@@ -23,7 +24,6 @@ use crate::job_config::QueryOutput;
 use crate::job_config::ResultsCacheOutput;
 use crate::job_config::ReversedTimeRangeError;
 use crate::job_config::SearchQuery;
-use crate::types::ArchiveUuid;
 
 /// An error building a top-N search graph.
 #[derive(Debug, thiserror::Error)]
@@ -635,9 +635,9 @@ mod tests {
 
     use super::HitProgress;
     use super::TopNSearch;
+    use crate::archive::ArchiveUuid;
     use crate::job_config::SearchQuery;
     use crate::job_config::TimeRange;
-    use crate::types::ArchiveUuid;
 
     #[test]
     fn hit_finisher_waits_for_all_archives_and_keeps_its_external_input() -> anyhow::Result<()> {

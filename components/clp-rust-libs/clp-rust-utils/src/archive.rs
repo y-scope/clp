@@ -4,6 +4,8 @@ use std::fmt::Display;
 use std::fmt::Formatter;
 use std::str::FromStr;
 
+use serde::Deserialize;
+use serde::Serialize;
 use sqlx::MySql;
 use sqlx::encode::IsNull;
 use sqlx::error::BoxDynError;
@@ -18,9 +20,9 @@ crate::types::define_id!(
 /// The 16 bytes of a UUID.
 pub type UuidBytes = uuid::Bytes;
 
-/// An archive's UUID as the metadata database stores it. Its [`sqlx`] encoding is its 16 bytes
-/// (`BINARY(16)`).
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+/// An archive's UUID. Its [`sqlx`] encoding is its 16 bytes (`BINARY(16)`).
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
+#[serde(transparent)]
 pub struct ArchiveUuid {
     value: uuid::Uuid,
 }

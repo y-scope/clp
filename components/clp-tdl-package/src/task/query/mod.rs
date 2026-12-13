@@ -1,5 +1,6 @@
 //! The query tasks: the `#[task]` wrappers Spider invokes and their implementations.
 
+use clp_rust_utils::archive::ArchiveUuid;
 use clp_rust_utils::dataset::DatasetName;
 use clp_rust_utils::job_config::Aggregation;
 use clp_rust_utils::job_config::QueryJobId;
@@ -7,7 +8,6 @@ use clp_rust_utils::job_config::QueryOutput;
 use clp_rust_utils::job_config::SearchQuery;
 use clp_rust_utils::task_io::extraction::ExtractTaskInput;
 use clp_rust_utils::task_io::top_n::TopNSearch;
-use clp_rust_utils::types::ArchiveUuid;
 use spider_tdl::TaskContext;
 use spider_tdl::TdlError;
 use spider_tdl::task;

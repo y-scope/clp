@@ -4,10 +4,10 @@ use non_empty_string::NonEmptyString;
 use serde::Deserialize;
 use serde::Serialize;
 
+use crate::archive::ArchiveUuid;
 use crate::clp_config::AwsAuthentication;
 use crate::dataset::DatasetName;
 use crate::logs_input::LogsInputPath;
-use crate::types::ArchiveUuid;
 
 /// `clp-s` tuning and engine options for a compression job.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
