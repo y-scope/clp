@@ -759,6 +759,57 @@ mod tests {
     use crate::job_config::TimeRange;
 
     #[test]
+    fn root_with_aggregation_launches_subtrees_and_commits_timeline() -> anyhow::Result<()> {
+        use spider_core::types::io::TaskGraphInputEntry;
+
+        use crate::job_config::Aggregation;
+        use crate::types::PositiveI64;
+
+        let end_timestamps_millisecs = [130, 110];
+        let search = search(&end_timestamps_millisecs);
+        let job_id = search.job_id();
+        let aggregation = Some(Aggregation::CountByTime {
+            bucket_size_millisecs: PositiveI64::new(60_000).expect("60,000 is positive"),
+        });
+        let (graph, inputs) = search.build_root_graph(aggregation)?;
+        assert_eq!(graph.get_num_tasks(), 1);
+        assert_eq!(
+            graph
+                .get_task(0)
+                .expect("the root contains the launcher")
+                .get_tdl_context()
+                .task_func,
+            "query::launch_top_n_query_subtrees"
+        );
+        assert_eq!(
+            graph
+                .get_commit_task_descriptor()
+                .expect("the root publishes the merged timeline")
+                .tdl_context
+                .task_func,
+            "query::commit_timeline"
+        );
+        let [
+            TaskGraphInputEntry::ValuePayload(search_input),
+            TaskGraphInputEntry::ValuePayload(aggregation_input),
+        ] = inputs.get_positional_inputs()
+        else {
+            anyhow::bail!("expected search state and aggregation as positional values");
+        };
+        let search = rmp_serde::from_slice::<TopNSearch>(search_input)?;
+        assert_eq!(search.job_id(), job_id);
+        assert_eq!(
+            search.num_remaining_archives(),
+            end_timestamps_millisecs.len()
+        );
+        assert_eq!(
+            rmp_serde::from_slice::<Option<Aggregation>>(aggregation_input)?,
+            aggregation
+        );
+        Ok(())
+    }
+
+    #[test]
     fn hit_finisher_waits_for_all_archives_and_keeps_its_external_input() -> anyhow::Result<()> {
         use spider_core::types::io::TaskGraphInputEntry;
 

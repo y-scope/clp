@@ -148,78 +148,14 @@ fn build_top_n_plan(
 
 #[cfg(test)]
 mod tests {
-    use std::num::NonZeroU32;
     use std::num::NonZeroUsize;
 
-    use clp_rust_utils::dataset::DatasetName;
-    use clp_rust_utils::dataset::NonEmptyDatasetNames;
-    use clp_rust_utils::job_config::Aggregation;
-    use clp_rust_utils::job_config::SearchQuery;
-    use clp_rust_utils::job_config::TimeRange;
-    use clp_rust_utils::task_io::query::SelectedArchive;
-    use clp_rust_utils::task_io::query::top_n::TopNSearch;
-    use clp_rust_utils::types::PositiveI64;
-    use clp_rust_utils::types::non_empty_string::ExpectedNonEmpty;
-    use non_empty_string::NonEmptyString;
-    use spider_core::task::TimeoutPolicy;
-    use spider_core::types::io::TaskGraphInputEntry;
-
-    use super::build_top_n_plan;
     use super::is_top_n_search;
-
-    const INITIAL_BATCH_SIZE: NonZeroUsize = NonZeroUsize::new(2).expect("2 is positive");
-
-    #[test]
-    fn combined_tree_launches_children_and_commits_the_timeline() -> anyhow::Result<()> {
-        let archives = archives(2);
-        let aggregation = Some(Aggregation::CountByTime {
-            bucket_size_millisecs: PositiveI64::new(60_000).expect("60,000 is positive"),
-        });
-        let plan = build_top_n_plan(
-            42,
-            search_query(),
-            NonZeroU32::MIN,
-            aggregation,
-            archives,
-            INITIAL_BATCH_SIZE,
-            3,
-        )?;
-        assert_eq!(plan.graph.get_num_tasks(), 1);
-        assert_eq!(
-            plan.graph
-                .get_task(0)
-                .expect("the root contains the launcher")
-                .get_tdl_context()
-                .task_func,
-            "query::launch_top_n_query_subtrees"
-        );
-        assert_eq!(
-            plan.graph
-                .get_commit_task_descriptor()
-                .expect("the combined root publishes the merged timeline")
-                .tdl_context
-                .task_func,
-            "query::commit_timeline"
-        );
-        let [
-            TaskGraphInputEntry::ValuePayload(search_input),
-            TaskGraphInputEntry::ValuePayload(aggregation_input),
-        ] = plan.input.get_positional_inputs()
-        else {
-            anyhow::bail!("expected search state and aggregation as positional values");
-        };
-        let search = rmp_serde::from_slice::<TopNSearch>(search_input)?;
-        assert_eq!(search.job_id(), 42);
-        assert_eq!(search.num_remaining_archives(), 2);
-        assert_eq!(
-            rmp_serde::from_slice::<Option<Aggregation>>(aggregation_input)?,
-            aggregation
-        );
-        Ok(())
-    }
 
     #[test]
     fn archive_count_bounds_tree_admission() {
+        const INITIAL_BATCH_SIZE: NonZeroUsize = NonZeroUsize::new(2).expect("2 is positive");
+
         assert!(!is_top_n_search(0, INITIAL_BATCH_SIZE, false));
         assert!(!is_top_n_search(0, INITIAL_BATCH_SIZE, true));
         assert!(!is_top_n_search(2, INITIAL_BATCH_SIZE, false));
@@ -228,28 +164,5 @@ mod tests {
         assert!(is_top_n_search(32_768, INITIAL_BATCH_SIZE, false));
         assert!(!is_top_n_search(32_769, INITIAL_BATCH_SIZE, false));
         assert!(!is_top_n_search(32_769, INITIAL_BATCH_SIZE, true));
-    }
-
-    fn search_query() -> SearchQuery {
-        SearchQuery {
-            datasets: NonEmptyDatasetNames::try_from(vec![DatasetName::default()])
-                .expect("the query should specify a dataset"),
-            query_string: NonEmptyString::from_static_str("*"),
-            time_range: TimeRange::default(),
-            ignore_case: false,
-        }
-    }
-
-    fn archives(count: u32) -> Vec<SelectedArchive> {
-        (0..count)
-            .map(|index| SelectedArchive {
-                uuid: format!("00000000-0000-0000-0000-{index:012x}")
-                    .parse()
-                    .expect("fixture archive UUID should be valid"),
-                dataset: DatasetName::default(),
-                end_timestamp_millisecs: i64::from(index),
-                timeout_policy: TimeoutPolicy::default(),
-            })
-            .collect()
     }
 }
