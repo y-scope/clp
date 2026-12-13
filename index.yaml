@@ -3,7 +3,7 @@ entries:
   clp:
   - apiVersion: v2
     appVersion: 0.14.1
-    created: "2026-12-11T00:49:23.239705999Z"
+    created: "2026-12-13T22:07:02.718734998Z"
     dependencies:
     - condition: spider.enabled
       name: spider
@@ -33,7 +33,7 @@ entries:
     version: 0.5.1
   - apiVersion: v2
     appVersion: 0.14.0
-    created: "2026-12-11T00:49:23.236936244Z"
+    created: "2026-12-13T22:07:02.715931943Z"
     dependencies:
     - condition: spider.enabled
       name: spider
@@ -63,7 +63,36 @@ entries:
     version: 0.5.0
   - apiVersion: v2
     appVersion: 0.13.1-dev
-    created: "2026-12-11T00:49:23.223901136Z"
+    created: "2026-12-13T22:07:02.698830721Z"
+    dependencies:
+    - name: spider
+      repository: https://github.com/y-scope/spider/raw/gh-pages
+      version: 0.2.0-dev.8
+    description: A Helm chart for CLP's (Compressed Log Processor) package deployment
+    digest: 2b1cd5e87393e1b776d18b9bd10da27fb330858ac00d65deceebeac0a12b11a8
+    home: https://github.com/y-scope/clp
+    icon: https://github.com/y-scope/clp/raw/main/docs/src/clp-logo.png
+    keywords:
+    - analytics
+    - compression
+    - log-management
+    - log-parser
+    - logging
+    - search
+    maintainers:
+    - email: dev@yscope.com
+      name: y-scope
+      url: https://yscope.com
+    name: clp
+    sources:
+    - https://github.com/y-scope/clp
+    type: application
+    urls:
+    - https://github.com/y-scope/clp/raw/gh-pages/clp-0.4.1-dev.34.tgz
+    version: 0.4.1-dev.34
+  - apiVersion: v2
+    appVersion: 0.13.1-dev
+    created: "2026-12-13T22:07:02.696901924Z"
     dependencies:
     - name: spider
       repository: https://github.com/y-scope/spider/raw/gh-pages
@@ -92,7 +121,7 @@ entries:
     version: 0.4.1-dev.33
   - apiVersion: v2
     appVersion: 0.13.1-dev
-    created: "2026-12-11T00:49:23.222403841Z"
+    created: "2026-12-13T22:07:02.694984886Z"
     dependencies:
     - name: spider
       repository: https://github.com/y-scope/spider/raw/gh-pages
@@ -121,7 +150,7 @@ entries:
     version: 0.4.1-dev.32
   - apiVersion: v2
     appVersion: 0.13.1-dev
-    created: "2026-12-11T00:49:23.220869883Z"
+    created: "2026-12-13T22:07:02.69297884Z"
     dependencies:
     - name: spider
       repository: https://github.com/y-scope/spider/raw/gh-pages
@@ -150,7 +179,7 @@ entries:
     version: 0.4.1-dev.31
   - apiVersion: v2
     appVersion: 0.13.1-dev
-    created: "2026-12-11T00:49:23.218649773Z"
+    created: "2026-12-13T22:07:02.68972806Z"
     dependencies:
     - name: spider
       repository: https://github.com/y-scope/spider/raw/gh-pages
@@ -179,7 +208,7 @@ entries:
     version: 0.4.1-dev.30
   - apiVersion: v2
     appVersion: 0.13.1-dev
-    created: "2026-12-11T00:49:23.215976204Z"
+    created: "2026-12-13T22:07:02.686383879Z"
     dependencies:
     - name: spider
       repository: https://github.com/y-scope/spider/raw/gh-pages
@@ -208,7 +237,7 @@ entries:
     version: 0.4.1-dev.29
   - apiVersion: v2
     appVersion: 0.13.1-dev
-    created: "2026-12-11T00:49:23.21439072Z"
+    created: "2026-12-13T22:07:02.684125004Z"
     dependencies:
     - name: spider
       repository: https://github.com/y-scope/spider/raw/gh-pages
@@ -237,7 +266,7 @@ entries:
     version: 0.4.1-dev.28
   - apiVersion: v2
     appVersion: 0.13.1-dev
-    created: "2026-12-11T00:49:23.212080153Z"
+    created: "2026-12-13T22:07:02.681408605Z"
     dependencies:
     - name: spider
       repository: https://github.com/y-scope/spider/raw/gh-pages
@@ -266,7 +295,7 @@ entries:
     version: 0.4.1-dev.27
   - apiVersion: v2
     appVersion: 0.13.1-dev
-    created: "2026-12-11T00:49:23.210633773Z"
+    created: "2026-12-13T22:07:02.679398824Z"
     dependencies:
     - condition: spider.enabled
       name: spider
@@ -296,7 +325,7 @@ entries:
     version: 0.4.1-dev.26
   - apiVersion: v2
     appVersion: 0.13.1-dev
-    created: "2026-12-11T00:49:23.208914813Z"
+    created: "2026-12-13T22:07:02.677103661Z"
     dependencies:
     - condition: spider.enabled
       name: spider
@@ -326,7 +355,7 @@ entries:
     version: 0.4.1-dev.25
   - apiVersion: v2
     appVersion: 0.13.1-dev
-    created: "2026-12-11T00:49:23.206703702Z"
+    created: "2026-12-13T22:07:02.673550997Z"
     dependencies:
     - condition: spider.enabled
       name: spider
@@ -356,7 +385,7 @@ entries:
     version: 0.4.1-dev.24
   - apiVersion: v2
     appVersion: 0.13.1-dev
-    created: "2026-12-11T00:49:23.204810908Z"
+    created: "2026-12-13T22:07:02.671223382Z"
     dependencies:
     - condition: spider.enabled
       name: spider
@@ -386,7 +415,7 @@ entries:
     version: 0.4.1-dev.23
   - apiVersion: v2
     appVersion: 0.13.1-dev
-    created: "2026-12-11T00:49:23.203075754Z"
+    created: "2026-12-13T22:07:02.668842467Z"
     dependencies:
     - condition: spider.enabled
       name: spider
@@ -416,7 +445,7 @@ entries:
     version: 0.4.1-dev.22
   - apiVersion: v2
     appVersion: 0.13.1-dev
-    created: "2026-12-11T00:49:23.201278199Z"
+    created: "2026-12-13T22:07:02.665622528Z"
     dependencies:
     - condition: spider.enabled
       name: spider
@@ -446,7 +475,7 @@ entries:
     version: 0.4.1-dev.21
   - apiVersion: v2
     appVersion: 0.13.1-dev
-    created: "2026-12-11T00:49:23.198636712Z"
+    created: "2026-12-13T22:07:02.663376299Z"
     dependencies:
     - condition: spider.enabled
       name: spider
@@ -476,7 +505,7 @@ entries:
     version: 0.4.1-dev.20
   - apiVersion: v2
     appVersion: 0.13.1-dev
-    created: "2026-12-11T00:49:23.195788647Z"
+    created: "2026-12-13T22:07:02.659342162Z"
     dependencies:
     - condition: spider.enabled
       name: spider
@@ -506,7 +535,7 @@ entries:
     version: 0.4.1-dev.19
   - apiVersion: v2
     appVersion: 0.13.1-dev
-    created: "2026-12-11T00:49:23.19331448Z"
+    created: "2026-12-13T22:07:02.655973489Z"
     dependencies:
     - condition: spider.enabled
       name: spider
@@ -536,7 +565,7 @@ entries:
     version: 0.4.1-dev.18
   - apiVersion: v2
     appVersion: 0.13.1-dev
-    created: "2026-12-11T00:49:23.191605245Z"
+    created: "2026-12-13T22:07:02.653650188Z"
     dependencies:
     - condition: spider.enabled
       name: spider
@@ -566,7 +595,7 @@ entries:
     version: 0.4.1-dev.17
   - apiVersion: v2
     appVersion: 0.13.1-dev
-    created: "2026-12-11T00:49:23.18995094Z"
+    created: "2026-12-13T22:07:02.651288282Z"
     dependencies:
     - condition: spider.enabled
       name: spider
@@ -596,7 +625,7 @@ entries:
     version: 0.4.1-dev.16
   - apiVersion: v2
     appVersion: 0.13.1-dev
-    created: "2026-12-11T00:49:23.188176639Z"
+    created: "2026-12-13T22:07:02.647996139Z"
     dependencies:
     - condition: spider.enabled
       name: spider
@@ -626,7 +655,7 @@ entries:
     version: 0.4.1-dev.15
   - apiVersion: v2
     appVersion: 0.13.1-dev
-    created: "2026-12-11T00:49:23.185530675Z"
+    created: "2026-12-13T22:07:02.645795043Z"
     dependencies:
     - condition: spider.enabled
       name: spider
@@ -656,7 +685,7 @@ entries:
     version: 0.4.1-dev.14
   - apiVersion: v2
     appVersion: 0.13.1-dev
-    created: "2026-12-11T00:49:23.183831074Z"
+    created: "2026-12-13T22:07:02.643564319Z"
     dependencies:
     - condition: spider.enabled
       name: spider
@@ -686,7 +715,7 @@ entries:
     version: 0.4.1-dev.13
   - apiVersion: v2
     appVersion: 0.13.1-dev
-    created: "2026-12-11T00:49:23.182003625Z"
+    created: "2026-12-13T22:07:02.640206816Z"
     dependencies:
     - condition: spider.enabled
       name: spider
@@ -716,7 +745,7 @@ entries:
     version: 0.4.1-dev.12
   - apiVersion: v2
     appVersion: 0.13.1-dev
-    created: "2026-12-11T00:49:23.179392267Z"
+    created: "2026-12-13T22:07:02.638045806Z"
     dependencies:
     - condition: spider.enabled
       name: spider
@@ -746,7 +775,7 @@ entries:
     version: 0.4.1-dev.11
   - apiVersion: v2
     appVersion: 0.13.1-dev
-    created: "2026-12-11T00:49:23.177823748Z"
+    created: "2026-12-13T22:07:02.635951713Z"
     dependencies:
     - condition: spider.enabled
       name: spider
@@ -776,7 +805,7 @@ entries:
     version: 0.4.1-dev.10
   - apiVersion: v2
     appVersion: 0.13.1-dev
-    created: "2026-12-11T00:49:23.235270883Z"
+    created: "2026-12-13T22:07:02.713481596Z"
     dependencies:
     - condition: spider.enabled
       name: spider
@@ -806,7 +835,7 @@ entries:
     version: 0.4.1-dev.9
   - apiVersion: v2
     appVersion: 0.13.1-dev
-    created: "2026-12-11T00:49:23.233623488Z"
+    created: "2026-12-13T22:07:02.711470045Z"
     dependencies:
     - condition: spider.enabled
       name: spider
@@ -836,7 +865,7 @@ entries:
     version: 0.4.1-dev.8
   - apiVersion: v2
     appVersion: 0.13.1-dev
-    created: "2026-12-11T00:49:23.231385823Z"
+    created: "2026-12-13T22:07:02.709265756Z"
     dependencies:
     - condition: spider.enabled
       name: spider
@@ -866,7 +895,7 @@ entries:
     version: 0.4.1-dev.7
   - apiVersion: v2
     appVersion: 0.13.1-dev
-    created: "2026-12-11T00:49:23.229692731Z"
+    created: "2026-12-13T22:07:02.706013589Z"
     dependencies:
     - condition: spider.enabled
       name: spider
@@ -896,7 +925,7 @@ entries:
     version: 0.4.1-dev.6
   - apiVersion: v2
     appVersion: 0.13.1-dev
-    created: "2026-12-11T00:49:23.228116591Z"
+    created: "2026-12-13T22:07:02.703987289Z"
     dependencies:
     - condition: spider.enabled
       name: spider
@@ -926,7 +955,7 @@ entries:
     version: 0.4.1-dev.5
   - apiVersion: v2
     appVersion: 0.13.1-dev
-    created: "2026-12-11T00:49:23.226530786Z"
+    created: "2026-12-13T22:07:02.701906425Z"
     dependencies:
     - condition: spider.enabled
       name: spider
@@ -956,7 +985,7 @@ entries:
     version: 0.4.1-dev.4
   - apiVersion: v2
     appVersion: 0.13.1-dev
-    created: "2026-12-11T00:49:23.217163925Z"
+    created: "2026-12-13T22:07:02.687843696Z"
     description: A Helm chart for CLP's (Compressed Log Processor) package deployment
     digest: c3305078227f7d40c9f165f775a7a5203481fec7075c9bb7c901eb7ac13734f5
     home: https://github.com/y-scope/clp
@@ -981,7 +1010,7 @@ entries:
     version: 0.4.1-dev.3
   - apiVersion: v2
     appVersion: 0.13.1-dev
-    created: "2026-12-11T00:49:23.196924672Z"
+    created: "2026-12-13T22:07:02.660931608Z"
     description: A Helm chart for CLP's (Compressed Log Processor) package deployment
     digest: c2035d050fa2ca249cb546dd2e3140eb2454595a9e8aac3207c72ff13493b040
     home: https://github.com/y-scope/clp
@@ -1006,7 +1035,7 @@ entries:
     version: 0.4.1-dev.2
   - apiVersion: v2
     appVersion: 0.13.1-dev
-    created: "2026-12-11T00:49:23.176141162Z"
+    created: "2026-12-13T22:07:02.632894738Z"
     description: A Helm chart for CLP's (Compressed Log Processor) package deployment
     digest: 031ca345965386110a76b3c498dee8120f386c03f91f83fd0e2d36c0b73691a2
     home: https://github.com/y-scope/clp
@@ -1031,7 +1060,7 @@ entries:
     version: 0.4.1-dev.1
   - apiVersion: v2
     appVersion: 0.13.1-dev
-    created: "2026-12-11T00:49:23.174977936Z"
+    created: "2026-12-13T22:07:02.6314732Z"
     description: A Helm chart for CLP's (Compressed Log Processor) package deployment
     digest: 7a608b681fcb7249a774480041c3b6f0fb2613c757feeb45fea29c60e91be975
     home: https://github.com/y-scope/clp
@@ -1056,7 +1085,7 @@ entries:
     version: 0.4.1-dev.0
   - apiVersion: v2
     appVersion: 0.13.0
-    created: "2026-12-11T00:49:23.173479114Z"
+    created: "2026-12-13T22:07:02.630073037Z"
     description: A Helm chart for CLP's (Compressed Log Processor) package deployment
     digest: a04fc72fa0266d2c6141d966456547b244f8ab2192b43af24b3bef414dc99ba8
     home: https://github.com/y-scope/clp
@@ -1081,7 +1110,7 @@ entries:
     version: 0.4.0
   - apiVersion: v2
     appVersion: 0.12.1-dev
-    created: "2026-12-11T00:49:23.163982749Z"
+    created: "2026-12-13T22:07:02.61665831Z"
     description: A Helm chart for CLP's (Compressed Log Processor) package deployment
     digest: 5240b2a38fa5449db2c76f9bb1a81e3c0d2aa735868a84dc6ba59477210844e2
     home: https://github.com/y-scope/clp
@@ -1106,7 +1135,7 @@ entries:
     version: 0.3.2-dev.19
   - apiVersion: v2
     appVersion: 0.12.1-dev
-    created: "2026-12-11T00:49:23.162835788Z"
+    created: "2026-12-13T22:07:02.615200128Z"
     description: A Helm chart for CLP's (Compressed Log Processor) package deployment
     digest: b05444f2e2d7b2dd1946b5191788026a939b5d19c85803efdfeeba0fa81de623
     home: https://github.com/y-scope/clp
@@ -1131,7 +1160,7 @@ entries:
     version: 0.3.2-dev.18
   - apiVersion: v2
     appVersion: 0.12.1-dev
-    created: "2026-12-11T00:49:23.161078982Z"
+    created: "2026-12-13T22:07:02.613736549Z"
     description: A Helm chart for CLP's (Compressed Log Processor) package deployment
     digest: 1cec3484178bfeccb42f0885d53febda731a1111c24264414938fe121fe24136
     home: https://github.com/y-scope/clp
@@ -1156,7 +1185,7 @@ entries:
     version: 0.3.2-dev.17
   - apiVersion: v2
     appVersion: 0.12.1-dev
-    created: "2026-12-11T00:49:23.159969766Z"
+    created: "2026-12-13T22:07:02.612239959Z"
     description: A Helm chart for CLP's (Compressed Log Processor) package deployment
     digest: 6e07a42165efb141218bdee38c3aee298740cfd05aa44f1005119adf3250ceaf
     home: https://github.com/y-scope/clp
@@ -1181,7 +1210,7 @@ entries:
     version: 0.3.2-dev.16
   - apiVersion: v2
     appVersion: 0.12.1-dev
-    created: "2026-12-11T00:49:23.158822605Z"
+    created: "2026-12-13T22:07:02.609766912Z"
     description: A Helm chart for CLP's (Compressed Log Processor) package deployment
     digest: 56c66b65fbdbca164f7bdad33aa36c577d8e51b1e7a43b5e857a6a22f961130a
     home: https://github.com/y-scope/clp
@@ -1206,7 +1235,7 @@ entries:
     version: 0.3.2-dev.15
   - apiVersion: v2
     appVersion: 0.12.1-dev
-    created: "2026-12-11T00:49:23.157681752Z"
+    created: "2026-12-13T22:07:02.608197714Z"
     description: A Helm chart for CLP's (Compressed Log Processor) package deployment
     digest: 5c70f662f3098f7e2e477501208561cafff837409e2e4f06b89ca46fe220956b
     home: https://github.com/y-scope/clp
@@ -1231,7 +1260,7 @@ entries:
     version: 0.3.2-dev.14
   - apiVersion: v2
     appVersion: 0.12.1-dev
-    created: "2026-12-11T00:49:23.156510245Z"
+    created: "2026-12-13T22:07:02.606790064Z"
     description: A Helm chart for CLP's (Compressed Log Processor) package deployment
     digest: 3f37b4214ea07e4caf4a59495d77326187baac806980fca941d77f9275bdc1f0
     home: https://github.com/y-scope/clp
@@ -1256,7 +1285,7 @@ entries:
     version: 0.3.2-dev.13
   - apiVersion: v2
     appVersion: 0.12.1-dev
-    created: "2026-12-11T00:49:23.15456216Z"
+    created: "2026-12-13T22:07:02.60547833Z"
     description: A Helm chart for CLP's (Compressed Log Processor) package deployment
     digest: 036683b1d7b92efd14f815281038d459b819f35b201edc532f493344c82ce709
     home: https://github.com/y-scope/clp
@@ -1281,7 +1310,7 @@ entries:
     version: 0.3.2-dev.12
   - apiVersion: v2
     appVersion: 0.12.1-dev
-    created: "2026-12-11T00:49:23.153506552Z"
+    created: "2026-12-13T22:07:02.604097954Z"
     description: A Helm chart for CLP's (Compressed Log Processor) package deployment
     digest: f2a6014309f03f7c11a556de83939c950669e500fbc1033503a2b5ef990d5435
     home: https://github.com/y-scope/clp
@@ -1306,7 +1335,7 @@ entries:
     version: 0.3.2-dev.11
   - apiVersion: v2
     appVersion: 0.12.1-dev
-    created: "2026-12-11T00:49:23.152429163Z"
+    created: "2026-12-13T22:07:02.601977829Z"
     description: A Helm chart for CLP's (Compressed Log Processor) package deployment
     digest: c1176abae66be531800c55106568014ea39f17641c040b5c09cabe2caac597d9
     home: https://github.com/y-scope/clp
@@ -1331,7 +1360,7 @@ entries:
     version: 0.3.2-dev.10
   - apiVersion: v2
     appVersion: 0.12.1-dev
-    created: "2026-12-11T00:49:23.172104264Z"
+    created: "2026-12-13T22:07:02.62857291Z"
     description: A Helm chart for CLP's (Compressed Log Processor) package deployment
     digest: 66ee5b54cfef7666a42aeda55257fb589ee1c1f2a443452bbbb9ccecbfc8a9c3
     home: https://github.com/y-scope/clp
@@ -1356,7 +1385,7 @@ entries:
     version: 0.3.2-dev.9
   - apiVersion: v2
     appVersion: 0.12.1-dev
-    created: "2026-12-11T00:49:23.171110107Z"
+    created: "2026-12-13T22:07:02.627220864Z"
     description: A Helm chart for CLP's (Compressed Log Processor) package deployment
     digest: df3269b8a6e15172bfd5c4874342cfef1c4e3111f1adc19d00b166cf93bbbf99
     home: https://github.com/y-scope/clp
@@ -1381,7 +1410,7 @@ entries:
     version: 0.3.2-dev.8
   - apiVersion: v2
     appVersion: 0.12.1-dev
-    created: "2026-12-11T00:49:23.170081339Z"
+    created: "2026-12-13T22:07:02.62489434Z"
     description: A Helm chart for CLP's (Compressed Log Processor) package deployment
     digest: ecaaf9df1cc141b4a961f5d7401bbed8afcafd7be9cec458cbb0ad5c23702bc5
     home: https://github.com/y-scope/clp
@@ -1406,7 +1435,7 @@ entries:
     version: 0.3.2-dev.7
   - apiVersion: v2
     appVersion: 0.12.1-dev
-    created: "2026-12-11T00:49:23.169140399Z"
+    created: "2026-12-13T22:07:02.623766684Z"
     description: A Helm chart for CLP's (Compressed Log Processor) package deployment
     digest: fc2457747052b9852b83d4f819402caeaa0313d09a7f48367d04ba793d06f403
     home: https://github.com/y-scope/clp
@@ -1431,7 +1460,7 @@ entries:
     version: 0.3.2-dev.6
   - apiVersion: v2
     appVersion: 0.12.1-dev
-    created: "2026-12-11T00:49:23.167963444Z"
+    created: "2026-12-13T22:07:02.622599881Z"
     description: A Helm chart for CLP's (Compressed Log Processor) package deployment
     digest: 38d54dff9d8a3981d33a480879f7f37ef388641c95e3437fa8dfa1ab3ee12334
     home: https://github.com/y-scope/clp
@@ -1456,7 +1485,7 @@ entries:
     version: 0.3.2-dev.5
   - apiVersion: v2
     appVersion: 0.12.1-dev
-    created: "2026-12-11T00:49:23.166600025Z"
+    created: "2026-12-13T22:07:02.621429137Z"
     description: A Helm chart for CLP's (Compressed Log Processor) package deployment
     digest: 1831f67b5224d47e7e5429542d0a6ea1a929bc4297ae71df578c33a80e810842
     home: https://github.com/y-scope/clp
@@ -1481,7 +1510,7 @@ entries:
     version: 0.3.2-dev.4
   - apiVersion: v2
     appVersion: 0.12.1-dev
-    created: "2026-12-11T00:49:23.165747786Z"
+    created: "2026-12-13T22:07:02.620212899Z"
     description: A Helm chart for CLP's (Compressed Log Processor) package deployment
     digest: f97836ec27eba0da4d9535cfe6e21461fcd949dc13350489ed5121f3f73af62a
     home: https://github.com/y-scope/clp
@@ -1506,7 +1535,7 @@ entries:
     version: 0.3.2-dev.3
   - apiVersion: v2
     appVersion: 0.12.1-dev
-    created: "2026-12-11T00:49:23.164875137Z"
+    created: "2026-12-13T22:07:02.618539967Z"
     description: A Helm chart for CLP's (Compressed Log Processor) package deployment
     digest: c2871817543b0bf5ac8e8928b2f8c36ed743dc7d579dc0600b4c6f5c7d3c0fc7
     home: https://github.com/y-scope/clp
@@ -1531,7 +1560,7 @@ entries:
     version: 0.3.2-dev.2
   - apiVersion: v2
     appVersion: 0.12.1-dev
-    created: "2026-12-11T00:49:23.151373145Z"
+    created: "2026-12-13T22:07:02.600180449Z"
     description: A Helm chart for CLP's (Compressed Log Processor) package deployment
     digest: 890391ca8604da1dc6646af18fcef961da32aa1c11f2dcda000a1e664d08a2fb
     home: https://github.com/y-scope/clp
@@ -1556,7 +1585,7 @@ entries:
     version: 0.3.2-dev.1
   - apiVersion: v2
     appVersion: 0.12.1-dev
-    created: "2026-12-11T00:49:23.150475038Z"
+    created: "2026-12-13T22:07:02.599021098Z"
     description: A Helm chart for CLP's (Compressed Log Processor) package deployment
     digest: 1aa47148dfe48bfa78d1753a7283c5dc381addbde213516eaec7924e25b3b744
     home: https://github.com/y-scope/clp
@@ -1581,7 +1610,7 @@ entries:
     version: 0.3.2-dev.0
   - apiVersion: v2
     appVersion: 0.12.0
-    created: "2026-12-11T00:49:23.148830242Z"
+    created: "2026-12-13T22:07:02.597866272Z"
     description: A Helm chart for CLP's (Compressed Log Processor) package deployment
     digest: 5c13326bb9710ff1c000caf4b8427853546927b8302e786d3e21dd3d7c2072ec
     home: https://github.com/y-scope/clp
@@ -1606,7 +1635,7 @@ entries:
     version: 0.3.1
   - apiVersion: v2
     appVersion: 0.11.1-dev
-    created: "2026-12-11T00:49:23.148002018Z"
+    created: "2026-12-13T22:07:02.596756708Z"
     description: A Helm chart for CLP's (Compressed Log Processor) package deployment
     digest: 33015ce916e96df9dee01d668b6b2f64c679848b54f424d53b03d83cdc30b43d
     home: https://github.com/y-scope/clp
@@ -1631,7 +1660,7 @@ entries:
     version: 0.3.1-dev.1
   - apiVersion: v2
     appVersion: 0.11.1-dev
-    created: "2026-12-11T00:49:23.147123Z"
+    created: "2026-12-13T22:07:02.595601135Z"
     description: A Helm chart for CLP's (Compressed Log Processor) package deployment
     digest: b4137fe804afe8ea00adf51470ac2bc2648b5ba39a0b4bd90c958541c8da74de
     home: https://github.com/y-scope/clp
@@ -1656,7 +1685,7 @@ entries:
     version: 0.3.1-dev.0
   - apiVersion: v2
     appVersion: 0.11.0
-    created: "2026-12-11T00:49:23.146286473Z"
+    created: "2026-12-13T22:07:02.593416315Z"
     description: A Helm chart for CLP's (Compressed Log Processor) package deployment
     digest: e9fb825295f679355edf4113d7a820e277e4d8e7716739571f8fa6695b5d713e
     home: https://github.com/y-scope/clp
@@ -1681,7 +1710,7 @@ entries:
     version: 0.3.0
   - apiVersion: v2
     appVersion: 0.10.1-dev
-    created: "2026-12-11T00:49:23.14540372Z"
+    created: "2026-12-13T22:07:02.592261224Z"
     description: A Helm chart for CLP's (Compressed Log Processor) package deployment
     digest: ce831e9b06e77733eb1e01af210b9126bde90568e9cc8793ce8242718713b804
     home: https://github.com/y-scope/clp
@@ -1706,7 +1735,7 @@ entries:
     version: 0.2.1-dev.6
   - apiVersion: v2
     appVersion: 0.10.1-dev
-    created: "2026-12-11T00:49:23.144503159Z"
+    created: "2026-12-13T22:07:02.590935678Z"
     description: A Helm chart for CLP's (Compressed Log Processor) package deployment
     digest: 22dc56aa6d093a30c1628d309dffcaaa7257514bb7e9ef3ca9b9ad176a0eede1
     home: https://github.com/y-scope/clp
@@ -1731,7 +1760,7 @@ entries:
     version: 0.2.1-dev.5
   - apiVersion: v2
     appVersion: 0.10.1-dev
-    created: "2026-12-11T00:49:23.14303379Z"
+    created: "2026-12-13T22:07:02.589729898Z"
     description: A Helm chart for CLP's (Compressed Log Processor) package deployment
     digest: 66ac16be5697b1e3742df18ded8eb7e56610c6a2088e3e8ffd97a6866dc49060
     home: https://github.com/y-scope/clp
@@ -1756,7 +1785,7 @@ entries:
     version: 0.2.1-dev.4
   - apiVersion: v2
     appVersion: 0.10.1-dev
-    created: "2026-12-11T00:49:23.142087208Z"
+    created: "2026-12-13T22:07:02.588566205Z"
     description: A Helm chart for CLP's (Compressed Log Processor) package deployment
     digest: ac3d7c1b0ca3aa8a850bed78c665f5ea5c2186e11229b5f0903c6d2560c093f3
     home: https://github.com/y-scope/clp
@@ -1781,7 +1810,7 @@ entries:
     version: 0.2.1-dev.3
   - apiVersion: v2
     appVersion: 0.10.1-dev
-    created: "2026-12-11T00:49:23.141215791Z"
+    created: "2026-12-13T22:07:02.586947524Z"
     description: A Helm chart for CLP's (Compressed Log Processor) package deployment
     digest: fb0581f6d684d4d50ecbb7f5cfbc655ad28bbd8f3ff7be0faf5e8e26b8e4cfdc
     home: https://github.com/y-scope/clp
@@ -1806,7 +1835,7 @@ entries:
     version: 0.2.1-dev.2
   - apiVersion: v2
     appVersion: 0.10.1-dev
-    created: "2026-12-11T00:49:23.140408828Z"
+    created: "2026-12-13T22:07:02.585166492Z"
     description: A Helm chart for CLP's (Compressed Log Processor) package deployment
     digest: a4bed24658591620ce3261adfcffa267e22f12ab07af3bdc7d4ae880ae0bdf8c
     home: https://github.com/y-scope/clp
@@ -1831,7 +1860,7 @@ entries:
     version: 0.2.1-dev.1
   - apiVersion: v2
     appVersion: 0.10.1-dev
-    created: "2026-12-11T00:49:23.139507216Z"
+    created: "2026-12-13T22:07:02.584055145Z"
     description: A Helm chart for CLP's (Compressed Log Processor) package deployment
     digest: ea6191a04cc82f98d2798eb2d6f48168749487e5ea068c26a475a08563fec678
     home: https://github.com/y-scope/clp
@@ -1856,7 +1885,7 @@ entries:
     version: 0.2.1-dev.0
   - apiVersion: v2
     appVersion: 0.10.0
-    created: "2026-12-11T00:49:23.138711129Z"
+    created: "2026-12-13T22:07:02.583062284Z"
     description: A Helm chart for CLP's (Compressed Log Processor) package deployment
     digest: d5c24f9974c12804ad1f8061c4266b0929356a261e9df4980f69feb56908e6f1
     home: https://github.com/y-scope/clp
@@ -1881,7 +1910,7 @@ entries:
     version: 0.2.0
   - apiVersion: v2
     appVersion: 0.9.1-dev
-    created: "2026-12-11T00:49:23.137541129Z"
+    created: "2026-12-13T22:07:02.582020748Z"
     description: A Helm chart for CLP's (Compressed Log Processor) package deployment
     digest: 26f00cf6571df94235335aad4f27a0b5ac38a60b15f6f2bca050c40707acd4e5
     home: https://github.com/y-scope/clp
@@ -1906,7 +1935,7 @@ entries:
     version: 0.2.0-dev.2
   - apiVersion: v2
     appVersion: 0.9.1-dev
-    created: "2026-12-11T00:49:23.136036423Z"
+    created: "2026-12-13T22:07:02.580949384Z"
     description: A Helm chart for CLP's (Compressed Log Processor) package deployment
     digest: 1e3196d25017a18d99e992c78b5a21942bb5d821a29682d069aab67d70c206b1
     home: https://github.com/y-scope/clp
@@ -1931,7 +1960,7 @@ entries:
     version: 0.2.0-dev.1
   - apiVersion: v2
     appVersion: 0.9.1-dev
-    created: "2026-12-11T00:49:23.13517458Z"
+    created: "2026-12-13T22:07:02.579737834Z"
     description: A Helm chart for CLP's (Compressed Log Processor) package deployment
     digest: 9b5cc9369bde5a9a641aa4d1ae76598ce3c1cf8adbd40356d10f0c4b1af074fc
     home: https://github.com/y-scope/clp
@@ -1956,7 +1985,7 @@ entries:
     version: 0.2.0-dev.0
   - apiVersion: v2
     appVersion: 0.9.1-dev
-    created: "2026-12-11T00:49:23.134292567Z"
+    created: "2026-12-13T22:07:02.577420725Z"
     description: A Helm chart for CLP's (Compressed Log Processor) package deployment
     digest: d44bb298d9c4d317244742e39dc4c31d9bc8f974ad7929f45f08cd497d20bc0b
     home: https://github.com/y-scope/clp
@@ -1981,7 +2010,7 @@ entries:
     version: 0.1.4-dev.4
   - apiVersion: v2
     appVersion: 0.9.1-dev
-    created: "2026-12-11T00:49:23.133292952Z"
+    created: "2026-12-13T22:07:02.576022887Z"
     description: A Helm chart for CLP's (Compressed Log Processor) package deployment
     digest: c6e940d4094babbdda3c804c9e0da0764d19332292bfa9d63c9cf5770d6e80ce
     home: https://github.com/y-scope/clp
@@ -2006,7 +2035,7 @@ entries:
     version: 0.1.4-dev.3
   - apiVersion: v2
     appVersion: 0.9.1-dev
-    created: "2026-12-11T00:49:23.132293396Z"
+    created: "2026-12-13T22:07:02.574820296Z"
     description: A Helm chart for CLP's (Compressed Log Processor) package deployment
     digest: 76869eed6bf5b4575d5406f58ddf8053b92915ed34b4cbaa4d179987527fd7e1
     home: https://github.com/y-scope/clp
@@ -2031,7 +2060,7 @@ entries:
     version: 0.1.4-dev.2
   - apiVersion: v2
     appVersion: 0.9.1-dev
-    created: "2026-12-11T00:49:23.130996756Z"
+    created: "2026-12-13T22:07:02.573672973Z"
     description: A Helm chart for CLP's (Compressed Log Processor) package deployment
     digest: fcc91daa040c71f46b39d076bc79aae247edc9970f9b6c1709ef8cdcfaaaa791
     home: https://github.com/y-scope/clp
@@ -2056,7 +2085,7 @@ entries:
     version: 0.1.4-dev.1
   - apiVersion: v2
     appVersion: 0.9.0
-    created: "2026-12-11T00:49:23.129301691Z"
+    created: "2026-12-13T22:07:02.572478554Z"
     description: A Helm chart for CLP's (Compressed Log Processor) package deployment
     digest: 899f966347d9bb897ef5af9366621f428b4c3d9f3245d8ffd12ccf732e091f36
     home: https://github.com/y-scope/clp
@@ -2081,7 +2110,7 @@ entries:
     version: 0.1.3
   - apiVersion: v2
     appVersion: 0.8.1-dev
-    created: "2026-12-11T00:49:23.128164294Z"
+    created: "2026-12-13T22:07:02.571216805Z"
     description: A Helm chart for CLP's (Compressed Log Processor) package deployment
     digest: 3a55143293ba3f8723f0a346fe9929e8d525c04182d172206b5ff5a06e174c3b
     home: https://github.com/y-scope/clp
@@ -2104,4 +2133,4 @@ entries:
     urls:
     - https://github.com/y-scope/clp/raw/gh-pages/clp-0.1.3-dev.2.tgz
     version: 0.1.3-dev.2
-generated: "2026-12-11T00:49:23.126890927Z"
+generated: "2026-12-13T22:07:02.569596648Z"
