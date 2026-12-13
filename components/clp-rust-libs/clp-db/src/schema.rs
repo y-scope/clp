@@ -136,7 +136,6 @@ pub fn create_query_jobs_table_statement(
             `status` INT NOT NULL DEFAULT '{pending}',
             `status_msg` TEXT NULL DEFAULT NULL,
             `creation_time` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
-            `num_tasks` INT NOT NULL DEFAULT '0',
             `start_time` DATETIME(3) NULL DEFAULT NULL,
             `duration` FLOAT NULL DEFAULT NULL,
             `job_config` MEDIUMBLOB NOT NULL,
