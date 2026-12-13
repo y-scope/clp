@@ -8,10 +8,10 @@ use std::path::PathBuf;
 use non_empty_string::NonEmptyString;
 use serde::Deserialize;
 
+use crate::archive::ArchiveUuid;
 use crate::clp_config::AwsAuthentication;
 use crate::clp_config::S3Config;
 use crate::dataset::DatasetName;
-use crate::types::ArchiveUuid;
 use crate::types::non_empty_string::ExpectedNonEmpty;
 
 /// Mirror of `clp_py_utils.clp_config.CLP_METADATA_TABLE_PREFIX`. Must be kept in sync.
@@ -696,6 +696,7 @@ pub struct QueryCoordinator {
     pub query_task_max_retry: u32,
     pub result_polling_interval_millisecs: NonZeroU64,
     pub termination_timeout_secs: NonZeroU64,
+    pub top_n_initial_batch_size: NonZeroUsize,
 }
 
 impl Default for QueryCoordinator {
@@ -713,6 +714,8 @@ impl Default for QueryCoordinator {
                 .expect("default result polling interval should not be zero"),
             termination_timeout_secs: NonZeroU64::new(30)
                 .expect("default termination timeout should not be zero"),
+            top_n_initial_batch_size: NonZeroUsize::new(4)
+                .expect("default top-N initial batch size should not be zero"),
         }
     }
 }
@@ -962,9 +965,9 @@ mod tests {
     fn dataset_archive_object_key_joins_prefix_dataset_and_id() {
         use non_empty_string::NonEmptyString;
 
+        use crate::archive::ArchiveUuid;
         use crate::clp_config::AwsAuthentication;
         use crate::clp_config::S3Config;
-        use crate::types::ArchiveUuid;
         use crate::types::non_empty_string::ExpectedNonEmpty;
 
         const ARCHIVE_UUID: &str = "018e90e5-8b2a-4a61-a2fc-cac799936caf";

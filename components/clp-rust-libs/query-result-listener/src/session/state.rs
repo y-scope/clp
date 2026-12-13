@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::sync::OnceLock;
 
-use clp_rust_utils::types::ArchiveUuid;
+use clp_rust_utils::archive::ArchiveUuid;
 use dashmap::DashMap;
 use spider_core::task::TaskIndex;
 use tokio::sync::mpsc;
