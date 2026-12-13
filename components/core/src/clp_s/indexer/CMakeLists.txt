@@ -129,7 +129,6 @@ set(
         ../ZstdDecompressor.hpp
         CommandLineArguments.cpp
         CommandLineArguments.hpp
-        DatasetIdentifier.hpp
         indexer.cpp
         IndexManager.cpp
         IndexManager.hpp

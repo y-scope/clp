@@ -3,14 +3,14 @@
 
 #include <cstdint>
 
-#include <clp_s/indexer/DatasetIdentifier.hpp>
-
 #include "../../clp/MySQLDB.hpp"
 #include "../../clp/MySQLPreparedStatement.hpp"
 #include "../SchemaTree.hpp"
 #include "../TraceableException.hpp"
 
 namespace clp_s::indexer {
+using DatasetId = uint16_t;
+
 /**
  * Class representing a MySQL storage for column metadata (column names and types)
  */
@@ -51,13 +51,10 @@ public:
     void open();
 
     /**
-     * Creates the table if it is required and prepares the insert statement
-     * @param dataset
-     * @param should_create_table
-     * @throw OperationFailed with `ErrorCodeBadParam` if `should_create_table` is true and
-     * `dataset` is an ID.
+     * Prepares the insert statement
+     * @param dataset_id
      */
-    auto init(DatasetIdentifier const& dataset, bool should_create_table) -> void;
+    auto init(DatasetId dataset_id) -> void;
 
     /**
      * Closes the database connection

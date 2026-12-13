@@ -1,13 +1,8 @@
 #include "MySQLIndexStorage.hpp"
 
-#include <string>
-#include <variant>
-
 #include <fmt/base.h>
 #include <fmt/format.h>
 #include <spdlog/spdlog.h>
-
-#include <clp_s/indexer/DatasetIdentifier.hpp>
 
 #include "../../clp/database_utils.hpp"
 #include "../../clp/type_utils.hpp"
@@ -16,6 +11,7 @@ enum class TableMetadataFieldIndexes : uint16_t {
     Name = 0,
     Type,
     DatasetId,
+    Length,
 };
 
 namespace clp_s::indexer {
@@ -28,45 +24,24 @@ void MySQLIndexStorage::open() {
     m_is_open = true;
 }
 
-auto MySQLIndexStorage::init(DatasetIdentifier const& dataset, bool should_create_table) -> void {
+auto MySQLIndexStorage::init(DatasetId dataset_id) -> void {
     if (false == m_is_open) {
         throw OperationFailed(ErrorCodeNotReady, __FILENAME__, __LINE__);
     }
 
-    auto const* const dataset_id{std::get_if<DatasetId>(&dataset)};
-    std::string table_name;
-    if (nullptr == dataset_id) {
-        table_name = fmt::format(
-                "{}{}_{}",
-                m_table_prefix,
-                std::get<std::string>(dataset),
-                cColumnMetadataTableSuffix
-        );
-    } else {
-        if (should_create_table) {
-            throw OperationFailed(ErrorCodeBadParam, __FILENAME__, __LINE__);
-        }
-        table_name = fmt::format("{}{}", m_table_prefix, cColumnMetadataTableSuffix);
-    }
-    if (should_create_table) {
-        m_db.execute_query(
-                fmt::format(
-                        "CREATE TABLE IF NOT EXISTS {} ("
-                        "name VARCHAR(512) NOT NULL, "
-                        "type TINYINT NOT NULL,"
-                        "PRIMARY KEY (name, type)"
-                        ")",
-                        table_name
-                )
-        );
-    }
+    auto const table_name{fmt::format("{}{}", m_table_prefix, cColumnMetadataTableSuffix)};
 
     m_insert_field_statement.reset();
 
-    std::vector<std::string> table_metadata_field_names{"name", "type"};
-    if (nullptr != dataset_id) {
-        table_metadata_field_names.emplace_back("dataset_id");
-    }
+    std::vector<std::string> table_metadata_field_names(
+            clp::enum_to_underlying_type(TableMetadataFieldIndexes::Length)
+    );
+    table_metadata_field_names[clp::enum_to_underlying_type(TableMetadataFieldIndexes::Name)]
+            = "name";
+    table_metadata_field_names[clp::enum_to_underlying_type(TableMetadataFieldIndexes::Type)]
+            = "type";
+    table_metadata_field_names[clp::enum_to_underlying_type(TableMetadataFieldIndexes::DatasetId)]
+            = "dataset_id";
     fmt::memory_buffer statement_buffer;
     auto statement_buffer_ix = std::back_inserter(statement_buffer);
 
@@ -81,13 +56,11 @@ auto MySQLIndexStorage::init(DatasetIdentifier const& dataset, bool should_creat
     m_insert_field_statement = std::make_unique<clp::MySQLPreparedStatement>(
             m_db.prepare_statement(statement_buffer.data(), statement_buffer.size())
     );
-    if (nullptr != dataset_id) {
-        m_dataset_id = *dataset_id;
-        m_insert_field_statement->get_statement_bindings().bind_uint64(
-                clp::enum_to_underlying_type(TableMetadataFieldIndexes::DatasetId),
-                m_dataset_id
-        );
-    }
+    m_dataset_id = dataset_id;
+    m_insert_field_statement->get_statement_bindings().bind_uint64(
+            clp::enum_to_underlying_type(TableMetadataFieldIndexes::DatasetId),
+            m_dataset_id
+    );
 
     m_is_init = true;
 }
