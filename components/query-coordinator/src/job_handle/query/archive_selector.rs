@@ -2,20 +2,21 @@
 
 use std::cmp::Reverse;
 use std::collections::HashMap;
+use std::collections::HashSet;
+use std::num::NonZeroU64;
+use std::num::NonZeroUsize;
 
 use clp_db::ArchiveLookup;
 use clp_db::DatasetLocking;
 use clp_rust_utils::dataset::DatasetId;
 use clp_rust_utils::dataset::DatasetName;
+use clp_rust_utils::dataset::NonEmptyDatasetNames;
 use clp_rust_utils::job_config::SearchQuery;
 use clp_rust_utils::task_io::query::SelectedArchive;
+use spider_core::task::TimeoutPolicy;
 
 use crate::Error;
 use crate::job_handle::ArchiveSelectionOptions;
-use crate::job_handle::archive::NonEmptyDatasetNameSet;
-use crate::job_handle::archive::SEARCH_TIMEOUT_RATES;
-use crate::job_handle::archive::retention_cutoff_millisecs;
-use crate::job_handle::archive::task_timeout_policy;
 
 /// Selects the archives a query job should search from the shared metadata tables, and derives each
 /// one's task timeout policy.
@@ -114,6 +115,91 @@ impl<'context_lifetime, ClpDbType: DatasetLocking + ArchiveLookup>
     }
 }
 
+const SEARCH_TIMEOUT_RATES: ArchiveTaskTimeoutRates = ArchiveTaskTimeoutRates {
+    soft_millisecs_per_mib: 10,
+    hard_millisecs_per_mib: 2000,
+};
+
+/// Timeout rates in milliseconds per MiB of uncompressed archive data.
+struct ArchiveTaskTimeoutRates {
+    soft_millisecs_per_mib: u64,
+    hard_millisecs_per_mib: u64,
+}
+
+/// A non-empty list of distinct dataset names, in the order they were requested.
+///
+/// # Type Parameters
+///
+/// * `'dataset_lifetime` - The lifetime of the borrowed dataset names.
+#[derive(Debug)]
+struct NonEmptyDatasetNameSet<'dataset_lifetime> {
+    names: Vec<&'dataset_lifetime DatasetName>,
+}
+
+impl<'dataset_lifetime> NonEmptyDatasetNameSet<'dataset_lifetime> {
+    /// Factory function.
+    ///
+    /// Deduplicates the datasets requested by a query job and validates their number.
+    ///
+    /// # Returns
+    ///
+    /// The distinct requested datasets on success.
+    ///
+    /// # Errors
+    ///
+    /// ## Returned directly
+    ///
+    /// * [`Error::InvalidJobConfig`] if the number of distinct datasets exceeds
+    ///   `max_datasets_per_query`.
+    fn deduplicate_and_validate(
+        requested_datasets: &'dataset_lifetime NonEmptyDatasetNames,
+        max_datasets_per_query: Option<NonZeroUsize>,
+    ) -> Result<Self, Error> {
+        let datasets = Self::from(requested_datasets);
+
+        if let Some(max_datasets_per_query) = max_datasets_per_query
+            && datasets.len() > max_datasets_per_query.get()
+        {
+            return Err(Error::InvalidJobConfig(format!(
+                "the number of requested datasets ({}) exceeds `max_datasets_per_query` \
+                 ({max_datasets_per_query})",
+                datasets.len()
+            )));
+        }
+
+        Ok(datasets)
+    }
+
+    /// # Returns
+    ///
+    /// An iterator over the distinct dataset names, in the order they were requested.
+    fn iter(&self) -> impl Iterator<Item = &'dataset_lifetime DatasetName> + '_ {
+        self.names.iter().copied()
+    }
+
+    /// # Returns
+    ///
+    /// The number of distinct dataset names.
+    const fn len(&self) -> usize {
+        self.names.len()
+    }
+}
+
+impl<'dataset_lifetime> From<&'dataset_lifetime NonEmptyDatasetNames>
+    for NonEmptyDatasetNameSet<'dataset_lifetime>
+{
+    fn from(names: &'dataset_lifetime NonEmptyDatasetNames) -> Self {
+        let mut seen_names = HashSet::new();
+        Self {
+            names: names
+                .as_slice()
+                .iter()
+                .filter(|name| seen_names.insert(*name))
+                .collect(),
+        }
+    }
+}
+
 /// Pairs each requested dataset with its ID.
 ///
 /// # Returns
@@ -157,10 +243,59 @@ fn resolve_dataset_ids(
     Ok(resolved_datasets)
 }
 
+/// Computes the retention cutoff relative to the job's creation time.
+///
+/// # Returns
+///
+/// The inclusive lower bound on archive end timestamps in Unix epoch milliseconds.
+const fn retention_cutoff_millisecs(
+    job_creation_timestamp_millisecs: i64,
+    archive_retention_period_millisecs: NonZeroU64,
+) -> i64 {
+    job_creation_timestamp_millisecs
+        .saturating_sub_unsigned(archive_retention_period_millisecs.get())
+}
+
+/// Derives a task's timeout policy from the size of the archive it processes.
+///
+/// The soft timeout is an aggressive estimate of the task's execution time, whereas the hard
+/// timeout is a conservative deadline that assumes the entire archive is extracted.
+///
+/// # Returns
+///
+/// The task's timeout policy.
+fn task_timeout_policy(
+    archive_uncompressed_size: u64,
+    rates: &ArchiveTaskTimeoutRates,
+) -> TimeoutPolicy {
+    const BYTES_PER_MIB: u64 = 1024 * 1024;
+    const MIN_SOFT_TIMEOUT_MILLISECS: u64 = 1000;
+    const MIN_HARD_TIMEOUT_MILLISECS: u64 = 10_000;
+
+    /// The maximum timeout accepted by Spider, in milliseconds (24 hours).
+    const MAX_TIMEOUT_MILLISECS: u64 = 1000 * 60 * 60 * 24;
+
+    const _: () = assert!(MIN_SOFT_TIMEOUT_MILLISECS < MIN_HARD_TIMEOUT_MILLISECS);
+    const _: () = assert!(MIN_HARD_TIMEOUT_MILLISECS <= MAX_TIMEOUT_MILLISECS);
+
+    let hard_timeout_ms = (archive_uncompressed_size.saturating_mul(rates.hard_millisecs_per_mib)
+        / BYTES_PER_MIB)
+        .clamp(MIN_HARD_TIMEOUT_MILLISECS, MAX_TIMEOUT_MILLISECS);
+    let soft_timeout_ms = (archive_uncompressed_size.saturating_mul(rates.soft_millisecs_per_mib)
+        / BYTES_PER_MIB)
+        .clamp(MIN_SOFT_TIMEOUT_MILLISECS, hard_timeout_ms - 1);
+
+    TimeoutPolicy {
+        soft_timeout_ms,
+        hard_timeout_ms,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
     use std::num::NonZeroU64;
+    use std::num::NonZeroUsize;
 
     use async_trait::async_trait;
     use clp_db::ArchiveToQuery;
@@ -173,13 +308,16 @@ mod tests {
     use clp_rust_utils::task_io::query::SelectedArchive;
     use clp_rust_utils::types::non_empty_string::ExpectedNonEmpty;
     use non_empty_string::NonEmptyString;
+    use spider_core::task::TimeoutPolicy;
 
     use super::ArchiveSelector;
+    use super::NonEmptyDatasetNameSet;
+    use super::SEARCH_TIMEOUT_RATES;
     use super::resolve_dataset_ids;
+    use super::retention_cutoff_millisecs;
+    use super::task_timeout_policy;
     use crate::Error;
     use crate::job_handle::ArchiveSelectionOptions;
-    use crate::job_handle::archive::SEARCH_TIMEOUT_RATES;
-    use crate::job_handle::archive::task_timeout_policy;
 
     /// A CLP database handle with canned datasets and archives that records its archive lookups.
     #[derive(Default)]
@@ -400,5 +538,92 @@ mod tests {
             }
         }
         Ok(())
+    }
+    #[test]
+    fn duplicate_requested_datasets_count_once_toward_max_datasets_per_query() -> anyhow::Result<()>
+    {
+        let max_datasets_per_query = NonZeroUsize::new(1);
+        let default_dataset = DatasetName::default();
+        let duplicates =
+            NonEmptyDatasetNames::try_from(vec![default_dataset.clone(), default_dataset.clone()])?;
+        assert_eq!(
+            NonEmptyDatasetNameSet::deduplicate_and_validate(&duplicates, max_datasets_per_query)
+                .expect("duplicate datasets should count once")
+                .iter()
+                .collect::<Vec<_>>(),
+            [&default_dataset]
+        );
+        let other_dataset: DatasetName = "other".parse()?;
+        let distinct = NonEmptyDatasetNames::try_from(vec![default_dataset, other_dataset])?;
+        let error =
+            NonEmptyDatasetNameSet::deduplicate_and_validate(&distinct, max_datasets_per_query)
+                .expect_err("two distinct datasets should exceed the limit");
+        assert!(
+            matches!(
+                &error,
+                Error::InvalidJobConfig(message)
+                    if message == "the number of requested datasets (2) exceeds \
+                                   `max_datasets_per_query` (1)"
+            ),
+            "unexpected error: {error:?}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn deduplicated_requested_datasets_keep_their_request_order() -> anyhow::Result<()> {
+        let [c, a, d, b]: [DatasetName; 4] =
+            ["c".parse()?, "a".parse()?, "d".parse()?, "b".parse()?];
+        let requested = NonEmptyDatasetNames::try_from(vec![
+            c.clone(),
+            a.clone(),
+            c.clone(),
+            d.clone(),
+            b.clone(),
+            a.clone(),
+        ])?;
+        assert_eq!(
+            NonEmptyDatasetNameSet::deduplicate_and_validate(&requested, None)
+                .expect("no limit should accept every dataset")
+                .iter()
+                .collect::<Vec<_>>(),
+            [&c, &a, &d, &b]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn retention_cutoff_is_relative_to_job_creation() {
+        assert_eq!(
+            retention_cutoff_millisecs(
+                1500,
+                NonZeroU64::new(1000).expect("1000 is a positive retention period")
+            ),
+            500
+        );
+        assert_eq!(
+            retention_cutoff_millisecs(i64::MIN, NonZeroU64::MIN),
+            i64::MIN
+        );
+    }
+
+    #[test]
+    fn search_task_timeouts_scale_with_archive_size_and_respect_limits() {
+        const MIB: u64 = 1024 * 1024;
+
+        for (archive_size, expected_soft_timeout_ms, expected_hard_timeout_ms) in [
+            (1, 1_000, 10_000),
+            (1024 * MIB + MIB / 2, 10_245, 2_049_000),
+            (u64::MAX, 86_399_999, 86_400_000),
+        ] {
+            assert_eq!(
+                task_timeout_policy(archive_size, &SEARCH_TIMEOUT_RATES),
+                TimeoutPolicy {
+                    soft_timeout_ms: expected_soft_timeout_ms,
+                    hard_timeout_ms: expected_hard_timeout_ms,
+                },
+                "timeout policy for {archive_size} bytes"
+            );
+        }
     }
 }
