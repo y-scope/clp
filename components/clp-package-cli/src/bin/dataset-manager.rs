@@ -71,12 +71,14 @@ enum Command {
     },
 }
 
-/// The part of the package config that configures the CLP database's access.
+/// Mirror of `clp_py_utils.clp_config.ClpConfig`, limited to the CLP database's access. Must be
+/// kept in sync.
 ///
 /// # NOTE
 ///
 /// * This type is partially defined: unused fields are omitted and discarded through
 ///   deserialization.
+/// * The default values must be kept in sync with the Python definition.
 #[derive(Deserialize)]
 #[serde(default)]
 struct PackageConfig {
