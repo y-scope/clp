@@ -127,6 +127,23 @@ impl<'decode, Marker: IdMarker<Raw: sqlx::Decode<'decode, MySql>>> sqlx::Decode<
     }
 }
 
+impl<Marker: IdMarker<Raw: Serialize>> Serialize for Id<Marker> {
+    fn serialize<SerializerType: serde::Serializer>(
+        &self,
+        serializer: SerializerType,
+    ) -> Result<SerializerType::Ok, SerializerType::Error> {
+        self.raw.serialize(serializer)
+    }
+}
+
+impl<'de, Marker: IdMarker<Raw: Deserialize<'de>>> Deserialize<'de> for Id<Marker> {
+    fn deserialize<DeserializerType: serde::Deserializer<'de>>(
+        deserializer: DeserializerType,
+    ) -> Result<Self, DeserializerType::Error> {
+        Marker::Raw::deserialize(deserializer).map(Self::new)
+    }
+}
+
 /// The token that identifies a session to the query tasks streaming results to it.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[serde(transparent)]
@@ -371,6 +388,20 @@ mod tests {
         assert!(!<U16Id as sqlx::Type<MySql>>::compatible(
             &<i16 as sqlx::Type<MySql>>::type_info()
         ));
+    }
+
+    #[test]
+    fn id_serializes_as_its_raw_value() -> anyhow::Result<()> {
+        let u64_id = U64Id::new(1_234_567_890_123);
+        let serialized = serde_json::to_string(&u64_id)?;
+        assert_eq!(serialized, "1234567890123");
+        assert_eq!(serde_json::from_str::<U64Id>(&serialized)?, u64_id);
+
+        let u16_id = U16Id::new(42);
+        let serialized = serde_json::to_string(&u16_id)?;
+        assert_eq!(serialized, "42");
+        assert_eq!(serde_json::from_str::<U16Id>(&serialized)?, u16_id);
+        Ok(())
     }
 
     #[test]

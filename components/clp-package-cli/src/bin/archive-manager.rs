@@ -28,6 +28,7 @@ use clp_package_cli::TerminationSignals;
 use clp_package_cli::run_on_runtime;
 use clp_package_cli::set_up_logging;
 use clp_rust_utils::archive::ArchiveId;
+use clp_rust_utils::archive::ArchiveTimestampRange;
 use clp_rust_utils::archive::ArchiveUuid;
 use clp_rust_utils::clp_config::package::config::ArchiveOutputStorage;
 use clp_rust_utils::clp_config::package::config::Config;
@@ -37,6 +38,7 @@ use clp_rust_utils::dataset::DatasetId;
 use clp_rust_utils::dataset::DatasetName;
 use clp_rust_utils::job_config::TimeRange;
 use clp_rust_utils::serde::yaml;
+use serde::Serialize;
 use tokio::io::AsyncWriteExt;
 
 /// Command-line arguments for `archive-manager`.
@@ -44,7 +46,8 @@ use tokio::io::AsyncWriteExt;
 #[command(
     name = "archive-manager",
     version,
-    about = "Lists the IDs of compressed archives, or deletes compressed archives."
+    about = "Lists compressed archives, or deletes compressed archives, writing the archives to \
+             stdout as JSON lines."
 )]
 struct Args {
     /// The CLP package's config.
@@ -67,7 +70,10 @@ struct Args {
 /// The subcommands of `archive-manager`.
 #[derive(Subcommand)]
 enum Command {
-    /// List the IDs and UUIDs of archives, writing each archive to stdout on its own line.
+    /// List archives, writing each archive to stdout as a JSON object on its own line.
+    ///
+    /// Each object has the archive's `id`, `uuid`, `dataset`, and its `begin_ts` and `end_ts` as
+    /// milliseconds from the UNIX epoch.
     Find {
         /// Time-range lower-bound (inclusive) as milliseconds from the UNIX epoch.
         #[arg(long, value_name = "MILLISECS", allow_negative_numbers = true)]
@@ -79,6 +85,9 @@ enum Command {
     },
 
     /// Delete archives from the database and the filesystem.
+    ///
+    /// Each archive deleted, or that would be deleted with `--dry-run`, is written to stdout in the
+    /// same format as `find`.
     Del {
         /// Only list the archives to delete, without deleting them.
         #[arg(long)]
@@ -298,11 +307,13 @@ impl ArchiveStorageDir {
     }
 }
 
-/// An archive, and the path of its directory or file on the filesystem.
+/// An archive with its dataset's name, and the path of its directory or file on the filesystem.
 #[derive(Debug)]
 struct StoredArchive {
     id: ArchiveId,
     uuid: ArchiveUuid,
+    dataset: DatasetName,
+    timestamp_range: ArchiveTimestampRange,
     path: PathBuf,
 }
 
@@ -317,7 +328,35 @@ impl StoredArchive {
         Self {
             id: archive.id,
             uuid: archive.uuid,
+            dataset: storage_dir.dataset.clone(),
+            timestamp_range: archive.timestamp_range,
             path: storage_dir.path.join(archive.uuid.to_string()),
+        }
+    }
+}
+
+/// An archive as a JSON object that `archive-manager` writes to stdout.
+///
+/// # Type Parameters
+///
+/// * `'archive` - The lifetime of the archive that the record describes.
+#[derive(Serialize)]
+struct ArchiveRecord<'archive> {
+    id: ArchiveId,
+    uuid: ArchiveUuid,
+    dataset: &'archive DatasetName,
+    begin_ts: i64,
+    end_ts: i64,
+}
+
+impl<'archive> From<&'archive StoredArchive> for ArchiveRecord<'archive> {
+    fn from(archive: &'archive StoredArchive) -> Self {
+        Self {
+            id: archive.id,
+            uuid: archive.uuid,
+            dataset: &archive.dataset,
+            begin_ts: archive.timestamp_range.begin_timestamp_millisecs(),
+            end_ts: archive.timestamp_range.end_timestamp_millisecs(),
         }
     }
 }
@@ -339,7 +378,7 @@ impl<'client> PendingDeletion<'client> {
     ///
     /// Finds the archives that `selection` selects and deletes their metadata, in one
     /// `READ COMMITTED` transaction on `client`. If `is_dry_run`, only logs the archives that would
-    /// be deleted.
+    /// be deleted and writes them to stdout with [`write_archives`].
     ///
     /// # Returns
     ///
@@ -352,13 +391,15 @@ impl<'client> PendingDeletion<'client> {
     /// * [`ClpDbClient::begin_read_committed`]'s errors.
     /// * [`find_archives`]'s errors.
     /// * [`ArchiveStorageDir::ensure_exists`]'s errors.
+    /// * [`write_archives`]'s errors.
     /// * [`ArchiveManagement::delete_archives`]'s errors.
     ///
     /// # Cancel safety
     ///
     /// Dropping the future never deletes an archive: the uncommitted transaction rolls back. If the
     /// future is dropped while [`ClpDbClient::begin_read_committed`] is still starting the
-    /// transaction, the connection may stay in an open transaction until it closes.
+    /// transaction, the connection may stay in an open transaction until it closes. In a dry run,
+    /// dropping the future while it writes to stdout may leave the output truncated.
     async fn prepare(
         client: &'client ClpDbClient,
         selection: &Selection,
@@ -390,6 +431,7 @@ impl<'client> PendingDeletion<'client> {
                     archive.path.display()
                 );
             }
+            write_archives(&archives).await?;
             tracing::info!("Dry-run finished.");
             return Ok(None);
         }
@@ -405,14 +447,24 @@ impl<'client> PendingDeletion<'client> {
         }))
     }
 
-    /// Commits the deletion, then runs [`remove_archives`] on its archives.
+    /// Commits the deletion, then runs [`write_archives`] and [`remove_archives`] on its archives.
+    /// The archives are removed even if writing them fails.
     ///
     /// # Errors
+    ///
+    /// ## Returned directly
+    ///
+    /// * [`anyhow::Error`] if both [`write_archives`] and [`remove_archives`] fail, with both of
+    ///   their errors.
     ///
     /// ## Forwarded from calls
     ///
     /// * [`ClpDbTransaction::commit`]'s errors.
-    /// * [`remove_archives`]'s errors.
+    ///
+    /// ## Forwarded from values
+    ///
+    /// * The write's errors, which are [`write_archives`]'s errors, if only the write fails.
+    /// * The removal's errors, which are [`remove_archives`]'s errors, if only the removal fails.
     ///
     /// # Cancel safety
     ///
@@ -424,7 +476,17 @@ impl<'client> PendingDeletion<'client> {
             .await
             .context("failed to commit the deletion of the archives from the database")?;
         tracing::info!("Deleted {} archives from the database.", self.num_deleted);
-        remove_archives(&self.archives).await
+        let write_result = write_archives(&self.archives).await;
+        let remove_result = remove_archives(&self.archives).await;
+        match (write_result, remove_result) {
+            (Ok(()), Ok(())) => Ok(()),
+            // yscope-linter: allow(errors-doc-opaque): `write_archives`'s or `remove_archives`'s
+            // failure
+            (Err(error), Ok(())) | (Ok(()), Err(error)) => Err(error),
+            (Err(write_error), Err(remove_error)) => {
+                Err(anyhow::anyhow!("{write_error:#}; and {remove_error:#}"))
+            }
+        }
     }
 }
 
@@ -552,7 +614,7 @@ async fn connect(database: &DatabaseConfig) -> anyhow::Result<ClpDbClient> {
 }
 
 /// Finds the archives of `dataset` whose timestamp ranges lie within `time_range`, on `client`, and
-/// writes them to stdout. Logs each archive that isn't on the filesystem.
+/// writes them to stdout with [`write_archives`]. Logs each archive that isn't on the filesystem.
 ///
 /// # Errors
 ///
@@ -606,31 +668,31 @@ async fn find(
     write_archives(&archives).await
 }
 
-/// Writes the ID and the UUID of each of `archives` to stdout, separated by a tab, on its own line.
+/// Writes each of `archives` to stdout as an [`ArchiveRecord`] JSON object on its own line.
 ///
 /// # Errors
 ///
 /// ## Forwarded from calls
 ///
+/// * [`serde_json::to_writer`]'s errors.
 /// * [`AsyncWriteExt::write_all`]'s errors.
 /// * [`AsyncWriteExt::flush`]'s errors.
 async fn write_archives(archives: &[StoredArchive]) -> anyhow::Result<()> {
-    let mut output = String::new();
+    let mut output = Vec::new();
     for archive in archives {
-        output.push_str(&archive.id.to_string());
-        output.push('\t');
-        output.push_str(&archive.uuid.to_string());
-        output.push('\n');
+        serde_json::to_writer(&mut output, &ArchiveRecord::from(archive))
+            .with_context(|| format!("failed to serialize archive {}", archive.id))?;
+        output.push(b'\n');
     }
     let mut stdout = tokio::io::stdout();
     stdout
-        .write_all(output.as_bytes())
+        .write_all(&output)
         .await
-        .context("failed to write the archives")?;
+        .context("failed to write the archives to stdout")?;
     stdout
         .flush()
         .await
-        .context("failed to flush the archives")?;
+        .context("failed to flush the archives to stdout")?;
     Ok(())
 }
 
