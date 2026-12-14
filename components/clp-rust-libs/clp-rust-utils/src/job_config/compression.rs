@@ -1,25 +1,12 @@
 use num_enum::IntoPrimitive;
 use num_enum::TryFromPrimitive;
-use serde::Deserialize;
-use serde::Serialize;
 
 pub const COMPRESSION_JOBS_TABLE_NAME: &str = "compression_jobs";
 
 pub type CompressionJobId = i32;
 
 /// Mirror of `job_orchestration.scheduler.constants.CompressionJobStatus`. Must be kept in sync.
-#[derive(
-    Clone,
-    Copy,
-    Debug,
-    Deserialize,
-    Eq,
-    IntoPrimitive,
-    PartialEq,
-    Serialize,
-    TryFromPrimitive,
-    sqlx::Type,
-)]
+#[derive(Clone, Copy, Debug, Eq, IntoPrimitive, PartialEq, TryFromPrimitive, sqlx::Type)]
 #[repr(i32)]
 pub enum CompressionJobStatus {
     /// Job is waiting to be scheduled.
