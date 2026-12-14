@@ -80,7 +80,7 @@ impl<SubmitterType: SpiderJobSubmitter> CancellationMonitor<SubmitterType> {
     ///
     /// ## Forwarded from calls
     ///
-    /// * [`ClpDbClient::acquire`]'s errors.
+    /// * [`ClpDbClient::acquire_sqlx_connection`]'s errors.
     /// * [`sqlx::query::QueryScalar::fetch_all`]'s errors.
     pub async fn sweep_unsubmitted_jobs(&self) -> Result<(), Error> {
         const QUERY: &str = formatcp!(
@@ -88,10 +88,12 @@ impl<SubmitterType: SpiderJobSubmitter> CancellationMonitor<SubmitterType> {
              NULL ORDER BY `id` ASC"
         );
 
+        let mut connection = self.clp_db.acquire_sqlx_connection().await?;
         let query_job_ids = sqlx::query_scalar::<_, QueryJobId>(QUERY)
             .bind(QueryJobStatus::CancelRequested)
-            .fetch_all(self.clp_db.acquire().await?.sqlx_connection())
+            .fetch_all(&mut *connection)
             .await?;
+        drop(connection);
 
         for query_job_id in query_job_ids {
             tracing::info!(
@@ -141,7 +143,7 @@ impl<SubmitterType: SpiderJobSubmitter> CancellationMonitor<SubmitterType> {
     ///
     /// ## Forwarded from calls
     ///
-    /// * [`ClpDbClient::acquire`]'s errors.
+    /// * [`ClpDbClient::acquire_sqlx_connection`]'s errors.
     /// * [`sqlx::query::QueryAs::fetch_optional`]'s errors.
     async fn fetch_next_cancel_requested_job(
         &self,
@@ -151,9 +153,10 @@ impl<SubmitterType: SpiderJobSubmitter> CancellationMonitor<SubmitterType> {
              `id` ASC LIMIT 1"
         );
 
+        let mut connection = self.clp_db.acquire_sqlx_connection().await?;
         Ok(sqlx::query_as::<_, CancelRequestedJobRowProjection>(QUERY)
             .bind(QueryJobStatus::CancelRequested)
-            .fetch_optional(self.clp_db.acquire().await?.sqlx_connection())
+            .fetch_optional(&mut *connection)
             .await?)
     }
 

@@ -117,6 +117,22 @@ impl ClpDbClient {
         })
     }
 
+    /// Acquires a raw `sqlx` connection, for statements on tables outside this library (e.g. the
+    /// job tables).
+    ///
+    /// # Returns
+    ///
+    /// A connection from the pool on success.
+    ///
+    /// # Errors
+    ///
+    /// ## Forwarded from calls
+    ///
+    /// * [`sqlx::Pool::acquire`]'s errors.
+    pub async fn acquire_sqlx_connection(&self) -> Result<PoolConnection<MySql>, Error> {
+        Ok(self.inner.pool.acquire().await?)
+    }
+
     /// Starts a transaction at the default isolation level.
     ///
     /// # Returns
@@ -181,19 +197,6 @@ impl ClpDbClient {
 pub struct ClpDbConnection<'client> {
     tables: &'client MetadataTables,
     connection: PoolConnection<MySql>,
-}
-
-impl ClpDbConnection<'_> {
-    /// An interim accessor, until the job tables move into this library and their statements become
-    /// library operations.
-    ///
-    /// # Returns
-    ///
-    /// The underlying `sqlx` connection, for statements on tables outside this library (e.g. the
-    /// job tables).
-    pub fn sqlx_connection(&mut self) -> &mut MySqlConnection {
-        &mut self.connection
-    }
 }
 
 impl ClpDbHandle for ClpDbConnection<'_> {

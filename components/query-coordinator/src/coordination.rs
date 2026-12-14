@@ -301,13 +301,17 @@ impl Coordinator {
         );
         tracing::info!(job_id = % job_id, "Failing the query job.");
         let result = async {
-            let mut connection = self.job_handle_context.clp_db.acquire().await?;
+            let mut connection = self
+                .job_handle_context
+                .clp_db
+                .acquire_sqlx_connection()
+                .await?;
             let result = sqlx::query(QUERY)
                 .bind(QueryJobStatus::Failed)
                 .bind("Failed to deserialize query job config")
                 .bind(job_id)
                 .bind(QueryJobStatus::Pending)
-                .execute(connection.sqlx_connection())
+                .execute(&mut *connection)
                 .await?;
             Ok::<_, Error>(result)
         }
@@ -496,7 +500,7 @@ impl Coordinator {
     ///
     /// ## Forwarded from calls
     ///
-    /// * [`ClpDbClient::acquire`]'s errors.
+    /// * [`ClpDbClient::acquire_sqlx_connection`]'s errors.
     /// * [`sqlx::query::QueryAs::fetch_all`]'s errors.
     async fn fetch_new_job_rows(&mut self) -> Result<Vec<PendingJobRowProjection>, Error> {
         const FIRST_FETCH_QUERY: &str = formatcp!(
@@ -525,8 +529,12 @@ impl Coordinator {
                 )
         };
 
-        let mut connection = self.job_handle_context.clp_db.acquire().await?;
-        let rows = query.fetch_all(connection.sqlx_connection()).await?;
+        let mut connection = self
+            .job_handle_context
+            .clp_db
+            .acquire_sqlx_connection()
+            .await?;
+        let rows = query.fetch_all(&mut *connection).await?;
 
         Ok(rows)
     }
@@ -543,7 +551,7 @@ impl Coordinator {
     ///
     /// ## Forwarded from calls
     ///
-    /// * [`ClpDbClient::acquire`]'s errors.
+    /// * [`ClpDbClient::acquire_sqlx_connection`]'s errors.
     /// * [`sqlx::query::QueryAs::fetch_all`]'s errors.
     async fn fetch_submitted_jobs(&self) -> Result<Vec<SubmittedJob>, Error> {
         const QUERY: &str = formatcp!(
@@ -552,12 +560,16 @@ impl Coordinator {
             table = QUERY_JOBS_TABLE_NAME,
         );
 
-        let mut connection = self.job_handle_context.clp_db.acquire().await?;
+        let mut connection = self
+            .job_handle_context
+            .clp_db
+            .acquire_sqlx_connection()
+            .await?;
         let jobs = sqlx::query_as::<_, SubmittedJob>(QUERY)
             .bind(QueryJobStatus::Running)
             .bind(QueryJobStatus::CancelRequested)
             .bind(QueryJobStatus::Cancelling)
-            .fetch_all(connection.sqlx_connection())
+            .fetch_all(&mut *connection)
             .await?;
 
         Ok(jobs)

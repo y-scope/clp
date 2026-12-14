@@ -33,7 +33,7 @@ use crate::task::query::results_cache::parse_results_cache_uri;
 /// ## Forwarded from calls
 ///
 /// * [`clp_db_client`]'s errors.
-/// * [`clp_db::ClpDbClient::acquire`]'s errors.
+/// * [`clp_db::ClpDbClient::acquire_sqlx_connection`]'s errors.
 /// * [`sqlx::query::QueryScalar::fetch_optional`]'s errors.
 /// * [`parse_results_cache_uri`]'s errors.
 /// * [`Client::with_options`]'s errors.
@@ -49,7 +49,7 @@ pub(super) async fn commit_timeline_results(
 ) -> anyhow::Result<()> {
     let mut connection = clp_db_client()
         .await?
-        .acquire()
+        .acquire_sqlx_connection()
         .await
         .context("failed to acquire a CLP DB connection")?;
     // yscope-linter: allow(errors-doc-opaque): `.with_context(..)` is on the looked-up `Option`,
@@ -58,7 +58,7 @@ pub(super) async fn commit_timeline_results(
         "SELECT `id` FROM `{QUERY_JOBS_TABLE_NAME}` WHERE `spider_id` = ?"
     ))
     .bind(spider_job_id.get())
-    .fetch_optional(connection.sqlx_connection())
+    .fetch_optional(&mut *connection)
     .await
     .context("failed to look up the CLP query job")?
     .with_context(|| {
