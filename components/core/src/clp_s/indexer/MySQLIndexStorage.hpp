@@ -82,7 +82,7 @@ private:
 
     clp::MySQLDB m_db;
 
-    uint64_t m_dataset_id{};
+    DatasetId m_dataset_id{};
     std::unique_ptr<clp::MySQLPreparedStatement> m_insert_field_statement;
 };
 }  // namespace clp_s::indexer
