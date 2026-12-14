@@ -29,7 +29,6 @@ from job_orchestration.garbage_collector.utils import (
     DeletionCandidatesBuffer,
     execute_deletion_by_storage_paths,
     validate_storage_path,
-    validate_storage_type,
 )
 from job_orchestration.scheduler.constants import QueryJobStatus
 
@@ -263,7 +262,6 @@ async def archive_garbage_collector(clp_config: ClpConfig) -> None:
     configure_logging(logger, ARCHIVE_GARBAGE_COLLECTOR_NAME)
 
     archive_output_config = clp_config.archive_output
-    validate_storage_type(archive_output_config)
 
     sweep_interval_secs = clp_config.garbage_collector.sweep_interval.archive * MIN_TO_SECONDS
     recovery_file = clp_config.tmp_directory / f"{ARCHIVE_GARBAGE_COLLECTOR_NAME}.tmp"

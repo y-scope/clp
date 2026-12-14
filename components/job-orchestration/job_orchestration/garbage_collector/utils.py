@@ -14,12 +14,6 @@ from job_orchestration.garbage_collector.constants import ARCHIVE_GARBAGE_COLLEC
 logger = logging.getLogger(ARCHIVE_GARBAGE_COLLECTOR_NAME)
 
 
-def validate_storage_type(output_config: ArchiveOutput) -> None:
-    storage_type = output_config.storage.type
-    if storage_type not in (StorageType.FS, StorageType.S3):
-        raise ValueError(f"Unsupported Storage type: {storage_type}")
-
-
 def get_oid_with_expiry_time(expiry_epoch_secs: int) -> ObjectId:
     return ObjectId.from_datetime(datetime.fromtimestamp(expiry_epoch_secs, tz=timezone.utc))
 
