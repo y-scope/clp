@@ -125,8 +125,8 @@ Currently, `dataset-manager.sh` is only supported for `clp-json` (not `clp-text`
 By default, `dataset-manager.sh` reads the CLP package's config from `etc/clp-config.yaml`. To use a
 different config file, specify it using `--config <config-path>` (or `-c <config-path>`).
 
-Deleting a dataset only marks it as deleted in the metadata database; `dataset-manager.sh` doesn't
-remove any files:
+Deleting a dataset only marks it as deleted in the metadata database, and `dataset-manager.sh`
+doesn't remove any files. As a result:
 
 * The dataset's archives are no longer searchable, but they stay in storage until the
   [garbage collector](../guides-retention.md) deletes them once they expire under
