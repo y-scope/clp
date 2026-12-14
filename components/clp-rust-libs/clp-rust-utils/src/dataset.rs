@@ -57,14 +57,6 @@ impl DatasetName {
     pub const fn as_str(&self) -> &str {
         self.value.as_str()
     }
-
-    /// # Returns
-    ///
-    /// Whether the dataset name is [`DatasetName::default_name`].
-    #[must_use]
-    pub fn is_default(&self) -> bool {
-        self.value == Self::default_name()
-    }
 }
 
 impl Default for DatasetName {
@@ -441,23 +433,6 @@ mod tests {
             Err(ParseDatasetNameError::InvalidCharacters(
                 "bad-name".to_owned()
             ))
-        );
-    }
-
-    #[test]
-    fn is_default_is_true_only_for_the_default_dataset_name() {
-        assert!(DatasetName::default().is_default());
-        assert!(
-            DatasetName::default_name()
-                .parse::<DatasetName>()
-                .expect("the default name should be a valid dataset name")
-                .is_default()
-        );
-        assert!(
-            !"my_dataset"
-                .parse::<DatasetName>()
-                .expect("name should be a valid dataset name")
-                .is_default()
         );
     }
 

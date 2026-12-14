@@ -179,15 +179,6 @@ impl ArchiveTimestampRange {
 
     /// # Returns
     ///
-    /// Whether the range isn't [`Self::WITHOUT_TIMESTAMPS`].
-    #[must_use]
-    pub const fn has_timestamps(&self) -> bool {
-        self.begin_timestamp_millisecs != Self::WITHOUT_TIMESTAMPS.begin_timestamp_millisecs
-            || self.end_timestamp_millisecs != Self::WITHOUT_TIMESTAMPS.end_timestamp_millisecs
-    }
-
-    /// # Returns
-    ///
     /// The span of the range, `end - begin`. It never overflows.
     #[must_use]
     pub const fn span_millisecs(&self) -> u64 {
@@ -386,15 +377,6 @@ mod tests {
             ),
             "unexpected error: {error}"
         );
-        Ok(())
-    }
-
-    #[test]
-    fn has_timestamps_is_false_only_for_the_range_without_timestamps() -> anyhow::Result<()> {
-        assert!(!ArchiveTimestampRange::WITHOUT_TIMESTAMPS.has_timestamps());
-        for (begin, end) in [(0, 1), (-1, 0), (1, 1), (-1, -1), (i64::MIN, i64::MAX)] {
-            assert!(ArchiveTimestampRange::new(begin, end)?.has_timestamps());
-        }
         Ok(())
     }
 
