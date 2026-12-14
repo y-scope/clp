@@ -1,15 +1,10 @@
-//! A client for the API server's query and compression operations.
+//! A client for the API server's query operations.
 
-mod compression;
 mod query;
 
 use std::sync::Arc;
 
 use clp_rust_utils::clp_config::package::config::Config;
-pub use clp_rust_utils::job_config::CompressionJobStatus;
-pub use compression::CompressionUsage;
-pub use compression::CompressionUsageParams;
-pub use compression::ValidatedCompressionUsageParams;
 pub use query::QueryConfig;
 pub use query::QueryOutputConfig;
 pub use query::SearchResultStream;

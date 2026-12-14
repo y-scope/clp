@@ -31,7 +31,7 @@ pub(super) fn router() -> OpenApiRouter<AppState> {
 fn log_unexpected_error(operation: &str, error: &ClientError) {
     match error {
         ClientError::QueryJobNotFound(_)
-        | ClientError::DatasetNotFound(_)
+        | ClientError::ClpDb(clp_db::Error::DatasetNotFound | clp_db::Error::DatasetDeleted)
         | ClientError::QueryJobAlreadyTerminated(_)
         | ClientError::QueryResultsNotStored(_)
         | ClientError::InvalidInput(_)
@@ -40,6 +40,7 @@ fn log_unexpected_error(operation: &str, error: &ClientError) {
             LogsInputError::NotFound(_) | LogsInputError::OutsideMountPoint(_),
         ) => {}
         ClientError::Sql(_)
+        | ClientError::ClpDb(_)
         | ClientError::Mongo(_)
         | ClientError::QueryNotSucceeded
         | ClientError::Io(_)
