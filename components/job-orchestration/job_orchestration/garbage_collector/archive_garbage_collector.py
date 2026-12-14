@@ -12,10 +12,10 @@ from clp_py_utils.clp_config import (
 )
 from clp_py_utils.clp_logging import configure_logging, get_logger
 from clp_py_utils.clp_metadata_db_utils import (
+    Dataset,
     delete_archives_from_shared_metadata_tables,
-    fetch_live_datasets,
+    fetch_datasets,
     get_archives_table_name,
-    LiveDataset,
     SharedArchiveKey,
 )
 from clp_py_utils.sql_adapter import SqlAdapter
@@ -45,8 +45,9 @@ def _sweep_expired_clp_s_archives(
     archive_output_config: ArchiveOutput,
 ) -> None:
     """
-    Deletes the expired archives of every live clp-s dataset from the shared metadata tables and
-    storage, as well as the candidates that a previous failed sweep left in `candidates_buffer`.
+    Deletes the expired archives of every clp-s dataset, including those marked as deleted, from
+    the shared metadata tables and storage, as well as the candidates that a previous failed sweep
+    left in `candidates_buffer`.
 
     This commits `db_conn`'s open transaction and sets its session's isolation level to
     `READ COMMITTED`, which `delete_archives_from_shared_metadata_tables` needs.
@@ -75,7 +76,7 @@ def _sweep_expired_clp_s_archives(
     db_cursor.execute("SET SESSION TRANSACTION ISOLATION LEVEL READ COMMITTED")
     db_conn.commit()
 
-    for dataset in fetch_live_datasets(db_cursor, table_prefix):
+    for dataset in fetch_datasets(db_cursor, table_prefix):
         logger.debug(f"Running garbage collection on dataset `{dataset.name}`")
         _delete_expired_clp_s_archives(
             db_conn,
@@ -87,7 +88,7 @@ def _sweep_expired_clp_s_archives(
             dataset,
         )
 
-    # If no dataset is live, the recovered candidates haven't been deleted yet.
+    # If there's no dataset, the recovered candidates haven't been deleted yet.
     _delete_candidates_from_storage(candidates_buffer, archive_output_config)
 
 
@@ -98,10 +99,10 @@ def _delete_expired_clp_s_archives(
     archive_expiry_epoch_secs: int,
     candidates_buffer: DeletionCandidatesBuffer,
     archive_output_config: ArchiveOutput,
-    dataset: LiveDataset,
+    dataset: Dataset,
 ) -> None:
     """
-    Deletes a live clp-s dataset's expired archives from the shared metadata tables, then deletes
+    Deletes a clp-s dataset's expired archives from the shared metadata tables, then deletes
     every candidate in `candidates_buffer` from storage.
 
     :param db_conn:

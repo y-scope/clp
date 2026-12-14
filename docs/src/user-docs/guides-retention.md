@@ -75,6 +75,8 @@ indefinitely.
 
 `archive_output.retention_period` applies package-wide: the same retention period applies to the
 archives of every dataset. CLP doesn't currently support configuring a retention period per dataset.
+It also applies to the archives of datasets that are marked as deleted: they stay in storage,
+unsearchable, until the garbage collector deletes them.
 
 :::{warning}
 If your log events use timestamps that *aren't* in the UTC time zone, you will need to adjust the

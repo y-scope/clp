@@ -128,12 +128,14 @@ subcommand.
 
 Deleting a dataset only marks it as deleted:
 
-* Its archives are kept in storage, but they are no longer searchable.
+* Its archives are no longer searchable, but they stay in storage until the
+  [garbage collector](../guides-retention.md) deletes them under `archive_output.retention_period`.
 * Its name can't be reused, so compressing logs into a deleted dataset fails.
 
 To delete some or all archives of a dataset, use [archive-manager.sh](#archive-managersh).
-Since `archive-manager.sh` can't operate on a dataset that's marked as deleted, delete the dataset's
-archives before deleting the dataset.
+Since `archive-manager.sh` can't operate on a dataset that's marked as deleted, to delete the
+dataset's archives earlier than the retention period, run `archive-manager.sh` before deleting the
+dataset.
 
 ### Examples
 

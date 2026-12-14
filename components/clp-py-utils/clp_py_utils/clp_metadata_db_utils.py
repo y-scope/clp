@@ -18,8 +18,8 @@ _MAX_SPAN_MILLISECS = 24 * 60 * 60 * 1000
 
 
 @dataclass(frozen=True)
-class LiveDataset:
-    """A clp-s dataset in the shared datasets table that isn't marked as deleted."""
+class Dataset:
+    """A clp-s dataset in the shared datasets table."""
 
     id: int
     name: str
@@ -176,7 +176,25 @@ def fetch_existing_datasets(
     return {row["name"] for row in rows}
 
 
-def fetch_live_datasets(db_cursor, table_prefix: str) -> list[LiveDataset]:
+def fetch_datasets(db_cursor, table_prefix: str) -> list[Dataset]:
+    """
+    Gets the clp-s datasets in the shared datasets table, including those marked as deleted.
+
+    :param db_cursor: A cursor that returns rows as dictionaries.
+    :param table_prefix:
+    :return: The datasets, ordered by ID.
+    """
+    db_cursor.execute(
+        f"""
+        SELECT `id`, `name`, `archive_storage_path`
+        FROM `{get_datasets_table_name(table_prefix)}`
+        ORDER BY `id`
+        """
+    )
+    return [Dataset(**row) for row in db_cursor.fetchall()]
+
+
+def fetch_live_datasets(db_cursor, table_prefix: str) -> list[Dataset]:
     """
     Gets the clp-s datasets in the shared datasets table that aren't marked as deleted.
 
@@ -192,7 +210,7 @@ def fetch_live_datasets(db_cursor, table_prefix: str) -> list[LiveDataset]:
         ORDER BY `id`
         """
     )
-    return [LiveDataset(**row) for row in db_cursor.fetchall()]
+    return [Dataset(**row) for row in db_cursor.fetchall()]
 
 
 def create_metadata_db_tables(db_cursor, table_prefix: str, dataset: str | None = None) -> None:
