@@ -63,7 +63,7 @@ impl<'context_lifetime, ClpDbType: DatasetLocking + ArchiveLookup>
     ///
     /// ## Forwarded from calls
     ///
-    /// * [`DistinctDatasetNames::deduplicate_and_validate`]'s errors.
+    /// * [`NonEmptyDatasetNameSet::deduplicate_and_validate`]'s errors.
     /// * [`DatasetLocking::lock_datasets_by_names`]'s errors.
     /// * [`resolve_dataset_ids`]'s errors.
     /// * [`ArchiveLookup::find_archives_for_query`]'s errors.
@@ -72,7 +72,7 @@ impl<'context_lifetime, ClpDbType: DatasetLocking + ArchiveLookup>
         query: &SearchQuery,
         job_creation_timestamp_millisecs: i64,
     ) -> Result<Vec<SelectedArchive>, Error> {
-        let dataset_names: Vec<DatasetName> = DistinctDatasetNames::deduplicate_and_validate(
+        let dataset_names: Vec<DatasetName> = NonEmptyDatasetNameSet::deduplicate_and_validate(
             &query.datasets,
             self.options.max_datasets_per_query,
         )?
@@ -126,17 +126,17 @@ struct ArchiveTaskTimeoutRates {
     hard_millisecs_per_mib: u64,
 }
 
-/// A non-empty list of distinct dataset names, in the order they were requested.
+/// A non-empty set of distinct dataset names.
 ///
 /// # Type Parameters
 ///
 /// * `'dataset_lifetime` - The lifetime of the borrowed dataset names.
 #[derive(Debug)]
-struct DistinctDatasetNames<'dataset_lifetime> {
-    names: Vec<&'dataset_lifetime DatasetName>,
+struct NonEmptyDatasetNameSet<'dataset_lifetime> {
+    names: HashSet<&'dataset_lifetime DatasetName>,
 }
 
-impl<'dataset_lifetime> DistinctDatasetNames<'dataset_lifetime> {
+impl<'dataset_lifetime> NonEmptyDatasetNameSet<'dataset_lifetime> {
     /// Factory function.
     ///
     /// Deduplicates the datasets requested by a query job and validates their number.
@@ -155,14 +155,7 @@ impl<'dataset_lifetime> DistinctDatasetNames<'dataset_lifetime> {
         requested_datasets: &'dataset_lifetime NonEmptyDatasetNames,
         max_datasets_per_query: Option<NonZeroUsize>,
     ) -> Result<Self, Error> {
-        let mut seen_names = HashSet::new();
-        let datasets = Self {
-            names: requested_datasets
-                .as_slice()
-                .iter()
-                .filter(|name| seen_names.insert(*name))
-                .collect(),
-        };
+        let datasets = Self::from(requested_datasets);
 
         if let Some(max_datasets_per_query) = max_datasets_per_query
             && datasets.len() > max_datasets_per_query.get()
@@ -179,7 +172,7 @@ impl<'dataset_lifetime> DistinctDatasetNames<'dataset_lifetime> {
 
     /// # Returns
     ///
-    /// An iterator over the distinct dataset names, in the order they were requested.
+    /// An iterator over the distinct dataset names.
     fn iter(&self) -> impl Iterator<Item = &'dataset_lifetime DatasetName> + '_ {
         self.names.iter().copied()
     }
@@ -187,8 +180,18 @@ impl<'dataset_lifetime> DistinctDatasetNames<'dataset_lifetime> {
     /// # Returns
     ///
     /// The number of distinct dataset names.
-    const fn len(&self) -> usize {
+    fn len(&self) -> usize {
         self.names.len()
+    }
+}
+
+impl<'dataset_lifetime> From<&'dataset_lifetime NonEmptyDatasetNames>
+    for NonEmptyDatasetNameSet<'dataset_lifetime>
+{
+    fn from(names: &'dataset_lifetime NonEmptyDatasetNames) -> Self {
+        Self {
+            names: names.as_slice().iter().collect(),
+        }
     }
 }
 
@@ -305,7 +308,7 @@ mod tests {
     use spider_core::task::TimeoutPolicy;
 
     use super::ArchiveSelector;
-    use super::DistinctDatasetNames;
+    use super::NonEmptyDatasetNameSet;
     use super::SEARCH_TIMEOUT_RATES;
     use super::resolve_dataset_ids;
     use super::retention_cutoff_millisecs;
@@ -568,7 +571,7 @@ mod tests {
         let duplicates =
             NonEmptyDatasetNames::try_from(vec![default_dataset.clone(), default_dataset.clone()])?;
         assert_eq!(
-            DistinctDatasetNames::deduplicate_and_validate(&duplicates, max_datasets_per_query)
+            NonEmptyDatasetNameSet::deduplicate_and_validate(&duplicates, max_datasets_per_query)
                 .expect("duplicate datasets should count once")
                 .iter()
                 .collect::<Vec<_>>(),
@@ -577,7 +580,7 @@ mod tests {
         let other_dataset: DatasetName = "other".parse()?;
         let distinct = NonEmptyDatasetNames::try_from(vec![default_dataset, other_dataset])?;
         let error =
-            DistinctDatasetNames::deduplicate_and_validate(&distinct, max_datasets_per_query)
+            NonEmptyDatasetNameSet::deduplicate_and_validate(&distinct, max_datasets_per_query)
                 .expect_err("two distinct datasets should exceed the limit");
         assert!(
             matches!(
@@ -587,28 +590,6 @@ mod tests {
                                    `max_datasets_per_query` (1)"
             ),
             "unexpected error: {error:?}"
-        );
-        Ok(())
-    }
-
-    #[test]
-    fn deduplicated_requested_datasets_keep_their_request_order() -> anyhow::Result<()> {
-        let [c, a, d, b]: [DatasetName; 4] =
-            ["c".parse()?, "a".parse()?, "d".parse()?, "b".parse()?];
-        let requested = NonEmptyDatasetNames::try_from(vec![
-            c.clone(),
-            a.clone(),
-            c.clone(),
-            d.clone(),
-            b.clone(),
-            a.clone(),
-        ])?;
-        assert_eq!(
-            DistinctDatasetNames::deduplicate_and_validate(&requested, None)
-                .expect("no limit should accept every dataset")
-                .iter()
-                .collect::<Vec<_>>(),
-            [&c, &a, &d, &b]
         );
         Ok(())
     }
