@@ -6,7 +6,8 @@ scripts are located in the `sbin/admin-tools/` directory within the CLP package.
 Available scripts:
 
 * [archive-manager.sh](#archive-managersh) for listing and deleting archives.
-* [dataset-manager.sh](#dataset-managersh) for listing and deleting datasets (only for `clp-json`).
+* [dataset-manager.sh](#dataset-managersh) for listing datasets and marking them as deleted (only
+  for `clp-json`).
 
 :::{note}
 The admin scripts can only be used after CLP starts. For help using CLP, see
@@ -130,7 +131,7 @@ remove any files:
 * The dataset's archives are no longer searchable, but they stay in storage until the
   [garbage collector](../guides-retention.md) deletes them once they expire under
   `archive_output.retention_period`. If `archive_output.retention_period` isn't set (the default),
-  the archives stay in storage indefinitely.
+  the archives stay in storage indefinitely. Archives without timestamps also stay indefinitely.
 * The dataset's name can't be reused, so compressing logs into a deleted dataset fails.
 
 :::{warning}

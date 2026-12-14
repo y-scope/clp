@@ -26,7 +26,8 @@ from clp_package_utils.general import (
 )
 
 DATASET_MANAGER_BIN_PATH: Final[Path] = CONTAINER_CLP_HOME / "bin" / "dataset-manager"
-HELP_ARGS: Final[frozenset[str]] = frozenset({"-h", "--help"})
+CONFIG_FREE_FLAGS: Final[frozenset[str]] = frozenset({"-h", "--help", "-V", "--version"})
+HELP_SUBCOMMAND: Final[str] = "help"
 
 logger = logging.getLogger(__file__)
 
@@ -43,7 +44,17 @@ def main(argv: list[str]) -> int:
     )
     parsed_args, dataset_manager_args = args_parser.parse_known_args(argv[1:])
 
-    if any(arg in HELP_ARGS for arg in dataset_manager_args):
+    args_before_separator = (
+        dataset_manager_args[: dataset_manager_args.index("--")]
+        if "--" in dataset_manager_args
+        else dataset_manager_args
+    )
+    positional_args = [arg for arg in args_before_separator if not arg.startswith("-")]
+    if (
+        len(dataset_manager_args) == 0
+        or any(arg in CONFIG_FREE_FLAGS for arg in args_before_separator)
+        or (len(positional_args) > 0 and HELP_SUBCOMMAND == positional_args[0])
+    ):
         proc = subprocess.run([str(DATASET_MANAGER_BIN_PATH), *dataset_manager_args], check=False)
         return proc.returncode
 
@@ -70,11 +81,15 @@ def main(argv: list[str]) -> int:
         CLP_DB_PASS_ENV_VAR_NAME: credentials.password,
         CLP_DB_USER_ENV_VAR_NAME: credentials.username,
     }
-    _, generated_config_path_on_host = dump_container_config(
-        clp_config,
-        clp_config,
-        get_container_config_filename(generate_container_name("dataset-manager")),
-    )
+    try:
+        _, generated_config_path_on_host = dump_container_config(
+            clp_config,
+            clp_config,
+            get_container_config_filename(generate_container_name("dataset-manager")),
+        )
+    except Exception:
+        logger.exception("Failed to write the container config.")
+        return -1
     resolved_generated_config_path_on_host = resolve_host_path_in_container(
         generated_config_path_on_host
     )
