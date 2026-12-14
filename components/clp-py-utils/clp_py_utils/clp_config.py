@@ -339,7 +339,7 @@ class Database(BaseModel):
                 f"Credentials file '{credentials_file_path}' does not contain key '{ex}'."
             )
 
-    def load_credentials_from_env(self):
+    def load_credentials_from_env(self) -> None:
         """
         Loads the CLP user's database credentials from environment variables.
 
