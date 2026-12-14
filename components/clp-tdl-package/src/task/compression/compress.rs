@@ -11,7 +11,9 @@ use std::process::Stdio;
 use std::sync::Arc;
 
 use anyhow::Context;
+use clp_rust_utils::archive::ArchiveTimestampRange;
 use clp_rust_utils::archive::ArchiveUuid;
+use clp_rust_utils::archive::NewArchive;
 use clp_rust_utils::aws::AWS_DEFAULT_REGION;
 use clp_rust_utils::clp_config::package::config::ArchiveOutput;
 use clp_rust_utils::clp_config::package::config::ArchiveOutputStorage;
@@ -22,13 +24,13 @@ use clp_rust_utils::clp_config::package::config::StorageEngine;
 use clp_rust_utils::dataset::DatasetName;
 use clp_rust_utils::logs_input::LogsInputMountPoint;
 use clp_rust_utils::s3::generate_s3_url;
-use clp_rust_utils::task_io::compression::ArchiveMetadata;
 use clp_rust_utils::task_io::compression::ClpSCompressionOption;
 use clp_rust_utils::task_io::compression::CompressionTaskOutput;
 use clp_rust_utils::task_io::compression::FsInputSource;
 use clp_rust_utils::task_io::compression::S3InputSource;
 use clp_rust_utils::types::non_empty_string::ExpectedNonEmpty;
 use non_empty_string::NonEmptyString;
+use serde::Deserialize;
 
 use crate::common::clp_home;
 use crate::common::runtime;
@@ -471,6 +473,20 @@ impl ArchiveFinisher {
     }
 }
 
+/// The stats that clp-s prints for an archive with `--print-archive-stats`.
+///
+/// NOTE: clp-s emits a superset of these fields per line; unknown fields are ignored.
+#[derive(Deserialize)]
+struct ArchiveStats {
+    // `clp-s --print-archive-stats` names the archive's UUID `id`.
+    #[serde(rename = "id")]
+    uuid: ArchiveUuid,
+    begin_timestamp: i64,
+    end_timestamp: i64,
+    size: u64,
+    uncompressed_size: u64,
+}
+
 /// Runs compression and waits for all archive indexing and publication to finish.
 ///
 /// # Returns
@@ -504,11 +520,11 @@ fn run_compression(
     clp_s_option: &ClpSCompressionOption,
     input: &ClpSInput,
     finisher: &ArchiveFinisher,
-) -> anyhow::Result<Vec<ArchiveMetadata>> {
+) -> anyhow::Result<Vec<NewArchive>> {
     const MAX_FINISHERS: usize = 4;
     let mut archives = Vec::new();
     let mut finishers = tokio::task::JoinSet::new();
-    let archive_callback = |archive: ArchiveMetadata| {
+    let archive_callback = |archive: NewArchive| {
         if finishers.len() >= MAX_FINISHERS {
             // yscope-linter: allow(errors-doc-opaque): the joined finisher's join error and errors
             runtime
@@ -715,7 +731,7 @@ fn run_clp_s(
     archive_dir: &Path,
     clp_s_option: &ClpSCompressionOption,
     input: &ClpSInput,
-    mut on_archive: impl FnMut(ArchiveMetadata) -> anyhow::Result<()>,
+    mut on_archive: impl FnMut(NewArchive) -> anyhow::Result<()>,
 ) -> anyhow::Result<()> {
     let credential_env = match input {
         ClpSInput::FilesFrom(input_list) => input_list.auth.credential_env(),
@@ -820,23 +836,29 @@ fn kill_clp_s_and_read_stderr(
     }
 }
 
-/// Parses a single clp-s `--print-archive-stats` stdout line into an [`ArchiveMetadata`].
-///
-/// NOTE: clp-s emits a superset of [`ArchiveMetadata`]'s fields per line; unknown fields are
-/// ignored.
+/// Parses a single clp-s `--print-archive-stats` stdout line into a [`NewArchive`].
 ///
 /// # Returns
 ///
-/// The parsed [`ArchiveMetadata`] on success.
+/// The parsed [`NewArchive`] on success.
 ///
 /// # Errors
 ///
 /// ## Forwarded from calls
 ///
 /// * [`serde_json::from_str`]'s errors.
-fn parse_archive_stats(line: &str) -> anyhow::Result<ArchiveMetadata> {
-    serde_json::from_str(line)
-        .with_context(|| format!("failed to parse clp-s archive stats: {line}"))
+/// * [`ArchiveTimestampRange::new`]'s errors.
+fn parse_archive_stats(line: &str) -> anyhow::Result<NewArchive> {
+    let stats: ArchiveStats = serde_json::from_str(line)
+        .with_context(|| format!("failed to parse clp-s archive stats: {line}"))?;
+    let timestamp_range = ArchiveTimestampRange::new(stats.begin_timestamp, stats.end_timestamp)
+        .with_context(|| format!("invalid timestamp range in clp-s archive stats: {line}"))?;
+    Ok(NewArchive {
+        uuid: stats.uuid,
+        timestamp_range,
+        num_uncompressed_bytes: stats.uncompressed_size,
+        num_compressed_bytes: stats.size,
+    })
 }
 
 /// Builds the log-converter command-line arguments for converting unstructured logs.
@@ -1004,6 +1026,8 @@ mod tests {
     use std::path::Path;
     use std::path::PathBuf;
 
+    use clp_rust_utils::archive::ArchiveTimestampRange;
+    use clp_rust_utils::archive::NewArchive;
     use clp_rust_utils::clp_config::AwsAuthentication;
     use clp_rust_utils::clp_config::package::config::FsIngestion;
     use clp_rust_utils::clp_config::package::config::LogsInput;
@@ -1042,6 +1066,12 @@ mod tests {
         timestamp_key: None,
         unstructured: false,
     };
+
+    const ARCHIVE_STATS: &str = concat!(
+        r#"{"id":"018e90e5-8b2a-4a61-a2fc-cac799936caf","begin_timestamp":1000,"#,
+        r#""end_timestamp":2000,"uncompressed_size":4096,"size":512,"range_index":[],"#,
+        r#""is_split":false}"#,
+    );
 
     struct FsFixture {
         root: PathBuf,
@@ -1589,6 +1619,33 @@ mod tests {
             error.to_string(),
             "failed to parse clp-s archive stats: not json"
         );
+    }
+
+    #[test]
+    fn parse_archive_stats_converts_stats_into_new_archive() -> anyhow::Result<()> {
+        assert_eq!(
+            parse_archive_stats(ARCHIVE_STATS)?,
+            NewArchive {
+                uuid: "018e90e5-8b2a-4a61-a2fc-cac799936caf".parse()?,
+                timestamp_range: ArchiveTimestampRange::new(1000, 2000)?,
+                num_uncompressed_bytes: 4096,
+                num_compressed_bytes: 512,
+            }
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn parse_archive_stats_rejects_begin_after_end() -> anyhow::Result<()> {
+        let mut stats: serde_json::Value = serde_json::from_str(ARCHIVE_STATS)?;
+        stats["begin_timestamp"] = 2001.into();
+        let line = stats.to_string();
+        let error = parse_archive_stats(&line).expect_err("a begin after the end must fail");
+        assert_eq!(
+            error.to_string(),
+            format!("invalid timestamp range in clp-s archive stats: {line}")
+        );
+        Ok(())
     }
 
     #[test]
