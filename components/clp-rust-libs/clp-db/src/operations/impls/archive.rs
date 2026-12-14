@@ -5,7 +5,10 @@ use std::collections::HashSet;
 
 use async_trait::async_trait;
 use clp_rust_utils::archive::ArchiveId;
+use clp_rust_utils::archive::ArchiveTimestampRange;
 use clp_rust_utils::archive::ArchiveUuid;
+use clp_rust_utils::archive::InvalidArchiveTimestampRangeError;
+use clp_rust_utils::archive::NewArchive;
 use clp_rust_utils::clp_config::package::config::MetadataTables;
 use clp_rust_utils::dataset::DatasetId;
 use clp_rust_utils::job_config::CompressionJobId;
@@ -25,10 +28,7 @@ use crate::operations::ArchiveManagement;
 use crate::operations::MAX_BATCH_SIZE;
 use crate::operations::MAX_SPAN_MILLISECS;
 use crate::types::ArchiveForView;
-use crate::types::ArchiveTimestampRange;
 use crate::types::ArchiveToQuery;
-use crate::types::InvalidArchiveTimestampRangeError;
-use crate::types::NewArchive;
 
 #[async_trait]
 impl<HandleType: ClpDbHandle> ArchiveLookup for HandleType {
@@ -709,7 +709,9 @@ const fn is_long_span(span_millisecs: u64) -> bool {
 #[cfg(test)]
 mod tests {
     use clp_rust_utils::archive::ArchiveId;
+    use clp_rust_utils::archive::ArchiveTimestampRange;
     use clp_rust_utils::archive::ArchiveUuid;
+    use clp_rust_utils::archive::NewArchive;
     use clp_rust_utils::dataset::DatasetId;
 
     use super::ArchiveForViewRow;
@@ -723,9 +725,7 @@ mod tests {
     use crate::error::Error;
     use crate::operations::MAX_SPAN_MILLISECS;
     use crate::types::ArchiveForView;
-    use crate::types::ArchiveTimestampRange;
     use crate::types::ArchiveToQuery;
-    use crate::types::NewArchive;
 
     const BASE_ARCHIVE: NewArchive = NewArchive {
         uuid: ArchiveUuid::from_bytes([0xa; 16]),

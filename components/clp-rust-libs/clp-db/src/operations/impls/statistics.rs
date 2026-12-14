@@ -3,6 +3,8 @@
 use std::string::FromUtf8Error;
 
 use async_trait::async_trait;
+use clp_rust_utils::archive::ArchiveTimestampRange;
+use clp_rust_utils::archive::InvalidArchiveTimestampRangeError;
 use clp_rust_utils::dataset::DatasetId;
 use sqlx::MySql;
 use sqlx::QueryBuilder;
@@ -13,9 +15,7 @@ use crate::error::Error;
 use crate::operations::MAX_BATCH_SIZE;
 use crate::operations::MAX_SPAN_MILLISECS;
 use crate::operations::MetadataStatistics;
-use crate::types::ArchiveTimestampRange;
 use crate::types::ColumnType;
-use crate::types::InvalidArchiveTimestampRangeError;
 use crate::types::SpaceSavings;
 
 #[async_trait]
@@ -230,6 +230,8 @@ fn column_name(stored: Vec<u8>) -> Result<String, Error> {
 
 #[cfg(test)]
 mod tests {
+    use clp_rust_utils::archive::ArchiveTimestampRange;
+
     use super::ArchiveSizeSums;
     use super::DatasetTimestampBounds;
     use super::InvalidTimestampBoundsError;
@@ -237,7 +239,6 @@ mod tests {
     use super::column_name;
     use super::merge_timestamp_bounds;
     use crate::error::Error;
-    use crate::types::ArchiveTimestampRange;
     use crate::types::SpaceSavings;
 
     #[test]
