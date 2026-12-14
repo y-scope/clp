@@ -8,6 +8,8 @@ use clp_rust_utils::clp_config::package::config::ResultsCache;
 use clp_rust_utils::job_config::Aggregation;
 use clp_rust_utils::job_config::QueryJobId;
 use clp_rust_utils::search_results::HITS_READY_MARKER_ID;
+use clp_rust_utils::search_results::search_document_filter;
+use clp_rust_utils::search_results::search_document_sort;
 use clp_rust_utils::task_io::query::top_n::HitProgress;
 use clp_rust_utils::task_io::query::top_n::TopNSearch;
 use mongodb::Client;
@@ -180,8 +182,8 @@ async fn read_hit_progress(
     }
 
     let pipeline = [
-        doc! { "$match": clp_rust_utils::search_results::search_document_filter() },
-        doc! { "$sort": { "timestamp": -1, "_id": 1 } },
+        doc! { "$match": search_document_filter() },
+        doc! { "$sort": search_document_sort() },
         doc! { "$limit": i64::from(limit.get()) },
         doc! { "$group": {
             "_id": null,

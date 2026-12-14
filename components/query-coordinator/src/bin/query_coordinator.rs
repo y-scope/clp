@@ -53,6 +53,7 @@ async fn main() -> anyhow::Result<()> {
         &coordinator_config,
         &spider_config,
         &config.archive_output,
+        &config.results_cache,
         db_pool,
         config.database,
     )

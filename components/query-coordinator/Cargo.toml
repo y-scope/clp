@@ -18,6 +18,7 @@ clap = { workspace = true }
 clp-db = { workspace = true }
 clp-rust-utils = { workspace = true }
 const_format = { workspace = true }
+mongodb = { workspace = true }
 rmp-serde = { workspace = true }
 secrecy = { workspace = true }
 spider-client = { workspace = true }
