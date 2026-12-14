@@ -21,15 +21,15 @@ the `compression-coordinator`-based architecture (which uses Spider) provides th
 user-experience, reliability, and performance improvements:
 
 * **Improved all-or-nothing semantics**: Compression jobs coordinated by `compression-coordinator`
-  publish all archive metadata to the `clp_<dataset>_archives` table in a single commit operation.
-  The commit operation is both transactional and idempotent, so:
+  publish all archive metadata to the `clp_archives` and `clp_long_span_archives` tables in a single
+  commit operation. The commit operation is both transactional and idempotent, so:
   * a job-level failure doesn't result in partial updates.
   * internal task retries don't result in duplicate updates.
 
   :::{warning}
   The **all-or-nothing semantics** do not apply to the column metadata table
-  (`clp_<dataset>_column_metadata`), since it's still updated during compression job execution. So
-  if a compression job fails, this table may contain partial updates. This limitation is tracked in
+  (`clp_column_metadata`), since it's still updated during compression job execution. So if a
+  compression job fails, this table may contain partial updates. This limitation is tracked in
   [y-scope/clp#2480][column-metadata-issue].
   :::
 
@@ -62,6 +62,14 @@ user-experience, reliability, and performance improvements:
   * To configure the maximum number of compression jobs that `compression-coordinator` submits to
     Spider concurrently, set `max_concurrent_jobs` in the `compression-coordinator` configuration.
 
+## Datasets
+
+`compression-coordinator` stores the metadata of every dataset's archives in the same tables
+(`clp_archives`, `clp_long_span_archives`, and `clp_column_metadata`), with each row keyed by its
+dataset's ID. A dataset is created in the `clp_datasets` table when the first compression job that
+targets it is submitted. Compression jobs that target a dataset marked as deleted (e.g., using
+[dataset-manager.sh][admin-tools-dataset-manager]) fail.
+
 ## Limitations
 
 `compression-coordinator` currently has the following limitations.
@@ -80,6 +88,7 @@ Additional capabilities will be introduced in future releases as it moves toward
 Currently, `compression-coordinator` can be deployed via Kubernetes and not via Docker Compose.
 Support for Docker Compose is planned for a future release.
 
+[admin-tools-dataset-manager]: reference-sbin-scripts/admin-tools.md#dataset-managersh
 [column-metadata-issue]: https://github.com/y-scope/clp/issues/2480
 [spider]: https://github.com/y-scope/spider
 [using-spider-scheduler]: guides-using-spider-scheduler.md
