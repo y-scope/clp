@@ -160,7 +160,7 @@ class ClpConnector:
         Reads the results of a query.
 
         :param query_id: The ID of the query.
-        :return: A list of result documents.
+        :return: A list of result documents, ordered by timestamp from newest to oldest.
         """
         collection = self._results_cache[str(query_id)]
         results = []
