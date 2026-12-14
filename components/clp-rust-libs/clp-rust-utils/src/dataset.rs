@@ -16,6 +16,8 @@ use sqlx::error::BoxDynError;
 use sqlx::mysql::MySqlTypeInfo;
 use sqlx::mysql::MySqlValueRef;
 
+use crate::clp_config::package::config::CLP_METADATA_TABLE_PREFIX;
+
 crate::types::define_id!(
     /// A dataset's ID in the metadata database (`clp_datasets.id`).
     pub DatasetId => u16
@@ -24,8 +26,8 @@ crate::types::define_id!(
 /// A validated dataset name.
 ///
 /// A dataset name is non-empty, only contains `_` or Unicode letters and numbers (general
-/// categories L and N) in the Basic Multilingual Plane, and is at most [`DATASET_NAME_MAX_LEN`]
-/// characters long.
+/// categories L and N) in the Basic Multilingual Plane, and is short enough for its longest
+/// metadata table name to fit MySQL's 64-character table-name limit.
 ///
 /// A dataset name serializes as a plain string. It deserializes from a string, validated by the
 /// same rules as its [`FromStr`] implementation, or from a `null` or missing value, which gives the
@@ -214,7 +216,18 @@ pub struct DatasetConfig {
 const CLP_DEFAULT_DATASET_NAME: &str = "default";
 
 /// The maximum number of characters in a dataset name.
-const DATASET_NAME_MAX_LEN: usize = 44;
+///
+/// The bound ensures that the longest metadata table name,
+/// `<table prefix><dataset>_<longest suffix>` with the table prefix [`CLP_METADATA_TABLE_PREFIX`],
+/// fits MySQL's 64-character table-name limit.
+const DATASET_NAME_MAX_LEN: usize =
+    MYSQL_TABLE_NAME_MAX_LEN - CLP_METADATA_TABLE_PREFIX.len() - 1 - TABLE_SUFFIX_MAX_LEN;
+
+/// The maximum number of characters in a MySQL table name.
+const MYSQL_TABLE_NAME_MAX_LEN: usize = 64;
+
+/// The length of the longest metadata table name suffix.
+const TABLE_SUFFIX_MAX_LEN: usize = "column_metadata".len();
 
 #[cfg(test)]
 mod tests {
