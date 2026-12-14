@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 use std::collections::HashSet;
+use std::fmt::Display;
 use std::hash::Hash;
 use std::num::NonZeroU32;
 use std::path::Path;
@@ -113,96 +114,7 @@ enum DelCommand {
     },
 }
 
-/// The operation that the command-line arguments request, validated.
-#[derive(Debug)]
-enum Operation {
-    /// List the archives of `dataset` whose timestamp ranges lie within `time_range`.
-    Find {
-        dataset: DatasetName,
-        time_range: TimeRange,
-    },
-
-    /// Delete the archives that `selection` selects, or only list them if `is_dry_run`.
-    Delete {
-        selection: Selection,
-        is_dry_run: bool,
-    },
-}
-
-impl Operation {
-    /// Factory function.
-    ///
-    /// Validates `command` with the `--dataset` argument `dataset`. A missing dataset defaults to
-    /// [`DatasetName::default`], except with archive IDs, which take none.
-    ///
-    /// # Returns
-    ///
-    /// The validated operation on success.
-    ///
-    /// # Errors
-    ///
-    /// ## Returned directly
-    ///
-    /// * [`anyhow::Error`] if:
-    ///   * `dataset` is given with archive IDs; or
-    ///   * an archive ID isn't a valid unsigned integer.
-    ///
-    /// ## Forwarded from calls
-    ///
-    /// * [`str::parse`]'s errors, for an invalid UUID.
-    /// * [`TimeRange::new`]'s errors.
-    fn new(dataset: Option<DatasetName>, command: Command) -> anyhow::Result<Self> {
-        let operation = match command {
-            Command::Find { begin_ts, end_ts } => Self::Find {
-                dataset: dataset.unwrap_or_default(),
-                time_range: TimeRange::new(begin_ts, end_ts)?,
-            },
-            Command::Del { dry_run, command } => {
-                let selection = match command {
-                    DelCommand::ByIds { uuid: false, ids } => {
-                        if dataset.is_some() {
-                            anyhow::bail!(
-                                "`--dataset` can't be used with archive IDs, which identify \
-                                 archives across datasets; to delete the archives of a dataset by \
-                                 UUID, pass `--uuid`"
-                            );
-                        }
-                        Selection::Ids {
-                            ids: ids
-                                .into_iter()
-                                .map(|id| match id.parse() {
-                                    Ok(raw_id) => Ok(ArchiveId::new(raw_id)),
-                                    Err(error) => Err(anyhow::anyhow!(
-                                        "invalid archive ID {id:?}: {error} (to delete archives \
-                                         by UUID, pass `--uuid`)"
-                                    )),
-                                })
-                                .collect::<Result<_, _>>()?,
-                        }
-                    }
-                    DelCommand::ByIds { uuid: true, ids } => Selection::Uuids {
-                        dataset: dataset.unwrap_or_default(),
-                        uuids: ids
-                            .iter()
-                            .map(|uuid| uuid.parse())
-                            .collect::<Result<_, _>>()?,
-                    },
-                    DelCommand::ByFilter { begin_ts, end_ts } => Selection::TimeRange {
-                        dataset: dataset.unwrap_or_default(),
-                        time_range: TimeRange::new(Some(begin_ts), Some(end_ts))?,
-                    },
-                };
-                Self::Delete {
-                    selection,
-                    is_dry_run: dry_run,
-                }
-            }
-        };
-        Ok(operation)
-    }
-}
-
-/// The archives that a deletion selects.
+/// The archives that a command selects, validated from the command-line arguments.
 #[derive(Debug)]
 enum Selection {
     /// The archives with the given IDs, across datasets.
@@ -221,6 +133,72 @@ enum Selection {
     },
 }
 
+impl Selection {
+    /// Factory function.
+    ///
+    /// A missing `--dataset` argument `dataset` defaults to [`DatasetName::default`], except with
+    /// archive IDs, which take none.
+    ///
+    /// # Returns
+    ///
+    /// The archives that `command` selects on success.
+    ///
+    /// # Errors
+    ///
+    /// ## Returned directly
+    ///
+    /// * [`anyhow::Error`] if:
+    ///   * `dataset` is given with archive IDs; or
+    ///   * an archive ID isn't a valid unsigned integer.
+    ///
+    /// ## Forwarded from calls
+    ///
+    /// * [`str::parse`]'s errors, for an invalid UUID.
+    /// * [`TimeRange::new`]'s errors.
+    fn new(dataset: Option<DatasetName>, command: &Command) -> anyhow::Result<Self> {
+        let selection = match command {
+            Command::Find { begin_ts, end_ts } => Self::TimeRange {
+                dataset: dataset.unwrap_or_default(),
+                time_range: TimeRange::new(*begin_ts, *end_ts)?,
+            },
+            Command::Del { command, .. } => match command {
+                DelCommand::ByIds { uuid: false, ids } => {
+                    anyhow::ensure!(
+                        dataset.is_none(),
+                        "`--dataset` can't be used with archive IDs, which identify archives \
+                         across datasets; to delete the archives of a dataset by UUID, pass \
+                         `--uuid`"
+                    );
+                    Self::Ids {
+                        ids: ids
+                            .iter()
+                            .map(|id| match id.parse() {
+                                Ok(raw_id) => Ok(ArchiveId::new(raw_id)),
+                                Err(error) => Err(anyhow::anyhow!(
+                                    "invalid archive ID {id:?}: {error} (to delete archives by \
+                                     UUID, pass `--uuid`)"
+                                )),
+                            })
+                            .collect::<Result<_, _>>()?,
+                    }
+                }
+                DelCommand::ByIds { uuid: true, ids } => Self::Uuids {
+                    dataset: dataset.unwrap_or_default(),
+                    uuids: ids
+                        .iter()
+                        .map(|uuid| uuid.parse())
+                        .collect::<Result<_, _>>()?,
+                },
+                DelCommand::ByFilter { begin_ts, end_ts } => Self::TimeRange {
+                    dataset: dataset.unwrap_or_default(),
+                    time_range: TimeRange::new(Some(*begin_ts), Some(*end_ts))?,
+                },
+            },
+        };
+        Ok(selection)
+    }
+}
+
 /// An archive, and the path of its directory or file on the filesystem.
 #[derive(Debug)]
 struct StoredArchive {
@@ -234,26 +212,28 @@ impl StoredArchive {
     ///
     /// # Returns
     ///
-    /// `archive`, stored under its dataset's resolved archive storage path `storage_path` and named
-    /// after its UUID.
-    fn new(archive: &ArchiveForView, storage_path: &Path) -> Self {
-        Self {
+    /// `archive`, stored under the archive storage path of its dataset `dataset` and named after
+    /// its UUID, on success.
+    ///
+    /// # Errors
+    ///
+    /// ## Returned directly
+    ///
+    /// * [`anyhow::Error`] if the archive storage path of `dataset` isn't absolute.
+    fn new(archive: &ArchiveForView, dataset: &Dataset) -> anyhow::Result<Self> {
+        let storage_path = Path::new(&dataset.config.archive_storage_path);
+        anyhow::ensure!(
+            storage_path.is_absolute(),
+            "the archive storage path `{}` of dataset `{}` isn't absolute",
+            storage_path.display(),
+            dataset.name
+        );
+        Ok(Self {
             id: archive.id,
             uuid: archive.uuid,
             path: storage_path.join(archive.uuid.to_string()),
-        }
+        })
     }
-}
-
-/// The archives whose metadata a deletion deleted.
-#[derive(Debug)]
-struct DeletedArchives {
-    /// The archives found to delete.
-    archives: Vec<StoredArchive>,
-
-    /// The number of `archives` that the deletion deleted, which is lower than their number if a
-    /// concurrent deleter deleted the others first.
-    num_deleted: u64,
 }
 
 /// A deletion whose transaction has deleted the archives' metadata, but isn't committed yet.
@@ -264,13 +244,16 @@ struct DeletedArchives {
 #[must_use = "dropping the pending deletion rolls it back"]
 struct PendingDeletion<'client> {
     transaction: ClpDbTransaction<'client>,
-    deleted_archives: DeletedArchives,
+    archives: Vec<StoredArchive>,
+    num_deleted: u64,
 }
 
 impl<'client> PendingDeletion<'client> {
     /// Factory function.
     ///
-    /// Starts a `READ COMMITTED` transaction, and runs [`find_and_delete_archives`] in it.
+    /// Finds the archives that `selection` selects and deletes their metadata, in one
+    /// `READ COMMITTED` transaction on `client`. If `is_dry_run`, only logs the archives that would
+    /// be deleted.
     ///
     /// # Returns
     ///
@@ -281,7 +264,8 @@ impl<'client> PendingDeletion<'client> {
     /// ## Forwarded from calls
     ///
     /// * [`ClpDbClient::begin_read_committed`]'s errors.
-    /// * [`find_and_delete_archives`]'s errors.
+    /// * [`find_archives`]'s errors.
+    /// * [`ArchiveManagement::delete_archives`]'s errors.
     ///
     /// # Cancel safety
     ///
@@ -292,22 +276,43 @@ impl<'client> PendingDeletion<'client> {
         client: &'client ClpDbClient,
         selection: Selection,
         is_dry_run: bool,
-        clp_home: Option<&Path>,
     ) -> anyhow::Result<Option<Self>> {
         let mut transaction = client
             .begin_read_committed()
             .await
             .context("failed to start a database transaction")?;
-        let deleted_archives =
-            find_and_delete_archives(&mut transaction, selection, is_dry_run, clp_home).await?;
-        Ok(deleted_archives.map(|deleted_archives| Self {
+        if is_dry_run {
+            tracing::info!("Running in dry-run mode.");
+        }
+        let archives = find_archives(&mut transaction, selection).await?;
+        if archives.is_empty() {
+            return Ok(None);
+        }
+        if is_dry_run {
+            for archive in &archives {
+                tracing::info!(
+                    "Would delete archive {} ({}) at {}.",
+                    archive.id,
+                    archive.uuid,
+                    archive.path.display()
+                );
+            }
+            tracing::info!("Dry-run finished.");
+            return Ok(None);
+        }
+        let ids: Vec<ArchiveId> = archives.iter().map(|archive| archive.id).collect();
+        let num_deleted = transaction
+            .delete_archives(&ids)
+            .await
+            .context("failed to delete the archives from the database")?;
+        Ok(Some(Self {
             transaction,
-            deleted_archives,
+            archives,
+            num_deleted,
         }))
     }
 
-    /// Commits the deletion, then runs [`remove_archives`] on its archives. Warns if a concurrent
-    /// deleter deleted some of the archives first.
+    /// Commits the deletion, then runs [`remove_archives`] on its archives.
     ///
     /// # Errors
     ///
@@ -316,37 +321,17 @@ impl<'client> PendingDeletion<'client> {
     /// * [`ClpDbTransaction::commit`]'s errors.
     /// * [`remove_archives`]'s errors.
     ///
-    /// # Panics
-    ///
-    /// Panics if the number of archives doesn't fit in a `u64`.
-    ///
     /// # Cancel safety
     ///
     /// This method isn't cancel safe. If the returned future is dropped after the commit, the
     /// archives that aren't removed from the filesystem yet are left there.
     async fn commit_and_remove(self) -> anyhow::Result<()> {
-        let Self {
-            transaction,
-            deleted_archives:
-                DeletedArchives {
-                    archives,
-                    num_deleted,
-                },
-        } = self;
-        transaction
+        self.transaction
             .commit()
             .await
             .context("failed to commit the deletion of the archives from the database")?;
-        tracing::info!("Deleted {num_deleted} archives from the database.");
-        let num_found = u64::try_from(archives.len()).expect("a `usize` should fit in a `u64`");
-        if num_deleted < num_found {
-            tracing::warn!(
-                "{} of the {num_found} archives found were already deleted from the database, \
-                 likely by a concurrent deleter.",
-                num_found - num_deleted
-            );
-        }
-        remove_archives(&archives).await
+        tracing::info!("Deleted {} archives from the database.", self.num_deleted);
+        remove_archives(&self.archives).await
     }
 }
 
@@ -361,19 +346,19 @@ fn main() -> ExitCode {
         dataset,
         command,
     } = Args::parse();
-    let operation = Operation::new(dataset, command).unwrap_or_else(|error| {
+    let selection = Selection::new(dataset, &command).unwrap_or_else(|error| {
         Args::command()
             .error(ErrorKind::ValueValidation, error)
             .exit()
     });
     set_up_logging(env!("CARGO_CRATE_NAME"), verbose);
-    let failure_message = match operation {
-        Operation::Find { .. } => "Failed to find the archives.",
-        Operation::Delete { .. } => "Failed to delete the archives.",
+    let failure_message = match command {
+        Command::Find { .. } => "Failed to find the archives.",
+        Command::Del { .. } => "Failed to delete the archives.",
     };
     let outcome = yaml::from_path(&config)
         .with_context(|| format!("failed to read {}", config.display()))
-        .and_then(|config| run_on_runtime(run(&config, operation)));
+        .and_then(|config| run_on_runtime(run(&config, &command, selection)));
     match outcome {
         Ok(Ok(Some(Ok(())))) => ExitCode::SUCCESS,
         Ok(Ok(None)) => {
@@ -387,78 +372,58 @@ fn main() -> ExitCode {
     }
 }
 
-/// Runs `operation` on the CLP database that the package config `config` configures.
+/// Runs `command` on the archives that `selection` selects in the CLP database that the package
+/// config `config` configures.
 ///
-/// SIGINT or SIGTERM interrupts the operation while it hasn't changed anything: while connecting,
+/// SIGINT or SIGTERM interrupts the command while it hasn't changed anything: while connecting,
 /// during `find`, and during a deletion until its transaction commits. From the commit on, a
-/// deletion runs to completion. Relative archive storage paths are resolved against `CLP_HOME`.
+/// deletion runs to completion.
 ///
 /// # Returns
 ///
-/// The operation's result, or `None` if a signal interrupts it, on success.
+/// The command's result, or `None` if a signal interrupts it, on success.
 ///
 /// # Errors
 ///
+/// ## Returned directly
+///
+/// * [`anyhow::Error`] if `config` doesn't store archives on the filesystem.
+///
 /// ## Forwarded from calls
 ///
-/// * [`check_fs_storage`]'s errors.
 /// * [`TerminationSignals::listen`]'s errors.
-async fn run(config: &Config, operation: Operation) -> anyhow::Result<Option<anyhow::Result<()>>> {
-    check_fs_storage(&config.archive_output.storage)?;
-    let clp_home = std::env::var_os("CLP_HOME").map(PathBuf::from);
+async fn run(
+    config: &Config,
+    command: &Command,
+    selection: Selection,
+) -> anyhow::Result<Option<anyhow::Result<()>>> {
+    anyhow::ensure!(
+        matches!(
+            config.archive_output.storage,
+            ArchiveOutputStorage::Fs { .. }
+        ),
+        "the archive manager doesn't support the `s3` archive storage type"
+    );
     let mut signals = TerminationSignals::listen()?;
     let client = match signals.until_signal(connect(&config.database)).await {
         Some(Ok(client)) => client,
         Some(Err(error)) => return Ok(Some(Err(error))),
         None => return Ok(None),
     };
-    match operation {
-        Operation::Find {
-            dataset,
-            time_range,
-        } => Ok(signals
-            .until_signal(find(&client, &dataset, &time_range, clp_home.as_deref()))
-            .await),
-        Operation::Delete {
-            selection,
-            is_dry_run,
-        } => {
-            let deletion = match signals
-                .until_signal(PendingDeletion::prepare(
-                    &client,
-                    selection,
-                    is_dry_run,
-                    clp_home.as_deref(),
-                ))
-                .await
-            {
-                Some(Ok(deletion)) => deletion,
-                Some(Err(error)) => return Ok(Some(Err(error))),
-                None => return Ok(None),
-            };
-            Ok(Some(match deletion {
-                Some(deletion) => deletion.commit_and_remove().await,
-                None => Ok(()),
-            }))
-        }
-    }
-}
-
-/// Checks that `storage` stores archives on the filesystem, the only storage that the archive
-/// manager supports.
-///
-/// # Errors
-///
-/// ## Returned directly
-///
-/// * [`anyhow::Error`] if `storage` stores archives on S3.
-fn check_fs_storage(storage: &ArchiveOutputStorage) -> anyhow::Result<()> {
-    match storage {
-        ArchiveOutputStorage::Fs { .. } => Ok(()),
-        ArchiveOutputStorage::S3 { .. } => {
-            anyhow::bail!("the archive manager doesn't support the `s3` archive storage type")
-        }
-    }
+    let is_dry_run = match command {
+        Command::Find { .. } => return Ok(signals.until_signal(find(&client, selection)).await),
+        Command::Del { dry_run, .. } => *dry_run,
+    };
+    let deletion = match signals
+        .until_signal(PendingDeletion::prepare(&client, selection, is_dry_run))
+        .await
+    {
+        Some(Ok(Some(deletion))) => deletion,
+        Some(Ok(None)) => return Ok(Some(Ok(()))),
+        Some(Err(error)) => return Ok(Some(Err(error))),
+        None => return Ok(None),
+    };
+    Ok(Some(deletion.commit_and_remove().await))
 }
 
 /// Connects to the CLP database that `database` configures, with the credentials from the
@@ -488,36 +453,30 @@ async fn connect(database: &DatabaseConfig) -> anyhow::Result<ClpDbClient> {
         .context("failed to connect to the CLP database")
 }
 
-/// Finds the archives of `dataset` whose timestamp ranges lie within `time_range`, on `client`, and
-/// writes them to stdout. Logs each archive that isn't on the filesystem, under its archive storage
-/// path resolved against `clp_home`.
+/// Finds the archives that `selection` selects, on `client`, and writes them to stdout. Logs each
+/// archive that isn't on the filesystem.
 ///
 /// # Errors
 ///
 /// ## Forwarded from calls
 ///
-/// * [`ClpDbClient::acquire`]'s errors.
-/// * [`find_archives_by_time_range`]'s errors.
+/// * [`ClpDbClient::begin_read_committed`]'s errors.
+/// * [`find_archives`]'s errors.
 /// * [`write_archives`]'s errors.
 ///
 /// # Cancel safety
 ///
 /// It only reads from the database, but dropping the future while it writes to stdout may leave the
 /// output truncated.
-async fn find(
-    client: &ClpDbClient,
-    dataset: &DatasetName,
-    time_range: &TimeRange,
-    clp_home: Option<&Path>,
-) -> anyhow::Result<()> {
-    let mut connection = client
-        .acquire()
-        .await
-        .context("failed to acquire a database connection")?;
-    let archives =
-        find_archives_by_time_range(&mut connection, dataset, time_range, clp_home).await?;
+async fn find(client: &ClpDbClient, selection: Selection) -> anyhow::Result<()> {
+    let archives = {
+        let mut transaction = client
+            .begin_read_committed()
+            .await
+            .context("failed to start a database transaction")?;
+        find_archives(&mut transaction, selection).await?
+    };
     if archives.is_empty() {
-        tracing::info!("No archives found within the specified time range.");
         return Ok(());
     }
     tracing::info!(
@@ -569,67 +528,8 @@ async fn write_archives(archives: &[StoredArchive]) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Finds the archives that `selection` selects on `clp_db`, with their archive storage paths
-/// resolved against `clp_home`, and deletes their metadata unless `is_dry_run`. Logs the archive
-/// IDs or UUIDs that `selection` names but that match no archive, and with `is_dry_run`, the
-/// archives that would be deleted.
-///
-/// # Returns
-///
-/// The archives whose metadata is deleted, or `None` if `is_dry_run` or if no archive is found, on
-/// success.
-///
-/// # Errors
-///
-/// ## Forwarded from calls
-///
-/// * [`find_archives_to_delete`]'s errors.
-/// * [`ArchiveManagement::delete_archives`]'s errors.
-async fn find_and_delete_archives(
-    clp_db: &mut ClpDbTransaction<'_>,
-    selection: Selection,
-    is_dry_run: bool,
-    clp_home: Option<&Path>,
-) -> anyhow::Result<Option<DeletedArchives>> {
-    if is_dry_run {
-        tracing::info!("Running in dry-run mode.");
-    }
-    let not_found_message = match selection {
-        Selection::Ids { .. } => "No archives found with matching IDs.",
-        Selection::Uuids { .. } => "No archives found with matching UUIDs.",
-        Selection::TimeRange { .. } => "No archives found within the specified time range.",
-    };
-    let archives = find_archives_to_delete(clp_db, selection, clp_home).await?;
-    if archives.is_empty() {
-        tracing::info!("{not_found_message}");
-        return Ok(None);
-    }
-    if is_dry_run {
-        for archive in &archives {
-            tracing::info!(
-                "Would delete archive {} ({}) at {}.",
-                archive.id,
-                archive.uuid,
-                archive.path.display()
-            );
-        }
-        tracing::info!("Dry-run finished.");
-        return Ok(None);
-    }
-    let ids: Vec<ArchiveId> = archives.iter().map(|archive| archive.id).collect();
-    let num_deleted = clp_db
-        .delete_archives(&ids)
-        .await
-        .context("failed to delete the archives from the database")?;
-    Ok(Some(DeletedArchives {
-        archives,
-        num_deleted,
-    }))
-}
-
-/// Finds the archives that `selection` selects on `clp_db`, with their archive storage paths
-/// resolved against `clp_home`. Logs the archive IDs or UUIDs that `selection` names but that match
-/// no archive.
+/// Finds the archives that `selection` selects on `clp_db`. Logs the archive IDs or UUIDs that
+/// `selection` names but that match no archive, and whether no archive is found at all.
 ///
 /// # Returns
 ///
@@ -639,65 +539,21 @@ async fn find_and_delete_archives(
 ///
 /// ## Returned directly
 ///
-/// * [`anyhow::Error`] if a selected archive's dataset isn't among the live datasets.
+/// * [`anyhow::Error`] if:
+///   * `selection` names a dataset that isn't a live dataset; or
+///   * a selected archive's dataset isn't a live dataset.
 ///
 /// ## Forwarded from calls
 ///
-/// * [`find_archives_by_time_range`]'s errors.
-/// * [`get_dataset`]'s errors.
-/// * [`resolve_archive_storage_path`]'s errors.
-/// * [`ArchiveLookup::find_archive_ids_by_uuids`]'s errors.
-/// * [`ArchiveLookup::find_archives_by_ids`]'s errors.
 /// * [`DatasetLookup::get_datasets`]'s errors.
-async fn find_archives_to_delete(
+/// * [`find_archives_by_ids`]'s errors.
+/// * [`ArchiveLookup::find_archive_ids_by_uuids`]'s errors.
+/// * [`ArchiveLookup::find_archives_by_time_range`]'s errors.
+/// * [`StoredArchive::new`]'s errors.
+async fn find_archives(
     clp_db: &mut ClpDbTransaction<'_>,
     selection: Selection,
-    clp_home: Option<&Path>,
 ) -> anyhow::Result<Vec<StoredArchive>> {
-    let ids = match selection {
-        Selection::Ids { ids } => ids,
-        Selection::Uuids { dataset, uuids } => {
-            let dataset = get_dataset(clp_db, &dataset).await?;
-            let ids_by_uuid = clp_db
-                .find_archive_ids_by_uuids(dataset.id, &uuids)
-                .await
-                .context("failed to find the archives by UUID")?;
-            let (ids, missing_uuids) = split_found_and_missing(&uuids, ids_by_uuid);
-            if !missing_uuids.is_empty() {
-                let missing_uuids: Vec<String> =
-                    missing_uuids.iter().map(ToString::to_string).collect();
-                tracing::warn!(
-                    "Archives with the following UUIDs don't exist in dataset `{}`: {}.",
-                    dataset.name,
-                    missing_uuids.join(", ")
-                );
-            }
-            if ids.is_empty() {
-                return Ok(Vec::new());
-            }
-            ids
-        }
-        Selection::TimeRange {
-            dataset,
-            time_range,
-        } => return find_archives_by_time_range(clp_db, &dataset, &time_range, clp_home).await,
-    };
-
-    let archives_by_id = clp_db
-        .find_archives_by_ids(&ids)
-        .await
-        .context("failed to find the archives by ID")?;
-    let (archives, missing_ids) = split_found_and_missing(&ids, archives_by_id);
-    if !missing_ids.is_empty() {
-        let missing_ids: Vec<String> = missing_ids.iter().map(ToString::to_string).collect();
-        tracing::warn!(
-            "Archives with the following IDs don't exist: {}.",
-            missing_ids.join(", ")
-        );
-    }
-    if archives.is_empty() {
-        return Ok(Vec::new());
-    }
     let datasets: HashMap<DatasetId, Dataset> = clp_db
         .get_datasets()
         .await
@@ -705,6 +561,49 @@ async fn find_archives_to_delete(
         .into_iter()
         .map(|dataset| (dataset.id, dataset))
         .collect();
+    let get_dataset = |name: &DatasetName| -> anyhow::Result<&Dataset> {
+        let Some(dataset) = datasets.values().find(|dataset| dataset.name == *name) else {
+            anyhow::bail!("dataset `{name}` doesn't exist");
+        };
+        Ok(dataset)
+    };
+    let (archives, not_found_message) = match selection {
+        Selection::Ids { ids } => (
+            find_archives_by_ids(clp_db, &ids).await?,
+            "No archives found with matching IDs.",
+        ),
+        Selection::Uuids { dataset, uuids } => {
+            let dataset_id = get_dataset(&dataset)?.id;
+            let ids_by_uuid = clp_db
+                .find_archive_ids_by_uuids(dataset_id, &uuids)
+                .await
+                .context("failed to find the archives by UUID")?;
+            let (ids, missing_uuids) = split_found_and_missing(&uuids, ids_by_uuid);
+            if !missing_uuids.is_empty() {
+                tracing::warn!(
+                    "Archives with the following UUIDs don't exist in dataset `{dataset}`: {}.",
+                    missing_uuids.join(", ")
+                );
+            }
+            (
+                find_archives_by_ids(clp_db, &ids).await?,
+                "No archives found with matching UUIDs.",
+            )
+        }
+        Selection::TimeRange {
+            dataset,
+            time_range,
+        } => (
+            clp_db
+                .find_archives_by_time_range(get_dataset(&dataset)?.id, &time_range)
+                .await
+                .context("failed to find the archives by time range")?,
+            "No archives found within the specified time range.",
+        ),
+    };
+    if archives.is_empty() {
+        tracing::info!("{not_found_message}");
+    }
     archives
         .iter()
         .map(|archive| {
@@ -714,106 +613,38 @@ async fn find_archives_to_delete(
                     archive.id, archive.dataset_id
                 )
             })?;
-            let storage_path =
-                resolve_archive_storage_path(&dataset.config.archive_storage_path, clp_home)?;
-            Ok(StoredArchive::new(archive, &storage_path))
+            StoredArchive::new(archive, dataset)
         })
         .collect()
 }
 
-/// # Type Parameters
-///
-/// * `ClpDbType` - The CLP database handle that the archives are found on.
+/// Finds the archives with the given `ids` on `clp_db`. Logs the IDs that match no archive.
 ///
 /// # Returns
 ///
-/// The archives of the live dataset named `dataset` whose timestamp ranges lie within `time_range`,
-/// with the dataset's archive storage path resolved against `clp_home`, on success.
+/// The archives among `ids`, each once, on success.
 ///
 /// # Errors
 ///
 /// ## Forwarded from calls
 ///
-/// * [`get_dataset`]'s errors.
-/// * [`resolve_archive_storage_path`]'s errors.
-/// * [`ArchiveLookup::find_archives_by_time_range`]'s errors.
-async fn find_archives_by_time_range<ClpDbType: ArchiveLookup + DatasetLookup + Send>(
-    clp_db: &mut ClpDbType,
-    dataset: &DatasetName,
-    time_range: &TimeRange,
-    clp_home: Option<&Path>,
-) -> anyhow::Result<Vec<StoredArchive>> {
-    let dataset = get_dataset(clp_db, dataset).await?;
-    let archives = clp_db
-        .find_archives_by_time_range(dataset.id, time_range)
+/// * [`ArchiveLookup::find_archives_by_ids`]'s errors.
+async fn find_archives_by_ids(
+    clp_db: &mut ClpDbTransaction<'_>,
+    ids: &[ArchiveId],
+) -> anyhow::Result<Vec<ArchiveForView>> {
+    let archives_by_id = clp_db
+        .find_archives_by_ids(ids)
         .await
-        .context("failed to find the archives by time range")?;
-    let storage_path =
-        resolve_archive_storage_path(&dataset.config.archive_storage_path, clp_home)?;
-    Ok(archives
-        .iter()
-        .map(|archive| StoredArchive::new(archive, &storage_path))
-        .collect())
-}
-
-/// # Type Parameters
-///
-/// * `ClpDbType` - The CLP database handle that the dataset is read on.
-///
-/// # Returns
-///
-/// The live dataset named `name` on success.
-///
-/// # Errors
-///
-/// ## Returned directly
-///
-/// * [`anyhow::Error`] if no live dataset is named `name`.
-///
-/// ## Forwarded from calls
-///
-/// * [`DatasetLookup::get_dataset_by_name`]'s errors.
-async fn get_dataset<ClpDbType: DatasetLookup + Send>(
-    clp_db: &mut ClpDbType,
-    name: &DatasetName,
-) -> anyhow::Result<Dataset> {
-    let Some(dataset) = clp_db
-        .get_dataset_by_name(name)
-        .await
-        .with_context(|| format!("failed to read dataset `{name}`"))?
-    else {
-        anyhow::bail!("dataset `{name}` doesn't exist");
-    };
-    Ok(dataset)
-}
-
-/// Resolves a dataset's `archive_storage_path` against `clp_home`, the package's home directory, if
-/// it's relative.
-///
-/// # Returns
-///
-/// The resolved archive storage path on success.
-///
-/// # Errors
-///
-/// ## Returned directly
-///
-/// * [`anyhow::Error`] if `archive_storage_path` is relative and `clp_home` is `None` or empty.
-fn resolve_archive_storage_path(
-    archive_storage_path: &str,
-    clp_home: Option<&Path>,
-) -> anyhow::Result<PathBuf> {
-    let path = Path::new(archive_storage_path);
-    if path.is_absolute() {
-        return Ok(path.to_path_buf());
-    }
-    let Some(clp_home) = clp_home.filter(|clp_home| !clp_home.as_os_str().is_empty()) else {
-        anyhow::bail!(
-            "the archive storage path {archive_storage_path} is relative, but `CLP_HOME` isn't \
-             set or is empty"
+        .context("failed to find the archives by ID")?;
+    let (archives, missing_ids) = split_found_and_missing(ids, archives_by_id);
+    if !missing_ids.is_empty() {
+        tracing::warn!(
+            "Archives with the following IDs don't exist: {}.",
+            missing_ids.join(", ")
         );
-    };
-    Ok(clp_home.join(path))
+    }
+    Ok(archives)
 }
 
 /// Splits the `requested` keys of a lookup by whether the lookup found a value for them.
@@ -829,22 +660,22 @@ fn resolve_archive_storage_path(
 ///
 /// * The values of `found` for the `requested` keys, each once, in the order of their keys' first
 ///   occurrence.
-/// * The `requested` keys that aren't in `found`, each once, in the order of their first
-///   occurrence.
-fn split_found_and_missing<KeyType: Copy + Eq + Hash, ValueType>(
+/// * The `requested` keys that aren't in `found`, as strings, each once, in the order of their
+///   first occurrence.
+fn split_found_and_missing<KeyType: Display + Eq + Hash, ValueType>(
     requested: &[KeyType],
     mut found: HashMap<KeyType, ValueType>,
-) -> (Vec<ValueType>, Vec<KeyType>) {
+) -> (Vec<ValueType>, Vec<String>) {
     let mut seen_keys = HashSet::new();
     let mut values = Vec::with_capacity(found.len());
     let mut missing_keys = Vec::new();
     for key in requested {
-        if !seen_keys.insert(*key) {
+        if !seen_keys.insert(key) {
             continue;
         }
         match found.remove(key) {
             Some(value) => values.push(value),
-            None => missing_keys.push(*key),
+            None => missing_keys.push(key.to_string()),
         }
     }
     (values, missing_keys)
