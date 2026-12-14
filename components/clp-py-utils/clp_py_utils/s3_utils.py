@@ -276,22 +276,13 @@ def s3_delete_objects(s3_config: S3Config, object_keys: set[str]) -> None:
     def _gen_deletion_config(objects_list: list[str]):
         return {"Objects": [{"Key": object_to_delete} for object_to_delete in objects_list]}
 
-    objects_to_delete: list[str] = []
-    for object_key in object_keys:
-        objects_to_delete.append(object_key)
-        if len(objects_to_delete) < S3_OBJECT_DELETION_BATCH_SIZE_MAX:
-            continue
-
+    keys = list(object_keys)
+    for batch_begin in range(0, len(keys), S3_OBJECT_DELETION_BATCH_SIZE_MAX):
         s3_client.delete_objects(
             Bucket=s3_config.bucket,
-            Delete=_gen_deletion_config(objects_to_delete),
-        )
-        objects_to_delete = []
-
-    if len(objects_to_delete) != 0:
-        s3_client.delete_objects(
-            Bucket=s3_config.bucket,
-            Delete=_gen_deletion_config(objects_to_delete),
+            Delete=_gen_deletion_config(
+                keys[batch_begin : batch_begin + S3_OBJECT_DELETION_BATCH_SIZE_MAX]
+            ),
         )
 
 
