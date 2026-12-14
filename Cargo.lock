@@ -1052,6 +1052,7 @@ dependencies = [
  "mongodb",
  "non-empty-string",
  "rmp-serde",
+ "secrecy",
  "serde",
  "serde_json",
  "spider-core",

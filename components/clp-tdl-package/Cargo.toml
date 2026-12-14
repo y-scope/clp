@@ -17,6 +17,7 @@ futures = { workspace = true }
 mongodb = { workspace = true }
 non-empty-string = { workspace = true }
 rmp-serde = { workspace = true }
+secrecy = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 spider-core = { workspace = true }
