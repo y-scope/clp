@@ -1,3 +1,4 @@
+import os
 import re
 from collections.abc import Generator
 from pathlib import Path
@@ -9,10 +10,21 @@ from botocore.config import Config
 from job_orchestration.scheduler.job_config import S3InputConfig
 
 from clp_py_utils.clp_config import (
+    ARCHIVE_MANAGER_ACTION_NAME,
     AwsAuthentication,
     AwsAuthType,
+    ClpConfig,
+    COMPRESSION_SCHEDULER_COMPONENT_NAME,
+    COMPRESSION_WORKER_COMPONENT_NAME,
+    FsStorage,
+    GARBAGE_COLLECTOR_COMPONENT_NAME,
+    QUERY_SCHEDULER_COMPONENT_NAME,
+    QUERY_WORKER_COMPONENT_NAME,
     S3Config,
     S3Credentials,
+    S3Storage,
+    StorageType,
+    WEBUI_COMPONENT_NAME,
 )
 from clp_py_utils.core import FileMetadata
 
@@ -27,6 +39,9 @@ S3_OBJECT_DELETION_BATCH_SIZE_MAX: Final[int] = 1000
 SCHEME_REGEXP = r"(?P<scheme>(http|https))"
 S3_PREFIX_REGEXP = r"(?P<s3>s3)"
 ENDPOINT_REGEXP = r"(?P<endpoint>[a-z0-9.-]+(\:[0-9]+)?)"
+REGION_CODE_REGEXP = r"(?P<region_code>[a-z0-9\-]+)"
+BUCKET_NAME_REGEXP = r"(?P<bucket_name>[a-z0-9.-]+)"
+KEY_PREFIX_REGEXP = r"(?P<key_prefix>[^?]+)"
 
 
 def _get_session_credentials(aws_profile: str | None = None) -> S3Credentials | None:
@@ -92,6 +107,85 @@ def get_credential_env_vars(auth: AwsAuthentication) -> dict[str, str]:
     return env_vars
 
 
+def generate_container_auth_options(
+    clp_config: ClpConfig, container_type: str
+) -> tuple[bool, list[str]]:
+    """
+    Generates Docker container authentication options for AWS S3 access based on the given type.
+    Handles authentication methods that require extra configuration (profile, env_vars).
+
+    :param clp_config: ClpConfig containing storage configurations.
+    :param container_type: Type of the calling container.
+    :return: Tuple of (whether aws config mount is needed, credential env_vars to set).
+    :raises: ValueError if environment variables are not set correctly.
+    """
+    output_storages_by_component_type: list[S3Storage | FsStorage]
+    input_storage_needed = False
+
+    if container_type in (
+        COMPRESSION_SCHEDULER_COMPONENT_NAME,
+        COMPRESSION_WORKER_COMPONENT_NAME,
+    ):
+        output_storages_by_component_type = [clp_config.archive_output.storage]
+        input_storage_needed = True
+    elif container_type in (ARCHIVE_MANAGER_ACTION_NAME,):
+        output_storages_by_component_type = [clp_config.archive_output.storage]
+    elif container_type in (WEBUI_COMPONENT_NAME,):
+        output_storages_by_component_type = [clp_config.stream_output.storage]
+    elif container_type in (
+        GARBAGE_COLLECTOR_COMPONENT_NAME,
+        QUERY_SCHEDULER_COMPONENT_NAME,
+        QUERY_WORKER_COMPONENT_NAME,
+    ):
+        output_storages_by_component_type = [
+            clp_config.archive_output.storage,
+            clp_config.stream_output.storage,
+        ]
+    else:
+        raise ValueError(f"Container type {container_type} is not valid.")
+    config_mount = False
+    add_env_vars = False
+
+    for storage in output_storages_by_component_type:
+        if StorageType.S3 == storage.type:
+            auth = storage.s3_config.aws_authentication
+            if AwsAuthType.profile == auth.type:
+                config_mount = True
+            elif AwsAuthType.env_vars == auth.type:
+                add_env_vars = True
+
+    if input_storage_needed and StorageType.S3 == clp_config.logs_input.type:
+        auth = clp_config.logs_input.aws_authentication
+        if AwsAuthType.profile == auth.type:
+            config_mount = True
+        elif AwsAuthType.env_vars == auth.type:
+            add_env_vars = True
+
+    credentials_env_vars = []
+
+    if add_env_vars:
+        access_key_id = os.getenv(AWS_ENV_VAR_ACCESS_KEY_ID)
+        secret_access_key = os.getenv(AWS_ENV_VAR_SECRET_ACCESS_KEY)
+        if access_key_id and secret_access_key:
+            credentials_env_vars.extend(
+                (
+                    f"{AWS_ENV_VAR_ACCESS_KEY_ID}={access_key_id}",
+                    f"{AWS_ENV_VAR_SECRET_ACCESS_KEY}={secret_access_key}",
+                )
+            )
+        else:
+            raise ValueError(
+                f"{AWS_ENV_VAR_ACCESS_KEY_ID} and {AWS_ENV_VAR_SECRET_ACCESS_KEY} "
+                "environment variables not set"
+            )
+        if os.getenv(AWS_ENV_VAR_SESSION_TOKEN):
+            raise ValueError(
+                f"{AWS_ENV_VAR_SESSION_TOKEN} not supported for environmental variable credentials."
+            )
+
+    return config_mount, credentials_env_vars
+
+
 def _create_s3_client(
     endpoint_url: str | None,
     region_code: str | None,
@@ -120,6 +214,44 @@ def _create_s3_client(
 
     s3_client = aws_session.client("s3", endpoint_url=endpoint_url, config=boto3_config)
     return s3_client
+
+
+def parse_s3_url(s3_url: str) -> tuple[str | None, str | None, str, str]:
+    """
+    Parses the endpoint_url, region_code, bucket, and key_prefix from the given S3 URL.
+    :param s3_url: A host-style URL or path-style URL.
+    :return: A tuple of (endpoint_url, region_code, bucket, key_prefix). A value of None is returned
+    if the endpoint_url originates from AWS.
+    :raise: ValueError if `s3_url` is not a valid host-style URL or path-style URL.
+    """
+    host_style_url_regex = re.compile(
+        rf"{SCHEME_REGEXP}://{BUCKET_NAME_REGEXP}\."
+        rf"{S3_PREFIX_REGEXP}\.({REGION_CODE_REGEXP}\.)?"
+        rf"{ENDPOINT_REGEXP}/{KEY_PREFIX_REGEXP}.*"
+    )
+    match = host_style_url_regex.match(s3_url)
+
+    if match is None:
+        path_style_url_regex = re.compile(
+            rf"{SCHEME_REGEXP}://({S3_PREFIX_REGEXP}\."
+            rf"({REGION_CODE_REGEXP}\.)?)?{ENDPOINT_REGEXP}"
+            rf"/{BUCKET_NAME_REGEXP}/{KEY_PREFIX_REGEXP}.*"
+        )
+        match = path_style_url_regex.match(s3_url)
+
+    if match is None:
+        raise ValueError(f"Unsupported URL format: {s3_url}")
+
+    scheme = match.group("scheme")
+    endpoint = match.group("endpoint")
+    region_code = match.group("region_code")
+    bucket_name = match.group("bucket_name")
+
+    s3_prefix = "s3." if match.group("s3") is not None else ""
+    endpoint_url = f"{scheme}://{s3_prefix}{endpoint}" if endpoint != AWS_ENDPOINT else None
+    key_prefix = match.group("key_prefix")
+
+    return endpoint_url, region_code, bucket_name, key_prefix
 
 
 def generate_s3_url(
@@ -214,16 +346,57 @@ def s3_put(s3_config: S3Config, src_file: Path, dest_path: str) -> None:
         )
 
 
+def s3_delete_by_key_prefix(
+    endpoint_url: str | None,
+    region_code: str | None,
+    bucket_name: str,
+    key_prefix: str,
+    s3_auth: AwsAuthentication,
+) -> None:
+    """
+    Deletes all objects under the S3 path `bucket_name`/`key_prefix`.
+
+    :param endpoint_url:
+    :param region_code:
+    :param bucket_name:
+    :param key_prefix:
+    :param s3_auth:
+    :raises: ValueError if any parameter is invalid.
+    :raises: Propagates `boto3.client.delete_objects`'s exceptions.
+    """
+    if not bool(bucket_name):
+        raise ValueError("Bucket name is not specified")
+    if not bool(key_prefix):
+        raise ValueError("Key prefix is not specified")
+
+    boto3_config = Config(retries=dict(total_max_attempts=3, mode="adaptive"))
+    s3_client = _create_s3_client(endpoint_url, region_code, s3_auth, boto3_config)
+
+    paginator = s3_client.get_paginator("list_objects_v2")
+    for page in paginator.paginate(
+        Bucket=bucket_name,
+        Prefix=key_prefix,
+        PaginationConfig={"PageSize": S3_OBJECT_DELETION_BATCH_SIZE_MAX},
+    ):
+        contents = page.get("Contents", None)
+        if contents is None:
+            continue
+
+        deletion_config = {"Objects": [{"Key": obj["Key"]} for obj in contents]}
+        s3_client.delete_objects(Bucket=bucket_name, Delete=deletion_config)
+
+
 def s3_delete_objects(s3_config: S3Config, object_keys: set[str]) -> None:
     """
-    Deletes objects from an S3 bucket. The objects are identified by their full keys in the bucket.
+    Deletes objects from an S3 bucket. The objects are identified by keys relative to
+    `s3_config.key_prefix`.
 
     Note: The AWS S3 `DeleteObjects` API, used by `boto3.client.delete_objects`, supports a maximum
     of 1,000 objects per request. This method splits the provided keys into batches of up to 1,000
     and issues multiple delete requests until all objects are removed.
 
     :param s3_config: The S3 config specifying the credentials and the bucket to perform deletion.
-    :param object_keys: The set of full object keys to delete.
+    :param object_keys: The set of object keys to delete, relative to `s3_config.key_prefix`.
     :raises: Propagates `boto3.client`'s exceptions.
     :raises: Propagates `boto3.client.delete_object`'s exceptions.
     """
@@ -235,13 +408,22 @@ def s3_delete_objects(s3_config: S3Config, object_keys: set[str]) -> None:
     def _gen_deletion_config(objects_list: list[str]):
         return {"Objects": [{"Key": object_to_delete} for object_to_delete in objects_list]}
 
-    keys = list(object_keys)
-    for batch_begin in range(0, len(keys), S3_OBJECT_DELETION_BATCH_SIZE_MAX):
+    objects_to_delete: list[str] = []
+    for relative_obj_key in object_keys:
+        objects_to_delete.append(s3_config.key_prefix + relative_obj_key)
+        if len(objects_to_delete) < S3_OBJECT_DELETION_BATCH_SIZE_MAX:
+            continue
+
         s3_client.delete_objects(
             Bucket=s3_config.bucket,
-            Delete=_gen_deletion_config(
-                keys[batch_begin : batch_begin + S3_OBJECT_DELETION_BATCH_SIZE_MAX]
-            ),
+            Delete=_gen_deletion_config(objects_to_delete),
+        )
+        objects_to_delete = []
+
+    if len(objects_to_delete) != 0:
+        s3_client.delete_objects(
+            Bucket=s3_config.bucket,
+            Delete=_gen_deletion_config(objects_to_delete),
         )
 
 

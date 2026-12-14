@@ -3,13 +3,15 @@ import multiprocessing
 import time
 from contextlib import closing
 
+import msgpack
 from clp_py_utils.clp_config import (
     Database,
     QUERY_JOBS_TABLE_NAME,
 )
-from clp_py_utils.clp_metadata_db_utils import fetch_live_datasets
+from clp_py_utils.clp_metadata_db_utils import fetch_existing_datasets
 from clp_py_utils.sql_adapter import SqlAdapter
-from job_orchestration.scheduler.constants import QueryJobStatus
+from job_orchestration.scheduler.constants import QueryJobStatus, QueryJobType
+from job_orchestration.scheduler.scheduler_data import QueryJobConfig
 
 
 async def run_function_in_process(function, *args, initializer=None, init_args=None):
@@ -47,10 +49,32 @@ async def run_function_in_process(function, *args, initializer=None, init_args=N
         pool.close()
 
 
+def submit_query_job(
+    sql_adapter: SqlAdapter, job_config: QueryJobConfig, job_type: QueryJobType
+) -> int:
+    """
+    Submits a query job.
+    :param sql_adapter:
+    :param job_config:
+    :param job_type:
+    :return: The job's ID.
+    """
+    with (
+        closing(sql_adapter.create_connection(True)) as db_conn,
+        closing(db_conn.cursor(dictionary=True)) as db_cursor,
+    ):
+        # Create job
+        db_cursor.execute(
+            f"INSERT INTO `{QUERY_JOBS_TABLE_NAME}` (`job_config`, `type`) VALUES (%s, %s)",
+            (msgpack.packb(job_config.model_dump()), job_type),
+        )
+        db_conn.commit()
+        return db_cursor.lastrowid
+
+
 def validate_datasets_exist(db_config: Database, datasets: list[str]) -> None:
     """
-    Validates that all datasets in `datasets` exist in the metadata database and aren't marked as
-    deleted.
+    Validates that all datasets in `datasets` exist in the metadata database.
 
     :param db_config:
     :param datasets:
@@ -63,10 +87,8 @@ def validate_datasets_exist(db_config: Database, datasets: list[str]) -> None:
         closing(sql_adapter.create_connection(True)) as db_conn,
         closing(db_conn.cursor(dictionary=True)) as db_cursor,
     ):
-        live_dataset_names = {
-            dataset.name for dataset in fetch_live_datasets(db_cursor, table_prefix)
-        }
-        missing = [ds for ds in datasets if ds not in live_dataset_names]
+        existing_datasets = fetch_existing_datasets(db_cursor, table_prefix)
+        missing = [ds for ds in datasets if ds not in existing_datasets]
         if len(missing) > 0:
             err_msg = f"Dataset(s) {missing} don't exist."
             raise ValueError(err_msg)

@@ -5,13 +5,29 @@ import shutil
 from datetime import datetime, timezone
 
 from bson import ObjectId
-from clp_py_utils.clp_config import ArchiveOutput, StorageType
+from clp_py_utils.clp_config import (
+    ArchiveOutput,
+    FsStorage,
+    StorageEngine,
+    StorageType,
+)
 from clp_py_utils.s3_utils import s3_delete_objects
 
 from job_orchestration.garbage_collector.constants import ARCHIVE_GARBAGE_COLLECTOR_NAME
 
 # Not from `get_logger`, which would add a second console handler to the collector's logger.
 logger = logging.getLogger(ARCHIVE_GARBAGE_COLLECTOR_NAME)
+
+
+def validate_storage_type(output_config: ArchiveOutput, storage_engine: str) -> None:
+    storage_type = output_config.storage.type
+    if StorageType.S3 == storage_type:
+        if StorageEngine.CLP_S != storage_engine:
+            raise ValueError(
+                f"{storage_type} is not supported when using storage engine {storage_engine}"
+            )
+    elif StorageType.FS != storage_type:
+        raise ValueError(f"Unsupported Storage type: {storage_type}")
 
 
 def get_oid_with_expiry_time(expiry_epoch_secs: int) -> ObjectId:
@@ -33,11 +49,37 @@ def validate_storage_path(output_config: ArchiveOutput, storage_path: str) -> No
         raise ValueError(f"Archive storage path `{storage_path}` isn't absolute.")
 
 
+def execute_fs_deletion(fs_storage_config: FsStorage, candidate: str) -> None:
+    """
+    Deletes a candidate (either a directory or a file) from the filesystem storage. The full path
+    of the candidate is constructed as `fs_storage_config.directory / candidate`. The function
+    performs no action if the candidate does not exist.
+
+    :param fs_storage_config:
+    :param candidate: Relative path of the file or directory to delete.
+    """
+    _delete_fs_path(fs_storage_config.directory / candidate)
+
+
+def execute_deletion(output_config: ArchiveOutput, deletion_candidates: set[str]) -> None:
+    storage_config = output_config.storage
+    storage_type = storage_config.type
+
+    if StorageType.S3 == storage_type:
+        s3_delete_objects(storage_config.s3_config, deletion_candidates)
+    elif StorageType.FS == storage_type:
+        for candidate in deletion_candidates:
+            execute_fs_deletion(storage_config, candidate)
+    else:
+        raise ValueError(f"Unsupported Storage type: {storage_type}")
+
+
 def execute_deletion_by_storage_paths(
     output_config: ArchiveOutput, storage_paths: set[str]
 ) -> None:
     """
-    Deletes archives by their full storage paths.
+    Deletes archives by their full storage paths. Unlike `execute_deletion`'s candidates, the paths
+    aren't relative to the configured directory or key prefix.
 
     :param output_config:
     :param storage_paths: Absolute paths for FS, or full object keys in the configured bucket for
@@ -50,7 +92,9 @@ def execute_deletion_by_storage_paths(
     storage_type = storage_config.type
 
     if StorageType.S3 == storage_type:
-        s3_delete_objects(storage_config.s3_config, storage_paths)
+        # `s3_delete_objects` prepends `key_prefix`, which `storage_paths` already include.
+        s3_config = storage_config.s3_config.model_copy(update={"key_prefix": ""})
+        s3_delete_objects(s3_config, storage_paths)
     elif StorageType.FS == storage_type:
         for storage_path in storage_paths:
             _delete_fs_path(pathlib.Path(storage_path))

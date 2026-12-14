@@ -125,6 +125,26 @@ def _get_table_name(prefix: str, suffix: str, dataset: str | None) -> str:
     return table_name
 
 
+def create_datasets_table(db_cursor, table_prefix: str) -> None:
+    """
+    Creates the datasets information table.
+
+    :param db_cursor: The database cursor to execute the table creation.
+    :param table_prefix: A string to prepend to the table name.
+    """
+    # For a description of the table, see
+    # `../../../docs/src/dev-docs/design-metadata-db.md`
+    db_cursor.execute(
+        f"""
+        CREATE TABLE IF NOT EXISTS `{get_datasets_table_name(table_prefix)}` (
+            `name` VARCHAR(255) NOT NULL,
+            `archive_storage_directory` VARCHAR(4096) NOT NULL,
+            PRIMARY KEY (`name`)
+        )
+        """
+    )
+
+
 def add_dataset(
     db_conn,
     db_cursor,
@@ -230,6 +250,40 @@ def create_metadata_db_tables(db_cursor, table_prefix: str, dataset: str | None 
     _create_files_table(db_cursor, table_prefix, dataset)
 
 
+def delete_archives_from_metadata_db(
+    db_cursor, archive_ids: list[str], table_prefix: str, dataset: str | None
+) -> None:
+    """
+    Deletes archives from the metadata database specified by a list of IDs. It also deletes
+    the associated entries from the `files` table that reference these archives.
+
+    The order of deletion follows the foreign key constraints, ensuring no violations occur during
+    the process.
+
+    :param db_cursor:
+    :param archive_ids: The list of archive to delete.
+    :param table_prefix:
+    :param dataset:
+    """
+    ids_list_string = ", ".join(["%s"] * len(archive_ids))
+
+    db_cursor.execute(
+        f"""
+        DELETE FROM `{get_files_table_name(table_prefix, dataset)}`
+        WHERE archive_id in ({ids_list_string})
+        """,
+        archive_ids,
+    )
+
+    db_cursor.execute(
+        f"""
+        DELETE FROM `{get_archives_table_name(table_prefix, dataset)}`
+        WHERE id in ({ids_list_string})
+        """,
+        archive_ids,
+    )
+
+
 def delete_archives_from_shared_metadata_tables(
     db_cursor, table_prefix: str, dataset_id: int, archives: list[SharedArchiveKey]
 ) -> None:
@@ -265,6 +319,34 @@ def delete_archives_from_shared_metadata_tables(
             if archive.end_timestamp_millisecs - archive.begin_timestamp_millisecs
             > _MAX_SPAN_MILLISECS
         ],
+    )
+
+
+def delete_dataset_from_metadata_db(db_cursor, table_prefix: str, dataset: str) -> None:
+    """
+    Deletes all tables associated with `dataset` from the metadata database.
+
+    :param db_cursor:
+    :param table_prefix:
+    :param dataset:
+    """
+    # Drop tables in an order such that no foreign key constraint is violated.
+    tables_in_removal_order = [
+        get_column_metadata_table_name(table_prefix, dataset),
+        get_files_table_name(table_prefix, dataset),
+        get_archives_table_name(table_prefix, dataset),
+    ]
+
+    for table in tables_in_removal_order:
+        db_cursor.execute(f"DROP TABLE IF EXISTS `{table}`")
+
+    # Remove the dataset row from the datasets table
+    db_cursor.execute(
+        f"""
+        DELETE FROM `{get_datasets_table_name(table_prefix)}`
+        WHERE name = %s
+        """,
+        (dataset,),
     )
 
 
