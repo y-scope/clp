@@ -32,10 +32,7 @@ use utoipa_axum::routes;
 
 use crate::client::Client;
 use crate::client::ClientError;
-use crate::client::CompressionUsage;
-use crate::client::CompressionUsageParams;
 use crate::client::QueryConfig;
-use crate::client::ValidatedCompressionUsageParams;
 pub use crate::sse::SseEncoding;
 use crate::sse::SseResponse;
 use crate::webui_client::WebuiClient;
@@ -81,7 +78,6 @@ pub fn from_app_state(state: AppState) -> Result<axum::Router, serde_json::Error
         .routes(routes!(query_results))
         .routes(routes!(query_timeline))
         .routes(routes!(cancel_query))
-        .routes(routes!(compression_usage))
         .split_for_parts();
     let api_json = api.to_json()?;
     let public_routes = public_routes
@@ -100,17 +96,14 @@ mod api_doc {
     // Using `super::...` can cause `super` to appear as a tag in the generated OpenAPI
     // documentation. Importing the paths directly prevents this issue.
     use super::__path_cancel_query;
-    use super::__path_compression_usage;
     use super::__path_health;
     use super::__path_query;
     use super::__path_query_results;
     use super::__path_query_timeline;
     use super::__path_stream_query;
-    use super::CompressionUsage;
     use super::OpenApi;
     use super::OpenApiRouter;
     use super::webui;
-    use crate::client::CompressionJobStatus;
 
     #[derive(utoipa::OpenApi)]
     #[openapi(
@@ -125,10 +118,8 @@ mod api_doc {
             stream_query,
             query_results,
             query_timeline,
-            cancel_query,
-            compression_usage
-        ),
-        components(schemas(CompressionUsage, CompressionJobStatus))
+            cancel_query
+        )
     )]
     pub struct ApiDoc;
 
@@ -541,42 +532,6 @@ async fn cancel_query(
     }
 }
 
-#[utoipa::path(
-    get,
-    path = "/usage/compression",
-    description = "Gets resource usage statistics for compression jobs \
-        within the given time range.",
-    params(CompressionUsageParams),
-    responses(
-        (status = OK, body = Vec<CompressionUsage>),
-        (status = BAD_REQUEST, body = String, content_type = "text/plain",
-            description = "Invalid query parameters \
-            (e.g., time_range_begin_millisecs > time_range_end_millisecs, \
-            missing required fields)"),
-        (status = INTERNAL_SERVER_ERROR)
-    )
-)]
-async fn compression_usage(
-    State(client): State<Client>,
-    Query(params): Query<CompressionUsageParams>,
-) -> Result<Json<Vec<CompressionUsage>>, HandlerError> {
-    let validated = ValidatedCompressionUsageParams::try_from(params)?;
-    tracing::info!(
-        "Fetching compression usage: begin={}, end={}, job_statuses={:?}",
-        validated.time_range_begin.timestamp_millis(),
-        validated.time_range_end.timestamp_millis(),
-        validated.job_statuses,
-    );
-    Ok(Json(
-        client
-            .get_compression_usage(&validated)
-            .await
-            .inspect_err(|err| {
-                tracing::error!("Failed to fetch compression usage: {:?}", err);
-            })?,
-    ))
-}
-
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
@@ -589,7 +544,6 @@ mod tests {
     use axum::http::header::ACCESS_CONTROL_ALLOW_ORIGIN;
     use axum::http::header::CONTENT_TYPE;
     use axum::http::header::ORIGIN;
-    use axum::routing::get;
     use clp_rust_utils::clp_config::package::config::Config;
     use clp_rust_utils::clp_config::package::config::Package;
     use clp_rust_utils::clp_config::package::config::StorageEngine;
@@ -652,20 +606,6 @@ mod tests {
             "{response_body}"
         );
         Ok(())
-    }
-
-    /// Builds a minimal Axum app that validates compression usage params via
-    /// [`TryFrom<CompressionUsageParams>`] and returns the resolved status integer codes on
-    /// success. No real database is needed.
-    fn compression_usage_test_app() -> axum::Router {
-        axum::Router::new().route(
-            "/usage/compression",
-            get(|Query(params): Query<CompressionUsageParams>| async move {
-                let validated = ValidatedCompressionUsageParams::try_from(params)?;
-                let codes: Vec<i32> = validated.job_statuses.into_iter().map(i32::from).collect();
-                Ok::<_, HandlerError>(axum::Json(codes))
-            }),
-        )
     }
 
     /// Builds the application router for the CLP-S storage engine, with clients whose `MySQL` and
@@ -902,264 +842,5 @@ mod tests {
         let response = HandlerError::from(error).into_response();
         assert_eq!(response.status(), StatusCode::GATEWAY_TIMEOUT);
         assert_eq!(get_body(response).await, expected);
-    }
-
-    #[tokio::test]
-    async fn reject_begin_greater_than_end() -> anyhow::Result<()> {
-        let app = compression_usage_test_app();
-        let response = app
-            .oneshot(
-                Request::builder()
-                    .uri(
-                        "/usage/compression?time_range_begin_millisecs=200&\
-                         time_range_end_millisecs=100",
-                    )
-                    .body(Body::empty())?,
-            )
-            .await?;
-        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-        let body = get_body(response).await;
-        assert!(body.contains("time_range_begin_millisecs must be <= time_range_end_millisecs"));
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn reject_unknown_job_status() -> anyhow::Result<()> {
-        let app = compression_usage_test_app();
-        let response = app
-            .oneshot(
-                Request::builder()
-                    .uri(
-                        "/usage/compression?time_range_begin_millisecs=0&\
-                         time_range_end_millisecs=100&job_status=UNKNOWN",
-                    )
-                    .body(Body::empty())?,
-            )
-            .await?;
-        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-        let body = get_body(response).await;
-        assert!(body.contains("Unknown job_status: UNKNOWN"));
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn accept_lowercase_job_status() -> anyhow::Result<()> {
-        let app = compression_usage_test_app();
-        let response = app
-            .oneshot(
-                Request::builder()
-                    .uri(
-                        "/usage/compression?time_range_begin_millisecs=0&\
-                         time_range_end_millisecs=100&job_status=succeeded",
-                    )
-                    .body(Body::empty())?,
-            )
-            .await?;
-        assert_eq!(response.status(), StatusCode::OK);
-        let body = get_body(response).await;
-        assert_eq!(body, "[2]"); // succeeded → 2
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn accept_valid_params_with_defaults() -> anyhow::Result<()> {
-        let app = compression_usage_test_app();
-        let response = app
-            .oneshot(
-                Request::builder()
-                    .uri(
-                        "/usage/compression?time_range_begin_millisecs=0&\
-                         time_range_end_millisecs=100",
-                    )
-                    .body(Body::empty())?,
-            )
-            .await?;
-        assert_eq!(response.status(), StatusCode::OK);
-        let body = get_body(response).await;
-        assert_eq!(body, "[2,3]"); // SUCCEEDED, FAILED
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn accept_comma_separated_job_status() -> anyhow::Result<()> {
-        let app = compression_usage_test_app();
-        let response = app
-            .oneshot(
-                Request::builder()
-                    .uri(
-                        "/usage/compression?time_range_begin_millisecs=0&\
-                         time_range_end_millisecs=100&job_status=SUCCEEDED,RUNNING",
-                    )
-                    .body(Body::empty())?,
-            )
-            .await?;
-        assert_eq!(response.status(), StatusCode::OK);
-        let body = get_body(response).await;
-        assert_eq!(body, "[2,1]"); // SUCCEEDED, RUNNING
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn accept_spaces_around_commas() -> anyhow::Result<()> {
-        let app = compression_usage_test_app();
-        let response = app
-            .oneshot(
-                Request::builder()
-                    .uri(
-                        "/usage/compression?time_range_begin_millisecs=0&\
-                         time_range_end_millisecs=100&job_status=SUCCEEDED%2C+FAILED",
-                    )
-                    .body(Body::empty())?,
-            )
-            .await?;
-        assert_eq!(response.status(), StatusCode::OK);
-        let body = get_body(response).await;
-        assert_eq!(body, "[2,3]"); // SUCCEEDED, FAILED
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn accept_trailing_comma() -> anyhow::Result<()> {
-        let app = compression_usage_test_app();
-        let response = app
-            .oneshot(
-                Request::builder()
-                    .uri(
-                        "/usage/compression?time_range_begin_millisecs=0&\
-                         time_range_end_millisecs=100&job_status=SUCCEEDED,",
-                    )
-                    .body(Body::empty())?,
-            )
-            .await?;
-        assert_eq!(response.status(), StatusCode::OK);
-        let body = get_body(response).await;
-        assert_eq!(body, "[2]"); // trailing comma ignored
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn accept_single_job_status() -> anyhow::Result<()> {
-        let app = compression_usage_test_app();
-        let response = app
-            .oneshot(
-                Request::builder()
-                    .uri(
-                        "/usage/compression?time_range_begin_millisecs=0&\
-                         time_range_end_millisecs=100&job_status=FAILED",
-                    )
-                    .body(Body::empty())?,
-            )
-            .await?;
-        assert_eq!(response.status(), StatusCode::OK);
-        let body = get_body(response).await;
-        assert_eq!(body, "[3]");
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn reject_missing_time_range_begin_millisecs() -> anyhow::Result<()> {
-        let app = compression_usage_test_app();
-        let response = app
-            .oneshot(
-                Request::builder()
-                    .uri("/usage/compression?time_range_end_millisecs=100")
-                    .body(Body::empty())?,
-            )
-            .await?;
-        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-        let body = get_body(response).await;
-        assert!(
-            body.contains("time_range_begin_millisecs") || body.contains("deserialize"),
-            "expected error about missing time_range_begin_millisecs, got: {body}"
-        );
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn reject_empty_job_status() -> anyhow::Result<()> {
-        let app = compression_usage_test_app();
-        let response = app
-            .oneshot(
-                Request::builder()
-                    .uri(
-                        "/usage/compression?time_range_begin_millisecs=0&\
-                         time_range_end_millisecs=100&job_status=",
-                    )
-                    .body(Body::empty())?,
-            )
-            .await?;
-        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-        let body = get_body(response).await;
-        assert!(
-            body.contains("at least one valid status"),
-            "expected error about empty job_status, got: {body}"
-        );
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn reject_zero_limit() -> anyhow::Result<()> {
-        let app = compression_usage_test_app();
-        let response = app
-            .oneshot(
-                Request::builder()
-                    .uri(
-                        "/usage/compression?time_range_begin_millisecs=0&\
-                         time_range_end_millisecs=100&limit=0",
-                    )
-                    .body(Body::empty())?,
-            )
-            .await?;
-        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-        let body = get_body(response).await;
-        assert!(
-            body.contains("limit must be > 0"),
-            "expected error about limit, got: {body}"
-        );
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn reject_negative_limit() -> anyhow::Result<()> {
-        let app = compression_usage_test_app();
-        let response = app
-            .oneshot(
-                Request::builder()
-                    .uri(
-                        "/usage/compression?time_range_begin_millisecs=0&\
-                         time_range_end_millisecs=100&limit=-1",
-                    )
-                    .body(Body::empty())?,
-            )
-            .await?;
-        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-        let body = get_body(response).await;
-        assert!(
-            body.contains("limit must be > 0"),
-            "expected error about limit, got: {body}"
-        );
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn reject_duplicate_job_status() -> anyhow::Result<()> {
-        let app = compression_usage_test_app();
-        let response = app
-            .oneshot(
-                Request::builder()
-                    .uri(
-                        "/usage/compression?time_range_begin_millisecs=0&\
-                         time_range_end_millisecs=100&job_status=SUCCEEDED,SUCCEEDED",
-                    )
-                    .body(Body::empty())?,
-            )
-            .await?;
-        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-        let body = get_body(response).await;
-        assert!(
-            body.contains("Duplicate job_status"),
-            "expected error about duplicate job_status, got: {body}"
-        );
-        Ok(())
     }
 }
