@@ -257,15 +257,14 @@ def s3_put(s3_config: S3Config, src_file: Path, dest_path: str) -> None:
 
 def s3_delete_objects(s3_config: S3Config, object_keys: set[str]) -> None:
     """
-    Deletes objects from an S3 bucket. The objects are identified by keys relative to
-    `s3_config.key_prefix`.
+    Deletes objects from an S3 bucket. The objects are identified by their full keys in the bucket.
 
     Note: The AWS S3 `DeleteObjects` API, used by `boto3.client.delete_objects`, supports a maximum
     of 1,000 objects per request. This method splits the provided keys into batches of up to 1,000
     and issues multiple delete requests until all objects are removed.
 
     :param s3_config: The S3 config specifying the credentials and the bucket to perform deletion.
-    :param object_keys: The set of object keys to delete, relative to `s3_config.key_prefix`.
+    :param object_keys: The set of full object keys to delete.
     :raises: Propagates `boto3.client`'s exceptions.
     :raises: Propagates `boto3.client.delete_object`'s exceptions.
     """
@@ -278,8 +277,8 @@ def s3_delete_objects(s3_config: S3Config, object_keys: set[str]) -> None:
         return {"Objects": [{"Key": object_to_delete} for object_to_delete in objects_list]}
 
     objects_to_delete: list[str] = []
-    for relative_obj_key in object_keys:
-        objects_to_delete.append(s3_config.key_prefix + relative_obj_key)
+    for object_key in object_keys:
+        objects_to_delete.append(object_key)
         if len(objects_to_delete) < S3_OBJECT_DELETION_BATCH_SIZE_MAX:
             continue
 

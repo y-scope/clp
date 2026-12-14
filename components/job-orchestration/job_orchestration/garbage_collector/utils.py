@@ -5,11 +5,7 @@ import shutil
 from datetime import datetime, timezone
 
 from bson import ObjectId
-from clp_py_utils.clp_config import (
-    ArchiveOutput,
-    StorageEngine,
-    StorageType,
-)
+from clp_py_utils.clp_config import ArchiveOutput, StorageType
 from clp_py_utils.s3_utils import s3_delete_objects
 
 from job_orchestration.garbage_collector.constants import ARCHIVE_GARBAGE_COLLECTOR_NAME
@@ -18,14 +14,9 @@ from job_orchestration.garbage_collector.constants import ARCHIVE_GARBAGE_COLLEC
 logger = logging.getLogger(ARCHIVE_GARBAGE_COLLECTOR_NAME)
 
 
-def validate_storage_type(output_config: ArchiveOutput, storage_engine: str) -> None:
+def validate_storage_type(output_config: ArchiveOutput) -> None:
     storage_type = output_config.storage.type
-    if StorageType.S3 == storage_type:
-        if StorageEngine.CLP_S != storage_engine:
-            raise ValueError(
-                f"{storage_type} is not supported when using storage engine {storage_engine}"
-            )
-    elif StorageType.FS != storage_type:
+    if storage_type not in (StorageType.FS, StorageType.S3):
         raise ValueError(f"Unsupported Storage type: {storage_type}")
 
 
@@ -65,9 +56,7 @@ def execute_deletion_by_storage_paths(
     storage_type = storage_config.type
 
     if StorageType.S3 == storage_type:
-        # `s3_delete_objects` prepends `key_prefix`, which `storage_paths` already include.
-        s3_config = storage_config.s3_config.model_copy(update={"key_prefix": ""})
-        s3_delete_objects(s3_config, storage_paths)
+        s3_delete_objects(storage_config.s3_config, storage_paths)
     elif StorageType.FS == storage_type:
         for storage_path in storage_paths:
             _delete_fs_path(pathlib.Path(storage_path))
