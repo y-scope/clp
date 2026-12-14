@@ -30,7 +30,6 @@ use spider_core::task::ExecutionPolicy;
 use spider_core::task::TimeoutPolicy;
 use spider_core::types::id::JobId as SpiderJobId;
 use spider_core::types::id::ResourceGroupId;
-use sqlx::MySqlPool;
 
 use crate::Error;
 use crate::compression_job_submitter::CompressionJobOutcome;
@@ -50,7 +49,6 @@ pub struct SpiderOption {
 
 /// Resources and execution options shared by compression job handles.
 pub struct CompressionJobHandleContext {
-    pub db_pool: MySqlPool,
     pub clp_db: ClpDbClient,
     pub archive_output: ArchiveOutput,
     pub spider_option: SpiderOption,
@@ -345,6 +343,7 @@ impl<SubmitterType: CompressionJobSubmitter> CompressionJobHandle<SubmitterType>
     ///
     /// ## Forwarded from calls
     ///
+    /// * [`ClpDbClient::acquire`]'s errors.
     /// * [`sqlx::query::QueryAs::fetch_all`]'s errors.
     /// * [`CompressionInputBuilder::add`]'s errors.
     /// * [`NonEmptyString::new`]'s errors, as [`Error::EmptyS3ObjectMetadataField`], if the stored
@@ -382,6 +381,7 @@ impl<SubmitterType: CompressionJobSubmitter> CompressionJobHandle<SubmitterType>
 
         let mut input_builder =
             CompressionInputBuilder::new(config.s3_config.clone(), self.target_archive_size);
+        let mut connection = self.context.clp_db.acquire().await?;
         for chunk in sorted_metadata_ids.chunks(FETCH_CHUNK_SIZE) {
             let mut query_builder = sqlx::QueryBuilder::<sqlx::MySql>::new(format!(
                 "SELECT `id`, `bucket`, `key`, `size` FROM \
@@ -398,7 +398,7 @@ impl<SubmitterType: CompressionJobSubmitter> CompressionJobHandle<SubmitterType>
 
             let metadata_rows = query_builder
                 .build_query_as::<S3ObjectMetadataRow>()
-                .fetch_all(&self.context.db_pool)
+                .fetch_all(connection.sqlx_connection())
                 .await?;
 
             let mut row_iter = metadata_rows.into_iter().peekable();
@@ -588,6 +588,7 @@ impl<SubmitterType: CompressionJobSubmitter> CompressionJobHandle<SubmitterType>
     ///
     /// ## Forwarded from calls
     ///
+    /// * [`ClpDbClient::acquire`]'s errors.
     /// * [`sqlx::query::Query::execute`]'s errors.
     /// * [`i32::try_from`]'s errors, as [`Error::TooManyCompressionTasks`], if `num_tasks` exceeds
     ///   `i32`'s range.
@@ -607,7 +608,7 @@ impl<SubmitterType: CompressionJobSubmitter> CompressionJobHandle<SubmitterType>
         .bind(CompressionJobStatus::Running)
         .bind(num_tasks)
         .bind(self.compression_job_id)
-        .execute(&self.context.db_pool)
+        .execute(self.context.clp_db.acquire().await?.sqlx_connection())
         .await?;
 
         Ok(())
@@ -685,13 +686,14 @@ impl<SubmitterType: CompressionJobSubmitter> CompressionJobHandle<SubmitterType>
     ///
     /// ## Forwarded from calls
     ///
+    /// * [`ClpDbClient::acquire`]'s errors.
     /// * [`sqlx::query::QueryScalar::fetch_optional`]'s errors.
     async fn get_job_status(&self) -> Result<CompressionJobStatus, Error> {
         let job_status: CompressionJobStatus = sqlx::query_scalar(formatcp!(
             "SELECT `status` FROM `{COMPRESSION_JOBS_TABLE_NAME}` WHERE `id` = ?"
         ))
         .bind(self.compression_job_id)
-        .fetch_optional(&self.context.db_pool)
+        .fetch_optional(self.context.clp_db.acquire().await?.sqlx_connection())
         .await?
         .ok_or(Error::CompressionJobNotFound(self.compression_job_id))?;
 
@@ -713,6 +715,7 @@ impl<SubmitterType: CompressionJobSubmitter> CompressionJobHandle<SubmitterType>
     ///
     /// ## Forwarded from calls
     ///
+    /// * [`ClpDbClient::acquire`]'s errors.
     /// * [`sqlx::query::Query::execute`]'s errors.
     /// * [`Self::get_job_status`]'s errors.
     async fn mark_job_failed(&self, status_message: &str) -> Result<MarkJobFailedOutcome, Error> {
@@ -726,7 +729,7 @@ impl<SubmitterType: CompressionJobSubmitter> CompressionJobHandle<SubmitterType>
         .bind(self.compression_job_id)
         .bind(CompressionJobStatus::Pending)
         .bind(CompressionJobStatus::Running)
-        .execute(&self.context.db_pool)
+        .execute(self.context.clp_db.acquire().await?.sqlx_connection())
         .await?;
         if result.rows_affected() != 0 {
             return Ok(MarkJobFailedOutcome::Marked);
@@ -872,7 +875,7 @@ mod tests {
     impl CompressionJobHandle<UnreachableSubmitter> {
         /// # Returns
         ///
-        /// A compression job handle for policy tests, with database clients that connect lazily.
+        /// A compression job handle for policy tests, with a database client that connects lazily.
         ///
         /// # Panics
         ///
@@ -881,12 +884,13 @@ mod tests {
             use clp_rust_utils::clp_config::package::config::Database;
             use clp_rust_utils::types::non_empty_string::ExpectedNonEmpty;
 
-            let db_pool = MySqlPool::connect_lazy("mysql://localhost/clp-db")
-                .expect("the fixture database URL is valid");
             Self::new(
                 Arc::new(CompressionJobHandleContext {
-                    clp_db: ClpDbClient::new(db_pool.clone(), &Database::default()),
-                    db_pool,
+                    clp_db: ClpDbClient::new(
+                        sqlx::MySqlPool::connect_lazy("mysql://localhost/clp-db")
+                            .expect("the fixture database URL is valid"),
+                        &Database::default(),
+                    ),
                     archive_output: ArchiveOutput::default(),
                     spider_option: SpiderOption {
                         compression_task_max_retry: TEST_MAX_RETRY,

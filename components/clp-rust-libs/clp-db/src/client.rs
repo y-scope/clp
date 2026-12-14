@@ -183,6 +183,19 @@ pub struct ClpDbConnection<'client> {
     connection: PoolConnection<MySql>,
 }
 
+impl ClpDbConnection<'_> {
+    /// An interim accessor, until the job tables move into this library and their statements become
+    /// library operations.
+    ///
+    /// # Returns
+    ///
+    /// The underlying `sqlx` connection, for statements on tables outside this library (e.g. the
+    /// job tables).
+    pub fn sqlx_connection(&mut self) -> &mut MySqlConnection {
+        &mut self.connection
+    }
+}
+
 impl ClpDbHandle for ClpDbConnection<'_> {
     fn parts(&mut self) -> ClpDbHandleParts<'_> {
         ClpDbHandleParts {

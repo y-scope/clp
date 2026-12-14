@@ -19,7 +19,6 @@ clp-db = { workspace = true }
 clp-rust-utils = { workspace = true }
 const_format = { workspace = true }
 non-empty-string = { workspace = true }
-secrecy = { workspace = true }
 serde = { workspace = true }
 spider-client = { workspace = true }
 spider-core = { workspace = true }
