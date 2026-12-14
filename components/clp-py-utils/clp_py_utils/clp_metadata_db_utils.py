@@ -6,11 +6,21 @@ from pathlib import Path
 from clp_py_utils.clp_config import ArchiveOutput, StorageType
 
 # Constants
+MYSQL_TABLE_NAME_MAX_LEN = 64
+
 ARCHIVES_TABLE_SUFFIX = "archives"
 COLUMN_METADATA_TABLE_SUFFIX = "column_metadata"
 DATASETS_TABLE_SUFFIX = "datasets"
 FILES_TABLE_SUFFIX = "files"
+# Left out of `TABLE_SUFFIX_MAX_LEN`: it names only a shared table, never a per-dataset one.
 LONG_SPAN_ARCHIVES_TABLE_SUFFIX = "long_span_archives"
+
+TABLE_SUFFIX_MAX_LEN = max(
+    len(ARCHIVES_TABLE_SUFFIX),
+    len(COLUMN_METADATA_TABLE_SUFFIX),
+    len(DATASETS_TABLE_SUFFIX),
+    len(FILES_TABLE_SUFFIX),
+)
 
 # The span above which a clp-s archive has a row in the long-span archives table: 24 hours. It must
 # match `MAX_SPAN_MILLISECS` in `components/clp-rust-libs/clp-db/src/operations/mod.rs`.
