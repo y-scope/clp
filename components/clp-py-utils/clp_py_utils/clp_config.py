@@ -186,6 +186,8 @@ class ClpDbNameType(KebabCaseStrEnum):
     CLP = auto()
 
 
+_DB_ROOT_USERNAME = "root"
+
 _DB_USER_TYPE_TO_DB_NAME_TYPE: MappingProxyType[ClpDbUserType, ClpDbNameType] = MappingProxyType(
     {
         ClpDbUserType.CLP: ClpDbNameType.CLP,
@@ -331,7 +333,7 @@ class Database(BaseModel):
                 password=get_config_value(config, f"{DB_COMPONENT_NAME}.password"),
             )
             self.credentials[ClpDbUserType.ROOT] = DbUserCredentials(
-                username=get_config_value(config, f"{DB_COMPONENT_NAME}.root_username"),
+                username=_DB_ROOT_USERNAME,
                 password=get_config_value(config, f"{DB_COMPONENT_NAME}.root_password"),
             )
         except KeyError as ex:
