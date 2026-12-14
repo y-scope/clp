@@ -11,7 +11,7 @@ use spider_core::types::resource_group::ExternalResourceGroupCredentialsError;
 /// Errors returned by the compression coordinator.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error("CLP DB error: {0}")]
+    #[error("clp-db error: {0}")]
     ClpDb(#[from] clp_db::Error),
 
     #[error("compression job {0} not found")]
