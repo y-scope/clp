@@ -258,7 +258,6 @@ credentials:
   database:
     username: "clp-user"
     password: "your-db-password"
-    root_username: "root"
     root_password: "your-db-root-password"
   queue:
     username: "clp-user"
