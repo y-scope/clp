@@ -224,25 +224,6 @@ def fetch_shared_datasets(db_cursor, table_prefix: str) -> list[SharedDataset]:
     return [SharedDataset(**row) for row in db_cursor.fetchall()]
 
 
-def fetch_live_datasets(db_cursor, table_prefix: str) -> list[SharedDataset]:
-    """
-    Gets the clp-s datasets in the shared datasets table that aren't marked as deleted.
-
-    :param db_cursor: A cursor that returns rows as dictionaries.
-    :param table_prefix:
-    :return: The datasets, ordered by ID.
-    """
-    db_cursor.execute(
-        f"""
-        SELECT `id`, `name`, `archive_storage_path`
-        FROM `{get_datasets_table_name(table_prefix)}`
-        WHERE `is_deleted` = FALSE
-        ORDER BY `id`
-        """
-    )
-    return [SharedDataset(**row) for row in db_cursor.fetchall()]
-
-
 def create_metadata_db_tables(db_cursor, table_prefix: str, dataset: str | None = None) -> None:
     """
     Creates the standard set of tables for CLP's metadata.
