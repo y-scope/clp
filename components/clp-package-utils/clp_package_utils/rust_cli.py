@@ -14,6 +14,7 @@ from clp_py_utils.clp_config import (
     ClpConfig,
     ClpDbUserType,
     CONTAINER_CLP_HOME,
+    StorageEngine,
 )
 from clp_py_utils.core import resolve_host_path_in_container
 
@@ -71,6 +72,12 @@ def run_rust_package_cli(binary_name: str, argv: list[str]) -> int:
         validate_and_load_db_credentials_file(clp_config, clp_home, False)
     except:
         logger.exception("Failed to load config.")
+        return -1
+
+    if clp_config.package.storage_engine != StorageEngine.CLP_S:
+        logger.error(
+            "`%s` is only supported for storage engine `%s`.", binary_name, StorageEngine.CLP_S
+        )
         return -1
 
     return _run_in_current_container(binary_name, clp_config, cli_args)
