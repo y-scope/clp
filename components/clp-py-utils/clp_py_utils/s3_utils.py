@@ -27,9 +27,6 @@ S3_OBJECT_DELETION_BATCH_SIZE_MAX: Final[int] = 1000
 SCHEME_REGEXP = r"(?P<scheme>(http|https))"
 S3_PREFIX_REGEXP = r"(?P<s3>s3)"
 ENDPOINT_REGEXP = r"(?P<endpoint>[a-z0-9.-]+(\:[0-9]+)?)"
-REGION_CODE_REGEXP = r"(?P<region_code>[a-z0-9\-]+)"
-BUCKET_NAME_REGEXP = r"(?P<bucket_name>[a-z0-9.-]+)"
-KEY_PREFIX_REGEXP = r"(?P<key_prefix>[^?]+)"
 
 
 def _get_session_credentials(aws_profile: str | None = None) -> S3Credentials | None:
@@ -123,44 +120,6 @@ def _create_s3_client(
 
     s3_client = aws_session.client("s3", endpoint_url=endpoint_url, config=boto3_config)
     return s3_client
-
-
-def parse_s3_url(s3_url: str) -> tuple[str | None, str | None, str, str]:
-    """
-    Parses the endpoint_url, region_code, bucket, and key_prefix from the given S3 URL.
-    :param s3_url: A host-style URL or path-style URL.
-    :return: A tuple of (endpoint_url, region_code, bucket, key_prefix). A value of None is returned
-    if the endpoint_url originates from AWS.
-    :raise: ValueError if `s3_url` is not a valid host-style URL or path-style URL.
-    """
-    host_style_url_regex = re.compile(
-        rf"{SCHEME_REGEXP}://{BUCKET_NAME_REGEXP}\."
-        rf"{S3_PREFIX_REGEXP}\.({REGION_CODE_REGEXP}\.)?"
-        rf"{ENDPOINT_REGEXP}/{KEY_PREFIX_REGEXP}.*"
-    )
-    match = host_style_url_regex.match(s3_url)
-
-    if match is None:
-        path_style_url_regex = re.compile(
-            rf"{SCHEME_REGEXP}://({S3_PREFIX_REGEXP}\."
-            rf"({REGION_CODE_REGEXP}\.)?)?{ENDPOINT_REGEXP}"
-            rf"/{BUCKET_NAME_REGEXP}/{KEY_PREFIX_REGEXP}.*"
-        )
-        match = path_style_url_regex.match(s3_url)
-
-    if match is None:
-        raise ValueError(f"Unsupported URL format: {s3_url}")
-
-    scheme = match.group("scheme")
-    endpoint = match.group("endpoint")
-    region_code = match.group("region_code")
-    bucket_name = match.group("bucket_name")
-
-    s3_prefix = "s3." if match.group("s3") is not None else ""
-    endpoint_url = f"{scheme}://{s3_prefix}{endpoint}" if endpoint != AWS_ENDPOINT else None
-    key_prefix = match.group("key_prefix")
-
-    return endpoint_url, region_code, bucket_name, key_prefix
 
 
 def generate_s3_url(
