@@ -11,6 +11,9 @@ use spider_core::types::resource_group::ExternalResourceGroupCredentialsError;
 /// Errors returned by the compression coordinator.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[error("CLP DB error: {0}")]
+    ClpDb(#[from] clp_db::Error),
+
     #[error("compression job {0} not found")]
     CompressionJobNotFound(CompressionJobId),
 
@@ -42,13 +45,6 @@ pub enum Error {
 
     #[error("logs-input error: {0}")]
     LogsInput(#[from] LogsInputError),
-
-    #[error("failed to create metadata table `{table}`: {source}")]
-    MetadataTableCreation {
-        table: String,
-        #[source]
-        source: sqlx::Error,
-    },
 
     #[error("missing S3 object metadata {id} for ingestion job {ingestion_job_id}")]
     MissingS3ObjectMetadata {

@@ -19,8 +19,9 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use clp_db::ClpDbClient;
+use clp_rust_utils::clp_config::package::config::ArchiveOutput;
 use clp_rust_utils::clp_config::package::config::CompressionCoordinator as CoordinatorConfig;
-use clp_rust_utils::clp_config::package::config::Database as DatabaseConfig;
 use clp_rust_utils::clp_config::package::config::Spider as SpiderConfig;
 use clp_rust_utils::job_config::COMPRESSION_JOBS_TABLE_NAME;
 use clp_rust_utils::job_config::ClpIoConfig;
@@ -89,7 +90,8 @@ impl Coordinator {
         coordinator_config: &CoordinatorConfig,
         spider_config: &SpiderConfig,
         db_pool: sqlx::MySqlPool,
-        db_config: DatabaseConfig,
+        clp_db: ClpDbClient,
+        archive_output: ArchiveOutput,
     ) -> Result<(Self, CancellationToken), Error> {
         let max_concurrent_jobs = coordinator_config.max_concurrent_jobs.get();
         if max_concurrent_jobs > Semaphore::MAX_PERMITS {
@@ -151,7 +153,8 @@ impl Coordinator {
             spider_client,
             context: Arc::new(CompressionJobHandleContext {
                 db_pool,
-                db_config,
+                clp_db,
+                archive_output,
                 spider_option,
             }),
             is_first_fetch: true,

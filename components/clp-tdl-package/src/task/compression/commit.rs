@@ -4,9 +4,7 @@ use anyhow::Context;
 use clp_db::ArchiveManagement;
 use clp_db::DatasetLocking;
 use clp_rust_utils::archive::NewArchive;
-use clp_rust_utils::database::mysql::create_clp_db_mysql_pool;
 use clp_rust_utils::dataset::DatasetId;
-use clp_rust_utils::dataset::DatasetName;
 use clp_rust_utils::job_config::COMPRESSION_JOBS_TABLE_NAME;
 use clp_rust_utils::job_config::CompressionJobId;
 use clp_rust_utils::job_config::CompressionJobStatus;
@@ -15,87 +13,6 @@ use const_format::formatcp;
 use spider_core::types::id::JobId;
 
 use crate::common::clp_db_client;
-use crate::common::clp_home;
-use crate::common::db_credentials_from_env;
-use crate::common::spider_task_executor_config;
-
-/// Publishes a compression job's archives and marks it succeeded.
-///
-/// Registers the dataset and archives together with the job's final sizes and duration in one
-/// transaction. A no-op if the job is already [`CompressionJobStatus::Succeeded`].
-///
-/// # Errors
-///
-/// ## Forwarded from calls
-///
-/// * [`total_size`]'s errors, which stand for its `None` case: the total uncompressed or compressed
-///   size of `archives` exceeds `i64::MAX`.
-/// * [`db_credentials_from_env`]'s errors.
-/// * [`create_clp_db_mysql_pool`]'s errors.
-/// * [`sqlx::Pool::begin`]'s errors.
-/// * [`lock_compression_job`]'s errors.
-/// * [`register_dataset`]'s errors.
-/// * [`insert_archives`]'s errors.
-/// * [`mark_job_succeeded`]'s errors.
-/// * [`sqlx::Transaction::commit`]'s errors.
-pub(super) async fn commit(
-    spider_job_id: JobId,
-    dataset: &DatasetName,
-    archives: Vec<NewArchive>,
-) -> anyhow::Result<()> {
-    tracing::info!(
-        spider_job_id = spider_job_id.get(),
-        "CLP compression commit task started."
-    );
-    let total_uncompressed_size = total_size(
-        archives
-            .iter()
-            .map(|archive| archive.num_uncompressed_bytes),
-    )
-    .context("the total uncompressed size of the archives exceeds i64::MAX")?;
-    let total_compressed_size =
-        total_size(archives.iter().map(|archive| archive.num_compressed_bytes))
-            .context("the total compressed size of the archives exceeds i64::MAX")?;
-
-    let config = spider_task_executor_config();
-    // The dataset is interpolated into the table name (it cannot be bound). This is safe from SQL
-    // injection because a `DatasetName` only contains underscores, letters, and numbers.
-    let archives_table = config.database.archives_table_name(dataset);
-
-    let pool = create_clp_db_mysql_pool(&config.database, &db_credentials_from_env()?, 1)
-        .await
-        .context("failed to create the CLP DB connection pool")?;
-    let mut tx = pool
-        .begin()
-        .await
-        .context("failed to begin the commit transaction")?;
-
-    let id = match lock_compression_job(&mut tx, spider_job_id).await? {
-        LockedCompressionJob::Running { id } => id,
-        LockedCompressionJob::Succeeded { id } => {
-            tracing::info!(
-                job_id = id,
-                spider_job_id = spider_job_id.get(),
-                "CLP compression job already committed; nothing to do."
-            );
-            return Ok(());
-        }
-    };
-
-    register_dataset(&mut tx, config, dataset).await?;
-    insert_archives(&mut tx, &archives_table, &archives).await?;
-    mark_job_succeeded(&mut tx, id, total_uncompressed_size, total_compressed_size).await?;
-
-    tx.commit()
-        .await
-        .context("failed to commit the transaction")?;
-    tracing::info!(
-        job_id = id,
-        num_archives = archives.len(),
-        "CLP compression commit task completed successfully."
-    );
-    Ok(())
-}
 
 /// Publishes a compression job's archives into the existing dataset `dataset_id` and marks the job
 /// succeeded.
@@ -118,11 +35,6 @@ pub(super) async fn commit(
 /// * [`ArchiveManagement::insert_archives`]'s errors.
 /// * [`mark_job_succeeded`]'s errors.
 /// * [`clp_db::ClpDbTransaction::commit`]'s errors.
-#[expect(
-    dead_code,
-    reason = "the commit task switches to the shared metadata tables once the compression \
-              coordinator passes the dataset ID"
-)]
 pub(super) async fn commit_to_archive_tables_and_succeed_compression_job(
     spider_job_id: JobId,
     dataset_id: DatasetId,
@@ -202,40 +114,12 @@ pub(super) fn combine_outputs(
         .next()
         .ok_or_else(|| anyhow::anyhow!("commit received no compression task outputs"))?;
     for output in outputs {
-        if output.dataset != combined.dataset {
+        if output.dataset_id != combined.dataset_id {
             anyhow::bail!("compression task outputs belong to more than one dataset");
         }
         combined.archives.extend(output.archives);
     }
     Ok(combined)
-}
-
-/// The values of an archive's row in a dataset's archives table.
-struct ArchiveRow {
-    id: String,
-    begin_timestamp: i64,
-    end_timestamp: i64,
-    uncompressed_size: i64,
-    size: i64,
-}
-
-impl TryFrom<&NewArchive> for ArchiveRow {
-    type Error = anyhow::Error;
-
-    fn try_from(archive: &NewArchive) -> anyhow::Result<Self> {
-        let uuid = archive.uuid;
-        let uncompressed_size = i64::try_from(archive.num_uncompressed_bytes)
-            .with_context(|| format!("the uncompressed size of archive {uuid} exceeds i64::MAX"))?;
-        let size = i64::try_from(archive.num_compressed_bytes)
-            .with_context(|| format!("the compressed size of archive {uuid} exceeds i64::MAX"))?;
-        Ok(Self {
-            id: uuid.to_string(),
-            begin_timestamp: archive.timestamp_range.begin_timestamp_millisecs(),
-            end_timestamp: archive.timestamp_range.end_timestamp_millisecs(),
-            uncompressed_size,
-            size,
-        })
-    }
 }
 
 /// A CLP compression job that [`lock_compression_job`] locked, in a status that a commit accepts.
@@ -310,74 +194,6 @@ async fn lock_compression_job(
     LockedCompressionJob::new(id, status)
 }
 
-/// Idempotently registers `dataset` in the `datasets` table, recording its archive storage
-/// directory.
-///
-/// # Errors
-///
-/// ## Forwarded from calls
-///
-/// * [`sqlx::query::Query::execute`]'s errors.
-async fn register_dataset(
-    tx: &mut sqlx::Transaction<'_, sqlx::MySql>,
-    config: &clp_rust_utils::clp_config::package::config::SpiderTaskExecutorConfig,
-    dataset: &DatasetName,
-) -> anyhow::Result<()> {
-    let datasets_table = config.database.datasets_table_name();
-    let archive_storage_directory = config.dataset_archive_storage_directory(clp_home(), dataset);
-    sqlx::query(&format!(
-        "INSERT INTO `{datasets_table}` (name, archive_storage_directory) VALUES (?, ?) ON \
-         DUPLICATE KEY UPDATE archive_storage_directory = VALUES(archive_storage_directory)"
-    ))
-    .bind(dataset)
-    .bind(&archive_storage_directory)
-    .execute(&mut **tx)
-    .await
-    .with_context(|| format!("failed to register dataset in `{datasets_table}`"))?;
-    Ok(())
-}
-
-/// Inserts every archive's metadata into `archives_table`.
-///
-/// # Errors
-///
-/// ## Forwarded from calls
-///
-/// * [`ArchiveRow::try_from`]'s errors.
-/// * [`sqlx::query::Query::execute`]'s errors.
-async fn insert_archives(
-    tx: &mut sqlx::Transaction<'_, sqlx::MySql>,
-    archives_table: &str,
-    archives: &[NewArchive],
-) -> anyhow::Result<()> {
-    let archive_rows = archives
-        .iter()
-        .map(ArchiveRow::try_from)
-        .collect::<anyhow::Result<Vec<_>>>()?;
-    for archive_rows in archive_rows.chunks(1000) {
-        let mut builder = sqlx::QueryBuilder::<sqlx::MySql>::new(format!(
-            "INSERT INTO `{archives_table}` (id, begin_timestamp, end_timestamp, \
-             uncompressed_size, size, creator_id, creation_ix) "
-        ));
-        builder.push_values(archive_rows, |mut row, archive_row| {
-            // NOTE: clp-s does not set `creator_id` or `creation_ix`.
-            row.push_bind(&archive_row.id)
-                .push_bind(archive_row.begin_timestamp)
-                .push_bind(archive_row.end_timestamp)
-                .push_bind(archive_row.uncompressed_size)
-                .push_bind(archive_row.size)
-                .push_bind("")
-                .push_bind(0_i32);
-        });
-        builder
-            .build()
-            .execute(&mut **tx)
-            .await
-            .with_context(|| format!("failed to insert archives into `{archives_table}`"))?;
-    }
-    Ok(())
-}
-
 /// Marks a running compression job succeeded with its final sizes and duration.
 ///
 /// # Errors
@@ -440,7 +256,7 @@ mod tests {
 
     use clp_rust_utils::archive::ArchiveTimestampRange;
     use clp_rust_utils::archive::NewArchive;
-    use clp_rust_utils::dataset::DatasetName;
+    use clp_rust_utils::dataset::DatasetId;
     use clp_rust_utils::job_config::CompressionJobId;
     use clp_rust_utils::job_config::CompressionJobStatus;
     use clp_rust_utils::task_io::compression::CompressionTaskOutput;
@@ -491,12 +307,11 @@ mod tests {
         };
         let error = combine_outputs(vec![
             CompressionTaskOutput {
-                dataset: DatasetName::default(),
+                dataset_id: DatasetId::new(1),
                 archives: vec![archive.clone()],
             },
             CompressionTaskOutput {
-                dataset: DatasetName::try_from("other".to_owned())
-                    .expect("test dataset name should be valid"),
+                dataset_id: DatasetId::new(2),
                 archives: vec![archive],
             },
         ])

@@ -2,6 +2,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use clap::Parser;
+use clp_db::ClpDbClient;
 use clp_rust_utils::clp_config::package::{self};
 use clp_rust_utils::database::mysql::create_clp_db_mysql_pool;
 use clp_rust_utils::serde::yaml;
@@ -73,12 +74,15 @@ async fn main() -> anyhow::Result<()> {
     .await
     .inspect_err(|e| tracing::error!(error = % e, "Failed to create the database pool."))?;
 
+    let clp_db = ClpDbClient::new(db_pool.clone(), &config.database);
+
     let (coordinator, cancellation_token) =
         compression_coordinator::coordination::Coordinator::new(
             &coordinator_config,
             &spider_config,
             db_pool,
-            config.database,
+            clp_db,
+            config.archive_output,
         )
         .await?;
 

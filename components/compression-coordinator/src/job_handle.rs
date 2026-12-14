@@ -4,7 +4,11 @@ use std::num::NonZeroU64;
 use std::sync::Arc;
 use std::time::Duration;
 
-use clp_rust_utils::clp_config::package::config::Database;
+use clp_db::ClpDbClient;
+use clp_db::DatasetManagement;
+use clp_db::NewDataset;
+use clp_rust_utils::clp_config::package::config::ArchiveOutput;
+use clp_rust_utils::dataset::DatasetConfig;
 use clp_rust_utils::dataset::DatasetName;
 use clp_rust_utils::job_config::COMPRESSION_JOBS_TABLE_NAME;
 use clp_rust_utils::job_config::ClpIoConfig;
@@ -17,6 +21,7 @@ use clp_rust_utils::logs_input::default_mount_point;
 use clp_rust_utils::s3::ObjectMetadata;
 use clp_rust_utils::s3::S3ObjectMetadataId;
 use clp_rust_utils::task_io::compression::ClpSCompressionOption;
+use clp_rust_utils::task_io::compression::CompressionDataset;
 use clp_rust_utils::task_io::compression::FsInputSource;
 use clp_rust_utils::task_io::compression::S3InputSource;
 use const_format::formatcp;
@@ -46,7 +51,8 @@ pub struct SpiderOption {
 /// Resources and execution options shared by compression job handles.
 pub struct CompressionJobHandleContext {
     pub db_pool: MySqlPool,
-    pub db_config: Database,
+    pub clp_db: ClpDbClient,
+    pub archive_output: ArchiveOutput,
     pub spider_option: SpiderOption,
 }
 
@@ -125,10 +131,10 @@ impl<SubmitterType: CompressionJobSubmitter> CompressionJobHandle<SubmitterType>
 
     /// Submits the compression job to Spider and drives it to completion.
     ///
-    /// This method prepares the compression tasks' inputs, ensures the dataset's metadata tables
-    /// exist, submits the job, persists the Spider job ID it was assigned, and then waits for the
-    /// job to reach a terminal state. On any failure, the compression job is marked as
-    /// [`CompressionJobStatus::Failed`], unless it's already terminal, before the error is
+    /// This method prepares the compression tasks' inputs, creates the dataset to compress into if
+    /// it doesn't exist yet, submits the job, persists the Spider job ID it was assigned, and then
+    /// waits for the job to reach a terminal state. On any failure, the compression job is marked
+    /// as [`CompressionJobStatus::Failed`], unless it's already terminal, before the error is
     /// returned.
     ///
     /// # Errors
@@ -218,7 +224,8 @@ impl<SubmitterType: CompressionJobSubmitter> CompressionJobHandle<SubmitterType>
     ///
     /// ## Forwarded from calls
     ///
-    /// * [`Self::upsert_metadata_tables`]'s errors.
+    /// * [`ClpDbClient::acquire`]'s errors.
+    /// * [`DatasetManagement::create_or_get_dataset`]'s errors.
     /// * [`CompressionJobSubmitter::submit_compression_job`]'s errors.
     /// * [`Self::persist_spider_job_id`]'s errors.
     async fn submit<ManifestType: CompressionManifest>(
@@ -227,7 +234,22 @@ impl<SubmitterType: CompressionJobSubmitter> CompressionJobHandle<SubmitterType>
     ) -> Result<SpiderJobId, Error> {
         let num_tasks = input_sources.len();
 
-        self.upsert_metadata_tables().await?;
+        let dataset_id = self
+            .context
+            .clp_db
+            .acquire()
+            .await?
+            .create_or_get_dataset(&NewDataset {
+                name: self.dataset.clone(),
+                config: DatasetConfig {
+                    archive_storage_path: self
+                        .context
+                        .archive_output
+                        .dataset_archive_storage_directory(&self.dataset),
+                    retention_period_minutes: None,
+                },
+            })
+            .await?;
 
         let spider_job_id = self
             .job_submitter
@@ -235,7 +257,10 @@ impl<SubmitterType: CompressionJobSubmitter> CompressionJobHandle<SubmitterType>
                 self.compression_job_id,
                 self.resource_group_id,
                 self.clp_s_compression_option.clone(),
-                self.dataset.clone(),
+                CompressionDataset {
+                    id: dataset_id,
+                    name: self.dataset.clone(),
+                },
                 input_sources,
                 self.context
                     .spider_option
@@ -548,65 +573,6 @@ impl<SubmitterType: CompressionJobSubmitter> CompressionJobHandle<SubmitterType>
         }
     }
 
-    /// Ensures that the required metadata tables exist for the configured dataset.
-    ///
-    /// This method creates the following tables in the CLP database if they do not already exist:
-    ///
-    /// * The archive metadata table.
-    /// * The column metadata table.
-    ///
-    /// # Errors
-    ///
-    /// ## Forwarded from calls
-    ///
-    /// * [`sqlx::query::Query::execute`]'s errors, as [`Error::MetadataTableCreation`], if either
-    ///   table cannot be created.
-    async fn upsert_metadata_tables(&self) -> Result<(), Error> {
-        let archives_table = self.context.db_config.archives_table_name(&self.dataset);
-        let column_metadata_table = self
-            .context
-            .db_config
-            .column_metadata_table_name(&self.dataset);
-
-        sqlx::query(&format!(
-            "CREATE TABLE IF NOT EXISTS `{archives_table}` (
-                `pagination_id` BIGINT unsigned NOT NULL AUTO_INCREMENT,
-                `id` VARCHAR(64) NOT NULL,
-                `begin_timestamp` BIGINT NOT NULL,
-                `end_timestamp` BIGINT NOT NULL,
-                `uncompressed_size` BIGINT NOT NULL,
-                `size` BIGINT NOT NULL,
-                `creator_id` VARCHAR(64) NOT NULL,
-                `creation_ix` INT NOT NULL,
-                KEY `archives_creation_order` (`creator_id`,`creation_ix`) USING BTREE,
-                UNIQUE KEY `archive_id` (`id`) USING BTREE,
-                PRIMARY KEY (`pagination_id`)
-            )"
-        ))
-        .execute(&self.context.db_pool)
-        .await
-        .map_err(|source| Error::MetadataTableCreation {
-            table: archives_table,
-            source,
-        })?;
-
-        sqlx::query(&format!(
-            "CREATE TABLE IF NOT EXISTS `{column_metadata_table}` (
-                `name` VARCHAR(512) NOT NULL,
-                `type` TINYINT NOT NULL,
-                PRIMARY KEY (`name`, `type`)
-            )"
-        ))
-        .execute(&self.context.db_pool)
-        .await
-        .map_err(|source| Error::MetadataTableCreation {
-            table: column_metadata_table,
-            source,
-        })?;
-
-        Ok(())
-    }
-
     /// Persists the Spider job ID and marks the compression job as running.
     ///
     /// This method associates the given Spider job ID with the compression job in the CLP database
@@ -886,7 +852,7 @@ mod tests {
             _compression_job_id: CompressionJobId,
             _resource_group_id: ResourceGroupId,
             _clp_s_option: ClpSCompressionOption,
-            _dataset: DatasetName,
+            _dataset: CompressionDataset,
             _input_sources: Vec<(ManifestType, ExecutionPolicy)>,
             _commit_task_execution_policy: ExecutionPolicy,
         ) -> Result<SpiderJobId, Error> {
@@ -906,20 +872,22 @@ mod tests {
     impl CompressionJobHandle<UnreachableSubmitter> {
         /// # Returns
         ///
-        /// A compression job handle for policy tests, with a database pool that connects lazily.
+        /// A compression job handle for policy tests, with database clients that connect lazily.
         ///
         /// # Panics
         ///
         /// Panics if the fixture's database URL or filesystem job configuration is invalid.
         fn new_for_policy_tests() -> Self {
-            use clp_rust_utils::clp_config::package::config::ArchiveOutput;
+            use clp_rust_utils::clp_config::package::config::Database;
             use clp_rust_utils::types::non_empty_string::ExpectedNonEmpty;
 
+            let db_pool = MySqlPool::connect_lazy("mysql://localhost/clp-db")
+                .expect("the fixture database URL is valid");
             Self::new(
                 Arc::new(CompressionJobHandleContext {
-                    db_pool: MySqlPool::connect_lazy("mysql://localhost/clp-db")
-                        .expect("the fixture database URL is valid"),
-                    db_config: Database::default(),
+                    clp_db: ClpDbClient::new(db_pool.clone(), &Database::default()),
+                    db_pool,
+                    archive_output: ArchiveOutput::default(),
                     spider_option: SpiderOption {
                         compression_task_max_retry: TEST_MAX_RETRY,
                         commit_task_execution_policy: ExecutionPolicy::default(),
