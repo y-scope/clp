@@ -465,11 +465,6 @@ export interface components {
              */
             num_tasks: number;
             /**
-             * Format: double
-             * @description Sum of all task durations, in seconds. Absent if no tasks reported a duration.
-             */
-            tasks_duration_secs?: number | null;
-            /**
              * Format: int64
              * @description Time the job started executing (epoch milliseconds).
              */

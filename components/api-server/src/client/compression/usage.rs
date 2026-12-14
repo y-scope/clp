@@ -3,6 +3,7 @@
 use chrono::DateTime;
 use chrono::TimeZone;
 use chrono::Utc;
+use clp_rust_utils::job_config::COMPRESSION_JOBS_TABLE_NAME;
 use clp_rust_utils::job_config::CompressionJobStatus;
 use serde::Deserialize;
 use serde::Serialize;
@@ -140,10 +141,6 @@ pub struct CompressionUsage {
 
     /// Number of tasks the job was split into.
     pub num_tasks: i32,
-
-    /// Sum of all task durations, in seconds. Absent if no tasks reported a duration.
-    #[sqlx(rename = "tasks_duration")]
-    pub tasks_duration_secs: Option<f64>,
 }
 
 impl Client {
@@ -165,47 +162,36 @@ impl Client {
         params: &ValidatedCompressionUsageParams,
     ) -> Result<Vec<CompressionUsage>, ClientError> {
         // Build the job-status IN clause dynamically so the DB sees a static `IN (?, ?, ...)`
-        // predicate and can use an index on `j.status`.
+        // predicate and can use an index on `status`.
         let placeholders = params
             .job_statuses
             .iter()
             .map(|_| "?")
             .collect::<Vec<_>>()
             .join(", ");
-        let job_status_clause = format!(" AND j.status IN ({placeholders})");
 
         #[rustfmt::skip]
         let sql = format!(
-            // MAX() is used on non-aggregated columns because they are all functionally dependent
-            // on j.id (the primary key). Since each group contains exactly one row, MAX() simply
-            // returns the column's value. This is used instead of MySQL-only ANY_VALUE() for
-            // MariaDB compat.
-            //
             // sqlx binds DateTime<Utc> as a UTC timestamp, so we compare directly against the
             // DATETIME columns in the database.
             //
-            // Task durations are summed regardless of individual task status so that failed jobs
-            // still report the compute resources they consumed.
-            //
-            // INNER JOIN filters out jobs with zero tasks (e.g. failed before task creation) since
-            // they consumed no compute resources.
+            // `num_tasks > 0` filters out jobs with zero tasks (e.g. failed before task creation)
+            // since they consumed no compute resources.
             "SELECT \
-              j.id, \
-              MAX(j.status) AS status, \
-              MAX(j.creation_time) AS creation_time, \
-              MAX(j.start_time) AS start_time, \
-              MAX(j.duration) AS duration, \
-              MAX(j.uncompressed_size) AS uncompressed_size, \
-              MAX(j.compressed_size) AS compressed_size, \
-              MAX(j.num_tasks) AS num_tasks, \
-              SUM(t.duration) AS tasks_duration \
-            FROM compression_jobs j \
-            JOIN compression_tasks t ON t.job_id = j.id \
-            WHERE j.start_time >= ? \
-              AND j.start_time < ? \
-              {job_status_clause} \
-            GROUP BY j.id \
-            ORDER BY MAX(j.start_time) DESC \
+              id, \
+              status, \
+              creation_time, \
+              start_time, \
+              duration, \
+              uncompressed_size, \
+              compressed_size, \
+              num_tasks \
+            FROM `{COMPRESSION_JOBS_TABLE_NAME}` \
+            WHERE start_time >= ? \
+              AND start_time < ? \
+              AND status IN ({placeholders}) \
+              AND num_tasks > 0 \
+            ORDER BY start_time DESC \
             LIMIT ?"
         );
 

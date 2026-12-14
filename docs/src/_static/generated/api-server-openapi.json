@@ -523,14 +523,6 @@
             "format": "int32",
             "description": "Number of tasks the job was split into."
           },
-          "tasks_duration_secs": {
-            "type": [
-              "number",
-              "null"
-            ],
-            "format": "double",
-            "description": "Sum of all task durations, in seconds. Absent if no tasks reported a duration."
-          },
           "time_begin_millisecs": {
             "type": "integer",
             "format": "int64",
