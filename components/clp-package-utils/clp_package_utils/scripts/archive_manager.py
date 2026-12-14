@@ -13,6 +13,7 @@ from clp_py_utils.clp_config import (
     CLP_DEFAULT_CONFIG_FILE_RELATIVE_PATH,
     CLP_DEFAULT_DATASET_NAME,
     ClpDbUserType,
+    StorageEngine,
     StorageType,
 )
 from clp_py_utils.core import resolve_host_path_in_container
@@ -185,6 +186,11 @@ def main(argv: list[str]) -> int:
     storage_type = StorageType(clp_config.archive_output.storage.type)
     if StorageType.FS != storage_type:
         logger.error(f"Archive manager is not supported for storage type: {storage_type}.")
+        return -1
+
+    storage_engine = clp_config.package.storage_engine
+    if StorageEngine.CLP_S != storage_engine:
+        logger.error("Archive manager is not supported for storage engine: %s.", storage_engine)
         return -1
 
     dataset: str = parsed_args.dataset

@@ -5,7 +5,7 @@ scripts are located in the `sbin/admin-tools/` directory within the CLP package.
 
 Available scripts:
 
-* [archive-manager.sh](#archive-managersh) for listing and deleting archives.
+* [archive-manager.sh](#archive-managersh) for listing and deleting archives (only for `clp-json`).
 * [dataset-manager.sh](#dataset-managersh) for listing datasets and marking them as deleted (only
   for `clp-json`).
 
@@ -32,10 +32,9 @@ sbin/admin-tools/archive-manager.sh --help
 ```
 
 :::{note}
-`clp-json` groups archives into different datasets, whereas `clp-text` currently does not. When
-using `archive-manager.sh` with `clp-json`, you should specify a specific dataset using
-`--dataset <dataset>`. Otherwise, `archive-manager.sh` will only operate on archives in the dataset
-named `default`.
+Currently, `archive-manager.sh` is only supported for `clp-json` (not `clp-text`). To operate on a
+specific dataset, specify `--dataset <dataset>`; otherwise, `archive-manager.sh` operates on the
+dataset named `default`.
 :::
 
 ### Examples
