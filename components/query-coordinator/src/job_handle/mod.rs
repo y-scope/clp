@@ -1,5 +1,6 @@
 //! Handles for driving jobs in the query jobs table to completion.
 
+mod archive;
 pub mod extract;
 mod handle;
 mod lifecycle;

@@ -14,7 +14,7 @@ use clp_rust_utils::task_io::query::SelectedArchive;
 use clp_rust_utils::task_io::query::top_n::HitBatchConfig;
 use clp_rust_utils::task_io::query::top_n::TopNSearch;
 
-use super::archive_selector::ArchiveSelector;
+use super::shared_table_archive_selector::ArchiveSelector;
 use super::task_graph::build_query_task_graph;
 use crate::Error;
 use crate::job_handle::JobHandleContext;
