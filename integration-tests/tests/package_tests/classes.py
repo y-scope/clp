@@ -115,7 +115,7 @@ class ClpPackageTestPathConfig(IntegrationTestPathConfig):
     def clear_archives(self) -> None:
         """Removes the contents of the package archives directory."""
         # TODO: this method will be replaced with a more robust version that uses `archive-manager`
-        # to clear archives correctly.
+        # or `dataset-manager` (as appropriate) to clear archives correctly.
         logger.info("Clearing package archives.")
         clear_directory(self.package_archives_path)
 
