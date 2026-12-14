@@ -1,8 +1,11 @@
 //! The commit worker that publishes a compression job's archives to CLP's metadata store.
 
 use anyhow::Context;
+use clp_db::ArchiveManagement;
+use clp_db::DatasetLocking;
 use clp_rust_utils::archive::NewArchive;
 use clp_rust_utils::database::mysql::create_clp_db_mysql_pool;
+use clp_rust_utils::dataset::DatasetId;
 use clp_rust_utils::dataset::DatasetName;
 use clp_rust_utils::job_config::COMPRESSION_JOBS_TABLE_NAME;
 use clp_rust_utils::job_config::CompressionJobId;
@@ -11,9 +14,10 @@ use clp_rust_utils::task_io::compression::CompressionTaskOutput;
 use const_format::formatcp;
 use spider_core::types::id::JobId;
 
+use crate::common::clp_db_client;
 use crate::common::clp_home;
+use crate::common::db_credentials_from_env;
 use crate::common::spider_task_executor_config;
-use crate::task::utils::db_credentials_from_env;
 
 /// Publishes a compression job's archives and marks it succeeded.
 ///
@@ -22,11 +26,6 @@ use crate::task::utils::db_credentials_from_env;
 ///
 /// # Errors
 ///
-/// ## Returned directly
-///
-/// * [`anyhow::Error`] if no CLP compression job exists for `spider_job_id`, or its status is
-///   neither [`CompressionJobStatus::Running`] nor [`CompressionJobStatus::Succeeded`].
-///
 /// ## Forwarded from calls
 ///
 /// * [`total_size`]'s errors, which stand for its `None` case: the total uncompressed or compressed
@@ -34,7 +33,7 @@ use crate::task::utils::db_credentials_from_env;
 /// * [`db_credentials_from_env`]'s errors.
 /// * [`create_clp_db_mysql_pool`]'s errors.
 /// * [`sqlx::Pool::begin`]'s errors.
-/// * [`sqlx::query::QueryAs::fetch_optional`]'s errors.
+/// * [`lock_compression_job`]'s errors.
 /// * [`register_dataset`]'s errors.
 /// * [`insert_archives`]'s errors.
 /// * [`mark_job_succeeded`]'s errors.
@@ -44,10 +43,6 @@ pub(super) async fn commit(
     dataset: &DatasetName,
     archives: Vec<NewArchive>,
 ) -> anyhow::Result<()> {
-    const QUERY: &str = formatcp!(
-        "SELECT id, status FROM {COMPRESSION_JOBS_TABLE_NAME} WHERE spider_id = ? FOR UPDATE"
-    );
-
     tracing::info!(
         spider_job_id = spider_job_id.get(),
         "CLP compression commit task started."
@@ -75,32 +70,107 @@ pub(super) async fn commit(
         .await
         .context("failed to begin the commit transaction")?;
 
-    let job: Option<(CompressionJobId, CompressionJobStatus)> = sqlx::query_as(QUERY)
-        .bind(spider_job_id.get())
-        .fetch_optional(&mut *tx)
-        .await
-        .context("failed to look up the CLP compression job")?;
-    let Some((id, status)) = job else {
-        anyhow::bail!(
-            "no CLP compression job found for spider job {}",
-            spider_job_id.get()
-        );
+    let id = match lock_compression_job(&mut tx, spider_job_id).await? {
+        LockedCompressionJob::Running { id } => id,
+        LockedCompressionJob::Succeeded { id } => {
+            tracing::info!(
+                job_id = id,
+                spider_job_id = spider_job_id.get(),
+                "CLP compression job already committed; nothing to do."
+            );
+            return Ok(());
+        }
     };
-    if status == CompressionJobStatus::Succeeded {
-        tracing::info!(
-            job_id = id,
-            spider_job_id = spider_job_id.get(),
-            "CLP compression job already committed; nothing to do."
-        );
-        return Ok(());
-    }
-    if status != CompressionJobStatus::Running {
-        anyhow::bail!("CLP compression job {id} is no longer running; refusing to commit");
-    }
 
     register_dataset(&mut tx, config, dataset).await?;
     insert_archives(&mut tx, &archives_table, &archives).await?;
     mark_job_succeeded(&mut tx, id, total_uncompressed_size, total_compressed_size).await?;
+
+    tx.commit()
+        .await
+        .context("failed to commit the transaction")?;
+    tracing::info!(
+        job_id = id,
+        num_archives = archives.len(),
+        "CLP compression commit task completed successfully."
+    );
+    Ok(())
+}
+
+/// Publishes a compression job's archives into the existing dataset `dataset_id` and marks the job
+/// succeeded.
+///
+/// Inserts the archives together with the job's final sizes and duration in one transaction, which
+/// keeps the dataset from being marked as deleted until it ends. A no-op if the job is already
+/// committed.
+///
+/// # Errors
+///
+/// ## Forwarded from calls
+///
+/// * [`total_size`]'s errors, which stand for its `None` case: the total uncompressed or compressed
+///   size of `archives` exceeds `i64::MAX`.
+/// * [`clp_db_client`]'s errors.
+/// * [`clp_db::ClpDbClient::begin`]'s errors.
+/// * [`lock_compression_job`]'s errors.
+/// * [`DatasetLocking::lock_dataset`]'s errors, including [`clp_db::Error::DatasetNotFound`] and
+///   [`clp_db::Error::DatasetDeleted`].
+/// * [`ArchiveManagement::insert_archives`]'s errors.
+/// * [`mark_job_succeeded`]'s errors.
+/// * [`clp_db::ClpDbTransaction::commit`]'s errors.
+#[expect(
+    dead_code,
+    reason = "the commit task switches to the shared metadata tables once the compression \
+              coordinator passes the dataset ID"
+)]
+pub(super) async fn commit_to_archive_tables_and_succeed_compression_job(
+    spider_job_id: JobId,
+    dataset_id: DatasetId,
+    archives: &[NewArchive],
+) -> anyhow::Result<()> {
+    tracing::info!(
+        spider_job_id = spider_job_id.get(),
+        "CLP compression commit task started."
+    );
+    let total_uncompressed_size = total_size(
+        archives
+            .iter()
+            .map(|archive| archive.num_uncompressed_bytes),
+    )
+    .context("the total uncompressed size of the archives exceeds i64::MAX")?;
+    let total_compressed_size =
+        total_size(archives.iter().map(|archive| archive.num_compressed_bytes))
+            .context("the total compressed size of the archives exceeds i64::MAX")?;
+
+    let mut tx = clp_db_client()
+        .await?
+        .begin()
+        .await
+        .context("failed to begin the commit transaction")?;
+    let id = match lock_compression_job(tx.sqlx_transaction(), spider_job_id).await? {
+        LockedCompressionJob::Running { id } => id,
+        LockedCompressionJob::Succeeded { id } => {
+            tracing::info!(
+                job_id = id,
+                spider_job_id = spider_job_id.get(),
+                "CLP compression job already committed; nothing to do."
+            );
+            return Ok(());
+        }
+    };
+    tx.lock_dataset(dataset_id)
+        .await
+        .with_context(|| format!("failed to lock dataset {dataset_id}"))?;
+    tx.insert_archives(dataset_id, id, archives)
+        .await
+        .with_context(|| format!("failed to insert the archives into dataset {dataset_id}"))?;
+    mark_job_succeeded(
+        tx.sqlx_transaction(),
+        id,
+        total_uncompressed_size,
+        total_compressed_size,
+    )
+    .await?;
 
     tx.commit()
         .await
@@ -166,6 +236,78 @@ impl TryFrom<&NewArchive> for ArchiveRow {
             size,
         })
     }
+}
+
+/// A CLP compression job that [`lock_compression_job`] locked, in a status that a commit accepts.
+#[derive(Debug, Eq, PartialEq)]
+enum LockedCompressionJob {
+    /// The job is [`CompressionJobStatus::Running`], so its archives can be committed.
+    Running { id: CompressionJobId },
+
+    /// The job is [`CompressionJobStatus::Succeeded`]: its archives are already committed.
+    Succeeded { id: CompressionJobId },
+}
+
+impl LockedCompressionJob {
+    /// Factory function.
+    ///
+    /// # Returns
+    ///
+    /// The locked job `id` with `status` on success.
+    ///
+    /// # Errors
+    ///
+    /// ## Returned directly
+    ///
+    /// * [`anyhow::Error`] if `status` is neither [`CompressionJobStatus::Running`] nor
+    ///   [`CompressionJobStatus::Succeeded`].
+    fn new(id: CompressionJobId, status: CompressionJobStatus) -> anyhow::Result<Self> {
+        match status {
+            CompressionJobStatus::Running => Ok(Self::Running { id }),
+            CompressionJobStatus::Succeeded => Ok(Self::Succeeded { id }),
+            CompressionJobStatus::Pending | CompressionJobStatus::Failed => {
+                anyhow::bail!("CLP compression job {id} is no longer running; refusing to commit")
+            }
+        }
+    }
+}
+
+/// Locks the CLP compression job of `spider_job_id` until `tx` ends.
+///
+/// # Returns
+///
+/// The locked job on success.
+///
+/// # Errors
+///
+/// ## Returned directly
+///
+/// * [`anyhow::Error`] if no CLP compression job exists for `spider_job_id`.
+///
+/// ## Forwarded from calls
+///
+/// * [`sqlx::query::QueryAs::fetch_optional`]'s errors.
+/// * [`LockedCompressionJob::new`]'s errors.
+async fn lock_compression_job(
+    tx: &mut sqlx::Transaction<'_, sqlx::MySql>,
+    spider_job_id: JobId,
+) -> anyhow::Result<LockedCompressionJob> {
+    const QUERY: &str = formatcp!(
+        "SELECT id, status FROM {COMPRESSION_JOBS_TABLE_NAME} WHERE spider_id = ? FOR UPDATE"
+    );
+
+    let job: Option<(CompressionJobId, CompressionJobStatus)> = sqlx::query_as(QUERY)
+        .bind(spider_job_id.get())
+        .fetch_optional(&mut **tx)
+        .await
+        .context("failed to look up the CLP compression job")?;
+    let Some((id, status)) = job else {
+        anyhow::bail!(
+            "no CLP compression job found for spider job {}",
+            spider_job_id.get()
+        );
+    };
+    LockedCompressionJob::new(id, status)
 }
 
 /// Idempotently registers `dataset` in the `datasets` table, recording its archive storage
@@ -293,15 +435,42 @@ fn total_size(sizes: impl IntoIterator<Item = u64>) -> Option<i64> {
 
 #[cfg(test)]
 mod tests {
-    //! Validation of the compression task outputs accepted for commit and the archive size totals.
+    //! Validation of the compression task outputs and the compression job statuses accepted for
+    //! commit, and the archive size totals.
 
     use clp_rust_utils::archive::ArchiveTimestampRange;
     use clp_rust_utils::archive::NewArchive;
     use clp_rust_utils::dataset::DatasetName;
+    use clp_rust_utils::job_config::CompressionJobId;
+    use clp_rust_utils::job_config::CompressionJobStatus;
     use clp_rust_utils::task_io::compression::CompressionTaskOutput;
 
+    use super::LockedCompressionJob;
     use super::combine_outputs;
     use super::total_size;
+
+    #[test]
+    fn locked_compression_job_accepts_only_running_and_succeeded_jobs() -> anyhow::Result<()> {
+        const ID: CompressionJobId = 7;
+
+        assert_eq!(
+            LockedCompressionJob::new(ID, CompressionJobStatus::Running)?,
+            LockedCompressionJob::Running { id: ID }
+        );
+        assert_eq!(
+            LockedCompressionJob::new(ID, CompressionJobStatus::Succeeded)?,
+            LockedCompressionJob::Succeeded { id: ID }
+        );
+        for status in [CompressionJobStatus::Pending, CompressionJobStatus::Failed] {
+            let error = LockedCompressionJob::new(ID, status)
+                .expect_err("a job that isn't running or succeeded must not be committed");
+            assert_eq!(
+                error.to_string(),
+                format!("CLP compression job {ID} is no longer running; refusing to commit")
+            );
+        }
+        Ok(())
+    }
 
     #[test]
     fn combine_outputs_rejects_missing_outputs() {
