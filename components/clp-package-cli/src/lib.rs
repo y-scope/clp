@@ -112,10 +112,9 @@ pub fn run_on_runtime<FutureType: Future>(
 
 /// Resolves the path at which the container reads the package config.
 ///
-/// The package config's path on the host is `host_config_path`, or by default,
-/// [`DEFAULT_CONFIG_FILE_PATH`] joined onto `CLP_HOME`. A leading `~` component of it is replaced
-/// with `HOME`, and a relative path is joined onto `CLP_PWD_HOST`. The resulting absolute path is
-/// then resolved by [`resolve_host_path`].
+/// The package config's path on the host is `host_config_path`, relative to `CLP_PWD_HOST`, or by
+/// default, [`DEFAULT_CONFIG_FILE_PATH`], relative to `CLP_HOME`. It's resolved by
+/// [`resolve_host_path_relative_to`].
 ///
 /// # Returns
 ///
@@ -123,44 +122,34 @@ pub fn run_on_runtime<FutureType: Future>(
 ///
 /// # Errors
 ///
-/// ## Returned directly
+/// ## Forwarded from calls
 ///
-/// * [`anyhow::Error`] if the path on the host is still relative once it's joined onto
-///   `CLP_PWD_HOST`.
+/// * [`resolve_host_path_relative_to`]'s errors.
+/// * [`resolve_package_path`]'s errors.
+pub fn resolve_config_path(host_config_path: Option<PathBuf>) -> anyhow::Result<PathBuf> {
+    host_config_path.map_or_else(
+        || resolve_package_path(Path::new(DEFAULT_CONFIG_FILE_PATH)),
+        |host_config_path| resolve_host_path_relative_to(&host_config_path, "CLP_PWD_HOST"),
+    )
+}
+
+/// Resolves `host_path`, a path on the host that the package config configures, into the path at
+/// which the container reaches it.
+///
+/// A relative `host_path` is relative to `CLP_HOME`. The path is resolved by
+/// [`resolve_host_path_relative_to`].
+///
+/// # Returns
+///
+/// The path in the container on success.
+///
+/// # Errors
 ///
 /// ## Forwarded from calls
 ///
-/// * [`std::env::var_os`]'s errors, which stand for its `None` case: an environment variable that
-///   the resolution needs isn't set.
-/// * [`resolve_host_path`]'s errors.
-pub fn resolve_config_path(host_config_path: Option<PathBuf>) -> anyhow::Result<PathBuf> {
-    use std::env::var_os;
-
-    let host_config_path = if let Some(host_config_path) = host_config_path {
-        host_config_path
-    } else {
-        let clp_home = var_os("CLP_HOME").context("`CLP_HOME` isn't set")?;
-        Path::new(&clp_home).join(DEFAULT_CONFIG_FILE_PATH)
-    };
-    let host_config_path = match host_config_path.strip_prefix("~") {
-        Ok(path_in_home) => {
-            let home = var_os("HOME").context("`HOME` isn't set")?;
-            Path::new(&home).join(path_in_home)
-        }
-        Err(_) => host_config_path,
-    };
-    let host_config_path = if host_config_path.is_relative() {
-        let pwd_host = var_os("CLP_PWD_HOST").context("`CLP_PWD_HOST` isn't set")?;
-        Path::new(&pwd_host).join(host_config_path)
-    } else {
-        host_config_path
-    };
-    anyhow::ensure!(
-        host_config_path.is_absolute(),
-        "the host path {} is relative",
-        host_config_path.display()
-    );
-    resolve_host_path(&host_config_path)
+/// * [`resolve_host_path_relative_to`]'s errors.
+pub fn resolve_package_path(host_path: &Path) -> anyhow::Result<PathBuf> {
+    resolve_host_path_relative_to(host_path, "CLP_HOME")
 }
 
 /// The directory at which the container mounts the host's root directory.
@@ -168,6 +157,56 @@ const CONTAINER_HOST_ROOT: &str = "/mnt/host";
 
 /// The most symlinks that [`resolve_host_path`] follows in a path, the same as Linux's limit.
 const MAX_NUM_SYMLINKS_FOLLOWED: usize = 40;
+
+/// Resolves `host_path`, a path on the host, into the path at which the container reaches it.
+///
+/// A leading `~` component of `host_path` is replaced with `HOME`, and a relative path is joined
+/// onto the directory that the environment variable `base_dir_env_var` names. The resulting
+/// absolute path is then resolved by [`resolve_host_path`].
+///
+/// # Returns
+///
+/// The path in the container on success.
+///
+/// # Errors
+///
+/// ## Returned directly
+///
+/// * [`anyhow::Error`] if the path on the host is still relative once it's joined onto
+///   `base_dir_env_var`'s directory.
+///
+/// ## Forwarded from calls
+///
+/// * [`std::env::var_os`]'s errors, which stand for its `None` case: an environment variable that
+///   the resolution needs isn't set.
+/// * [`resolve_host_path`]'s errors.
+fn resolve_host_path_relative_to(
+    host_path: &Path,
+    base_dir_env_var: &str,
+) -> anyhow::Result<PathBuf> {
+    use std::env::var_os;
+
+    let host_path = match host_path.strip_prefix("~") {
+        Ok(path_in_home) => {
+            let home = var_os("HOME").context("`HOME` isn't set")?;
+            Path::new(&home).join(path_in_home)
+        }
+        Err(_) => host_path.to_owned(),
+    };
+    let host_path = if host_path.is_relative() {
+        let base_dir =
+            var_os(base_dir_env_var).with_context(|| format!("`{base_dir_env_var}` isn't set"))?;
+        Path::new(&base_dir).join(host_path)
+    } else {
+        host_path
+    };
+    anyhow::ensure!(
+        host_path.is_absolute(),
+        "the host path {} is relative",
+        host_path.display()
+    );
+    resolve_host_path(&host_path)
+}
 
 /// Resolves `host_path`, an absolute path on the host, into the path at which the container reaches
 /// it under [`CONTAINER_HOST_ROOT`].
