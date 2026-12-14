@@ -259,20 +259,15 @@ impl Coordinator {
             table = COMPRESSION_JOBS_TABLE_NAME,
         );
         tracing::info!(job_id = % job_id, "Failing the compression job.");
-        let result = async {
-            let mut connection = self.context.clp_db.acquire_sqlx_connection().await?;
-            let result = sqlx::query(QUERY)
-                .bind(CompressionJobStatus::Failed)
-                .bind(status_msg)
-                .bind(job_id)
-                .bind(CompressionJobStatus::Pending)
-                .bind(CompressionJobStatus::Running)
-                .execute(&mut *connection)
-                .await?;
-            Ok::<_, Error>(result)
-        }
-        .await;
-        match result {
+        match sqlx::query(QUERY)
+            .bind(CompressionJobStatus::Failed)
+            .bind(status_msg)
+            .bind(job_id)
+            .bind(CompressionJobStatus::Pending)
+            .bind(CompressionJobStatus::Running)
+            .execute(self.context.clp_db.pool())
+            .await
+        {
             Ok(result) if result.rows_affected() == 0 => {
                 tracing::warn!(
                     job_id = % job_id,
@@ -469,7 +464,6 @@ impl Coordinator {
     ///
     /// ## Forwarded from calls
     ///
-    /// * [`ClpDbClient::acquire_sqlx_connection`]'s errors.
     /// * [`sqlx::query::QueryAs::fetch_all`]'s errors.
     async fn fetch_new_job_rows(&mut self) -> Result<Vec<PendingJobRowProjection>, Error> {
         const FIRST_FETCH_QUERY: &str = formatcp!(
@@ -496,8 +490,7 @@ impl Coordinator {
                 )
         };
 
-        let mut connection = self.context.clp_db.acquire_sqlx_connection().await?;
-        let rows = query.fetch_all(&mut *connection).await?;
+        let rows = query.fetch_all(self.context.clp_db.pool()).await?;
 
         Ok(rows)
     }
@@ -520,7 +513,6 @@ impl Coordinator {
     ///
     /// ## Forwarded from calls
     ///
-    /// * [`ClpDbClient::acquire_sqlx_connection`]'s errors.
     /// * [`sqlx::query::QueryAs::fetch_all`]'s errors.
     async fn fetch_submitted_running_jobs(
         &self,
@@ -531,15 +523,12 @@ impl Coordinator {
             table = COMPRESSION_JOBS_TABLE_NAME,
         );
 
-        let mut connection = self.context.clp_db.acquire_sqlx_connection().await?;
-        let rows = sqlx::query_as::<_, RunningJobRowProjection>(QUERY)
-            .bind(CompressionJobStatus::Running)
-            .fetch_all(&mut *connection)
-            .await?;
-        drop(connection);
-
         let mut recovery_context = Vec::new();
-        for row in rows {
+        for row in sqlx::query_as::<_, RunningJobRowProjection>(QUERY)
+            .bind(CompressionJobStatus::Running)
+            .fetch_all(self.context.clp_db.pool())
+            .await?
+        {
             let clp_io_config: ClpIoConfig =
                 match ZstdMsgpack::deserialize(&row.serialized_clp_io_config) {
                     Ok(clp_io_config) => clp_io_config,

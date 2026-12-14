@@ -343,7 +343,6 @@ impl<SubmitterType: CompressionJobSubmitter> CompressionJobHandle<SubmitterType>
     ///
     /// ## Forwarded from calls
     ///
-    /// * [`ClpDbClient::acquire_sqlx_connection`]'s errors.
     /// * [`sqlx::query::QueryAs::fetch_all`]'s errors.
     /// * [`CompressionInputBuilder::add`]'s errors.
     /// * [`NonEmptyString::new`]'s errors, as [`Error::EmptyS3ObjectMetadataField`], if the stored
@@ -381,7 +380,6 @@ impl<SubmitterType: CompressionJobSubmitter> CompressionJobHandle<SubmitterType>
 
         let mut input_builder =
             CompressionInputBuilder::new(config.s3_config.clone(), self.target_archive_size);
-        let mut connection = self.context.clp_db.acquire_sqlx_connection().await?;
         for chunk in sorted_metadata_ids.chunks(FETCH_CHUNK_SIZE) {
             let mut query_builder = sqlx::QueryBuilder::<sqlx::MySql>::new(format!(
                 "SELECT `id`, `bucket`, `key`, `size` FROM \
@@ -398,7 +396,7 @@ impl<SubmitterType: CompressionJobSubmitter> CompressionJobHandle<SubmitterType>
 
             let metadata_rows = query_builder
                 .build_query_as::<S3ObjectMetadataRow>()
-                .fetch_all(&mut *connection)
+                .fetch_all(self.context.clp_db.pool())
                 .await?;
 
             let mut row_iter = metadata_rows.into_iter().peekable();
@@ -588,7 +586,6 @@ impl<SubmitterType: CompressionJobSubmitter> CompressionJobHandle<SubmitterType>
     ///
     /// ## Forwarded from calls
     ///
-    /// * [`ClpDbClient::acquire_sqlx_connection`]'s errors.
     /// * [`sqlx::query::Query::execute`]'s errors.
     /// * [`i32::try_from`]'s errors, as [`Error::TooManyCompressionTasks`], if `num_tasks` exceeds
     ///   `i32`'s range.
@@ -599,7 +596,6 @@ impl<SubmitterType: CompressionJobSubmitter> CompressionJobHandle<SubmitterType>
     ) -> Result<(), Error> {
         let num_tasks =
             i32::try_from(num_tasks).map_err(|_| Error::TooManyCompressionTasks(num_tasks))?;
-        let mut connection = self.context.clp_db.acquire_sqlx_connection().await?;
         sqlx::query(formatcp!(
             "UPDATE `{COMPRESSION_JOBS_TABLE_NAME}` SET `spider_id` = ?, `status` = ?, \
              `num_tasks` = ?, `start_time` = CURRENT_TIMESTAMP(3), `dispatch_time` = \
@@ -609,7 +605,7 @@ impl<SubmitterType: CompressionJobSubmitter> CompressionJobHandle<SubmitterType>
         .bind(CompressionJobStatus::Running)
         .bind(num_tasks)
         .bind(self.compression_job_id)
-        .execute(&mut *connection)
+        .execute(self.context.clp_db.pool())
         .await?;
 
         Ok(())
@@ -687,15 +683,13 @@ impl<SubmitterType: CompressionJobSubmitter> CompressionJobHandle<SubmitterType>
     ///
     /// ## Forwarded from calls
     ///
-    /// * [`ClpDbClient::acquire_sqlx_connection`]'s errors.
     /// * [`sqlx::query::QueryScalar::fetch_optional`]'s errors.
     async fn get_job_status(&self) -> Result<CompressionJobStatus, Error> {
-        let mut connection = self.context.clp_db.acquire_sqlx_connection().await?;
         let job_status: CompressionJobStatus = sqlx::query_scalar(formatcp!(
             "SELECT `status` FROM `{COMPRESSION_JOBS_TABLE_NAME}` WHERE `id` = ?"
         ))
         .bind(self.compression_job_id)
-        .fetch_optional(&mut *connection)
+        .fetch_optional(self.context.clp_db.pool())
         .await?
         .ok_or(Error::CompressionJobNotFound(self.compression_job_id))?;
 
@@ -717,11 +711,9 @@ impl<SubmitterType: CompressionJobSubmitter> CompressionJobHandle<SubmitterType>
     ///
     /// ## Forwarded from calls
     ///
-    /// * [`ClpDbClient::acquire_sqlx_connection`]'s errors.
     /// * [`sqlx::query::Query::execute`]'s errors.
     /// * [`Self::get_job_status`]'s errors.
     async fn mark_job_failed(&self, status_message: &str) -> Result<MarkJobFailedOutcome, Error> {
-        let mut connection = self.context.clp_db.acquire_sqlx_connection().await?;
         let result = sqlx::query(formatcp!(
             "UPDATE `{COMPRESSION_JOBS_TABLE_NAME}` SET `status` = ?, `status_msg` = ?, \
              `duration` = TIMESTAMPDIFF(MICROSECOND, `start_time`, CURRENT_TIMESTAMP(3)) / \
@@ -732,9 +724,8 @@ impl<SubmitterType: CompressionJobSubmitter> CompressionJobHandle<SubmitterType>
         .bind(self.compression_job_id)
         .bind(CompressionJobStatus::Pending)
         .bind(CompressionJobStatus::Running)
-        .execute(&mut *connection)
+        .execute(self.context.clp_db.pool())
         .await?;
-        drop(connection);
         if result.rows_affected() != 0 {
             return Ok(MarkJobFailedOutcome::Marked);
         }

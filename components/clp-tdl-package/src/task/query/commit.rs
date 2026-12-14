@@ -33,7 +33,6 @@ use crate::task::query::results_cache::parse_results_cache_uri;
 /// ## Forwarded from calls
 ///
 /// * [`clp_db_client`]'s errors.
-/// * [`clp_db::ClpDbClient::acquire_sqlx_connection`]'s errors.
 /// * [`sqlx::query::QueryScalar::fetch_optional`]'s errors.
 /// * [`parse_results_cache_uri`]'s errors.
 /// * [`Client::with_options`]'s errors.
@@ -47,18 +46,13 @@ pub(super) async fn commit_timeline_results(
     spider_job_id: JobId,
     config: &SpiderTaskExecutorConfig,
 ) -> anyhow::Result<()> {
-    let mut connection = clp_db_client()
-        .await?
-        .acquire_sqlx_connection()
-        .await
-        .context("failed to acquire a CLP DB connection")?;
     // yscope-linter: allow(errors-doc-opaque): `.with_context(..)` is on the looked-up `Option`,
     // whose `None` is documented under `## Forwarded from values`
     let query_job_id: QueryJobId = sqlx::query_scalar(formatcp!(
         "SELECT `id` FROM `{QUERY_JOBS_TABLE_NAME}` WHERE `spider_id` = ?"
     ))
     .bind(spider_job_id.get())
-    .fetch_optional(&mut *connection)
+    .fetch_optional(clp_db_client().await?.pool())
     .await
     .context("failed to look up the CLP query job")?
     .with_context(|| {
@@ -67,7 +61,6 @@ pub(super) async fn commit_timeline_results(
             spider_job_id.get()
         )
     })?;
-    drop(connection);
     let collection_name = timeline::collection_name(query_job_id);
     let started = Instant::now();
     tracing::info!(query_job_id, "Started timeline commit.");
