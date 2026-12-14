@@ -188,22 +188,6 @@ pub struct Database {
 impl Database {
     /// # Returns
     ///
-    /// The archives table name (`<prefix><dataset>_archives`).
-    #[must_use]
-    pub fn archives_table_name(&self, dataset: &DatasetName) -> String {
-        format!("{}{dataset}_archives", self.table_prefix)
-    }
-
-    /// # Returns
-    ///
-    /// The datasets table name `<prefix>datasets`.
-    #[must_use]
-    pub fn datasets_table_name(&self) -> String {
-        format!("{}datasets", self.table_prefix)
-    }
-
-    /// # Returns
-    ///
     /// The names of the shared clp-s metadata tables, using this config's table prefix.
     #[must_use]
     pub fn metadata_tables(&self) -> MetadataTables {

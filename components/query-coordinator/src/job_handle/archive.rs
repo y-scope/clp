@@ -4,13 +4,9 @@ use std::collections::HashSet;
 use std::num::NonZeroU64;
 use std::num::NonZeroUsize;
 
-use clp_rust_utils::archive::ArchiveUuid;
-use clp_rust_utils::clp_config::package::config::Database;
 use clp_rust_utils::dataset::DatasetName;
 use clp_rust_utils::dataset::NonEmptyDatasetNames;
-use spider_core::task::ExecutionPolicy;
 use spider_core::task::TimeoutPolicy;
-use sqlx::MySqlPool;
 
 use crate::Error;
 
@@ -18,22 +14,6 @@ pub(super) const SEARCH_TIMEOUT_RATES: ArchiveTaskTimeoutRates = ArchiveTaskTime
     soft_millisecs_per_mib: 10,
     hard_millisecs_per_mib: 2000,
 };
-
-/// Metadata for an archive in a dataset.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(super) struct ArchiveMetadata {
-    /// The archive's UUID.
-    pub(super) uuid: ArchiveUuid,
-
-    /// The archive's dataset.
-    pub(super) dataset: DatasetName,
-
-    /// The archive's uncompressed size in bytes.
-    pub(super) uncompressed_size: u64,
-
-    /// The archive's end timestamp in Unix epoch milliseconds.
-    pub(super) end_timestamp: i64,
-}
 
 /// Timeout rates in milliseconds per MiB of uncompressed archive data.
 pub(super) struct ArchiveTaskTimeoutRates {
@@ -110,45 +90,6 @@ impl<'dataset_lifetime> From<&'dataset_lifetime NonEmptyDatasetNames>
     }
 }
 
-/// Checks that every requested dataset exists in the metadata database.
-///
-/// # Errors
-///
-/// ## Returned directly
-///
-/// * [`Error::InvalidJobConfig`] if any requested dataset doesn't exist.
-///
-/// ## Forwarded from calls
-///
-/// * [`sqlx::query::QueryScalar::fetch_one`]'s errors.
-pub(super) async fn ensure_datasets_exist(
-    db_pool: &MySqlPool,
-    db_config: &Database,
-    datasets: &NonEmptyDatasetNameSet<'_>,
-) -> Result<(), Error> {
-    let datasets_table = db_config.datasets_table_name();
-    let mut query_builder = sqlx::QueryBuilder::<sqlx::MySql>::new(format!(
-        "SELECT COUNT(*) FROM `{datasets_table}` WHERE CAST(`name` AS BINARY) IN ("
-    ));
-    let mut separated_datasets = query_builder.separated(", ");
-    for dataset in datasets.iter() {
-        separated_datasets.push_bind(dataset);
-    }
-    query_builder.push(")");
-
-    let num_existing_datasets: i64 = query_builder
-        .build_query_scalar()
-        .fetch_one(db_pool)
-        .await?;
-    if usize::try_from(num_existing_datasets).ok() != Some(datasets.len()) {
-        return Err(Error::InvalidJobConfig(
-            "one or more requested datasets don't exist".to_owned(),
-        ));
-    }
-
-    Ok(())
-}
-
 /// Computes the retention cutoff relative to the job's creation time.
 ///
 /// # Returns
@@ -160,24 +101,6 @@ pub(super) const fn retention_cutoff_millisecs(
 ) -> i64 {
     job_creation_timestamp_millisecs
         .saturating_sub_unsigned(archive_retention_period_millisecs.get())
-}
-
-/// Derives a task's execution policy from the size of the archive it processes.
-///
-/// # Returns
-///
-/// The task's execution policy, with the given maximum number of retries and the timeout policy
-/// from [`task_timeout_policy`].
-pub(super) fn task_execution_policy(
-    archive_uncompressed_size: u64,
-    rates: &ArchiveTaskTimeoutRates,
-    max_num_retry: u32,
-) -> ExecutionPolicy {
-    ExecutionPolicy {
-        max_num_retry,
-        timeout_policy: task_timeout_policy(archive_uncompressed_size, rates),
-        ..ExecutionPolicy::default()
-    }
 }
 
 /// Derives a task's timeout policy from the size of the archive it processes.
@@ -227,7 +150,6 @@ mod tests {
     use super::NonEmptyDatasetNameSet;
     use super::SEARCH_TIMEOUT_RATES;
     use super::retention_cutoff_millisecs;
-    use super::task_execution_policy;
     use super::task_timeout_policy;
     use crate::Error;
 
@@ -280,7 +202,6 @@ mod tests {
     #[test]
     fn search_task_timeouts_scale_with_archive_size_and_respect_limits() {
         const MIB: u64 = 1024 * 1024;
-        const MAX_NUM_RETRY: u32 = 3;
 
         for (archive_size, expected_soft_timeout_ms, expected_hard_timeout_ms) in [
             (1, 1_000, 10_000),
@@ -296,12 +217,5 @@ mod tests {
                 "timeout policy for {archive_size} bytes"
             );
         }
-
-        let policy = task_execution_policy(MIB, &SEARCH_TIMEOUT_RATES, MAX_NUM_RETRY);
-        assert_eq!(policy.max_num_retry, MAX_NUM_RETRY);
-        assert_eq!(
-            policy.timeout_policy,
-            task_timeout_policy(MIB, &SEARCH_TIMEOUT_RATES)
-        );
     }
 }

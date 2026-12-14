@@ -24,6 +24,7 @@ use std::num::NonZeroU64;
 use std::sync::Arc;
 use std::time::Duration;
 
+use clp_db::ClpDbClient;
 use clp_rust_utils::clp_config::package::config::ArchiveOutput as ArchiveOutputConfig;
 use clp_rust_utils::clp_config::package::config::Database as DatabaseConfig;
 use clp_rust_utils::clp_config::package::config::QueryCoordinator as CoordinatorConfig;
@@ -139,8 +140,7 @@ impl Coordinator {
             })?;
 
         let job_handle_context = Arc::new(JobHandleContext {
-            db_pool: db_pool.clone(),
-            db_config,
+            clp_db: ClpDbClient::new(db_pool.clone(), &db_config),
             results_cache: mongodb_client.database(&results_cache_config.db_name),
             archive_selection_options: ArchiveSelectionOptions {
                 archive_retention_period_millisecs: archive_output_config
