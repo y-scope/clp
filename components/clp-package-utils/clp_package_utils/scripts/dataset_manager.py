@@ -26,8 +26,7 @@ from clp_package_utils.general import (
 )
 
 DATASET_MANAGER_BIN_PATH: Final[Path] = CONTAINER_CLP_HOME / "bin" / "dataset-manager"
-CONFIG_FREE_FLAGS: Final[frozenset[str]] = frozenset({"-h", "--help", "-V", "--version"})
-HELP_SUBCOMMAND: Final[str] = "help"
+HELP_FLAGS: Final[frozenset[str]] = frozenset({"-h", "--help"})
 
 logger = logging.getLogger(__file__)
 
@@ -36,25 +35,19 @@ def main(argv: list[str]) -> int:
     clp_home = get_clp_home()
     default_config_file_path = clp_home / CLP_DEFAULT_CONFIG_FILE_RELATIVE_PATH
 
-    args_parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+    args_parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False, exit_on_error=False)
     args_parser.add_argument(
         "--config",
         "-c",
         default=str(default_config_file_path),
     )
-    parsed_args, dataset_manager_args = args_parser.parse_known_args(argv[1:])
+    try:
+        parsed_args, dataset_manager_args = args_parser.parse_known_args(argv[1:])
+    except argparse.ArgumentError:
+        proc = subprocess.run([str(DATASET_MANAGER_BIN_PATH), *argv[1:]], check=False)
+        return proc.returncode
 
-    args_before_separator = (
-        dataset_manager_args[: dataset_manager_args.index("--")]
-        if "--" in dataset_manager_args
-        else dataset_manager_args
-    )
-    positional_args = [arg for arg in args_before_separator if not arg.startswith("-")]
-    if (
-        len(dataset_manager_args) == 0
-        or any(arg in CONFIG_FREE_FLAGS for arg in args_before_separator)
-        or (len(positional_args) > 0 and HELP_SUBCOMMAND == positional_args[0])
-    ):
+    if any(arg in HELP_FLAGS for arg in dataset_manager_args):
         proc = subprocess.run([str(DATASET_MANAGER_BIN_PATH), *dataset_manager_args], check=False)
         return proc.returncode
 
