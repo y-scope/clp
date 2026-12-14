@@ -1,12 +1,12 @@
 //! The commit worker that publishes a compression job's archives to CLP's metadata store.
 
 use anyhow::Context;
+use clp_rust_utils::archive::NewArchive;
 use clp_rust_utils::database::mysql::create_clp_db_mysql_pool;
 use clp_rust_utils::dataset::DatasetName;
 use clp_rust_utils::job_config::COMPRESSION_JOBS_TABLE_NAME;
 use clp_rust_utils::job_config::CompressionJobId;
 use clp_rust_utils::job_config::CompressionJobStatus;
-use clp_rust_utils::task_io::compression::ArchiveMetadata;
 use clp_rust_utils::task_io::compression::CompressionTaskOutput;
 use const_format::formatcp;
 use spider_core::types::id::JobId;
@@ -17,9 +17,8 @@ use crate::task::utils::db_credentials_from_env;
 
 /// Publishes a compression job's archives and marks it succeeded.
 ///
-/// Registers the dataset and archives together with the job's final sizes, completed task count,
-/// and duration in one transaction. A no-op if the job is already
-/// [`CompressionJobStatus::Succeeded`].
+/// Registers the dataset and archives together with the job's final sizes and duration in one
+/// transaction. A no-op if the job is already [`CompressionJobStatus::Succeeded`].
 ///
 /// # Errors
 ///
@@ -30,6 +29,8 @@ use crate::task::utils::db_credentials_from_env;
 ///
 /// ## Forwarded from calls
 ///
+/// * [`total_size`]'s errors, which stand for its `None` case: the total uncompressed or compressed
+///   size of `archives` exceeds `i64::MAX`.
 /// * [`db_credentials_from_env`]'s errors.
 /// * [`create_clp_db_mysql_pool`]'s errors.
 /// * [`sqlx::Pool::begin`]'s errors.
@@ -41,7 +42,7 @@ use crate::task::utils::db_credentials_from_env;
 pub(super) async fn commit(
     spider_job_id: JobId,
     dataset: &DatasetName,
-    archives: Vec<ArchiveMetadata>,
+    archives: Vec<NewArchive>,
 ) -> anyhow::Result<()> {
     const QUERY: &str = formatcp!(
         "SELECT id, status FROM {COMPRESSION_JOBS_TABLE_NAME} WHERE spider_id = ? FOR UPDATE"
@@ -51,8 +52,15 @@ pub(super) async fn commit(
         spider_job_id = spider_job_id.get(),
         "CLP compression commit task started."
     );
-    let total_uncompressed_size: i64 = archives.iter().map(|a| a.uncompressed_size).sum();
-    let total_compressed_size: i64 = archives.iter().map(|a| a.size).sum();
+    let total_uncompressed_size = total_size(
+        archives
+            .iter()
+            .map(|archive| archive.num_uncompressed_bytes),
+    )
+    .context("the total uncompressed size of the archives exceeds i64::MAX")?;
+    let total_compressed_size =
+        total_size(archives.iter().map(|archive| archive.num_compressed_bytes))
+            .context("the total compressed size of the archives exceeds i64::MAX")?;
 
     let config = spider_task_executor_config();
     // The dataset is interpolated into the table name (it cannot be bound). This is safe from SQL
@@ -132,6 +140,34 @@ pub(super) fn combine_outputs(
     Ok(combined)
 }
 
+/// The values of an archive's row in a dataset's archives table.
+struct ArchiveRow {
+    id: String,
+    begin_timestamp: i64,
+    end_timestamp: i64,
+    uncompressed_size: i64,
+    size: i64,
+}
+
+impl TryFrom<&NewArchive> for ArchiveRow {
+    type Error = anyhow::Error;
+
+    fn try_from(archive: &NewArchive) -> anyhow::Result<Self> {
+        let uuid = archive.uuid;
+        let uncompressed_size = i64::try_from(archive.num_uncompressed_bytes)
+            .with_context(|| format!("the uncompressed size of archive {uuid} exceeds i64::MAX"))?;
+        let size = i64::try_from(archive.num_compressed_bytes)
+            .with_context(|| format!("the compressed size of archive {uuid} exceeds i64::MAX"))?;
+        Ok(Self {
+            id: uuid.to_string(),
+            begin_timestamp: archive.timestamp_range.begin_timestamp_millisecs(),
+            end_timestamp: archive.timestamp_range.end_timestamp_millisecs(),
+            uncompressed_size,
+            size,
+        })
+    }
+}
+
 /// Idempotently registers `dataset` in the `datasets` table, recording its archive storage
 /// directory.
 ///
@@ -165,24 +201,29 @@ async fn register_dataset(
 ///
 /// ## Forwarded from calls
 ///
+/// * [`ArchiveRow::try_from`]'s errors.
 /// * [`sqlx::query::Query::execute`]'s errors.
 async fn insert_archives(
     tx: &mut sqlx::Transaction<'_, sqlx::MySql>,
     archives_table: &str,
-    archives: &[ArchiveMetadata],
+    archives: &[NewArchive],
 ) -> anyhow::Result<()> {
-    for archives in archives.chunks(1000) {
+    let archive_rows = archives
+        .iter()
+        .map(ArchiveRow::try_from)
+        .collect::<anyhow::Result<Vec<_>>>()?;
+    for archive_rows in archive_rows.chunks(1000) {
         let mut builder = sqlx::QueryBuilder::<sqlx::MySql>::new(format!(
             "INSERT INTO `{archives_table}` (id, begin_timestamp, end_timestamp, \
              uncompressed_size, size, creator_id, creation_ix) "
         ));
-        builder.push_values(archives, |mut row, archive| {
+        builder.push_values(archive_rows, |mut row, archive_row| {
             // NOTE: clp-s does not set `creator_id` or `creation_ix`.
-            row.push_bind(archive.uuid.to_string())
-                .push_bind(archive.begin_timestamp)
-                .push_bind(archive.end_timestamp)
-                .push_bind(archive.uncompressed_size)
-                .push_bind(archive.size)
+            row.push_bind(&archive_row.id)
+                .push_bind(archive_row.begin_timestamp)
+                .push_bind(archive_row.end_timestamp)
+                .push_bind(archive_row.uncompressed_size)
+                .push_bind(archive_row.size)
                 .push_bind("")
                 .push_bind(0_i32);
         });
@@ -195,8 +236,7 @@ async fn insert_archives(
     Ok(())
 }
 
-/// Marks a running compression job succeeded with its final sizes, completed task count, and
-/// duration.
+/// Marks a running compression job succeeded with its final sizes and duration.
 ///
 /// # Errors
 ///
@@ -241,14 +281,27 @@ async fn mark_job_succeeded(
     Ok(())
 }
 
+/// Sums archive sizes.
+///
+/// # Returns
+///
+/// The sum of `sizes`, or `None` if it exceeds `i64::MAX`.
+fn total_size(sizes: impl IntoIterator<Item = u64>) -> Option<i64> {
+    let total = sizes.into_iter().try_fold(0_u64, u64::checked_add)?;
+    i64::try_from(total).ok()
+}
+
 #[cfg(test)]
 mod tests {
-    //! Validation of the compression task outputs accepted for commit.
+    //! Validation of the compression task outputs accepted for commit and the archive size totals.
 
+    use clp_rust_utils::archive::ArchiveTimestampRange;
+    use clp_rust_utils::archive::NewArchive;
     use clp_rust_utils::dataset::DatasetName;
     use clp_rust_utils::task_io::compression::CompressionTaskOutput;
 
     use super::combine_outputs;
+    use super::total_size;
 
     #[test]
     fn combine_outputs_rejects_missing_outputs() {
@@ -258,16 +311,14 @@ mod tests {
 
     #[test]
     fn combine_outputs_rejects_mixed_datasets() {
-        use clp_rust_utils::task_io::compression::ArchiveMetadata;
-
-        let archive = ArchiveMetadata {
+        let archive = NewArchive {
             uuid: "00000000-0000-0000-0000-000000000001"
                 .parse()
                 .expect("test archive UUID should be valid"),
-            begin_timestamp: 1,
-            end_timestamp: 2,
-            size: 10,
-            uncompressed_size: 100,
+            timestamp_range: ArchiveTimestampRange::new(1, 2)
+                .expect("test timestamp range should be valid"),
+            num_uncompressed_bytes: 100,
+            num_compressed_bytes: 10,
         };
         let error = combine_outputs(vec![
             CompressionTaskOutput {
@@ -282,5 +333,15 @@ mod tests {
         ])
         .expect_err("task outputs from different datasets must not be committed together");
         assert!(error.to_string().contains("more than one dataset"));
+    }
+
+    #[test]
+    fn total_size_sums_sizes_up_to_i64_max() {
+        let i64_max = i64::MAX.cast_unsigned();
+        assert_eq!(total_size([]), Some(0));
+        assert_eq!(total_size([1, 2, 3]), Some(6));
+        assert_eq!(total_size([i64_max - 1, 1]), Some(i64::MAX));
+        assert_eq!(total_size([i64_max, 1]), None);
+        assert_eq!(total_size([u64::MAX, 1]), None);
     }
 }
