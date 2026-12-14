@@ -9,8 +9,8 @@ import msgpack
 import pytest
 from clp_py_utils.clp_config import CLP_DEFAULT_DATASET_NAME, ClpDbNameType
 
-from clp_mcp_server.clp_connector import ClpConnector, QueryJobStatus
-from clp_mcp_server.constants import SEARCH_MAX_NUM_RESULTS
+from clp_mcp_server.clp_connector import ClpConnector
+from clp_mcp_server.constants import QueryJobStatus, SEARCH_MAX_NUM_RESULTS
 
 
 @pytest.fixture
@@ -229,6 +229,7 @@ async def _submit_query_with_mocked_dbs(
     ):
         query_id = await connector.submit_query(query, begin_ts, end_ts)
 
+    results_cache.create_collection.assert_not_awaited()
     sql, params = cursor.execute.await_args_list[0].args
     return query_id, sql, params
 

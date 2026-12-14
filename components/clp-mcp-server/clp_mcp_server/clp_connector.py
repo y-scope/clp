@@ -92,8 +92,6 @@ class ClpConnector:
             err_msg = "Failed to retrieve the ID of the submitted query."
             raise RuntimeError(err_msg)
 
-        await self._results_cache.create_collection(query_id)
-
         results_metadata_doc = {
             "_id": str(query_id),
             "errorMsg": None,
