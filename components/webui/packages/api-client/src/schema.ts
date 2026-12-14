@@ -95,7 +95,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Gets the earliest and latest log entry timestamps across all live datasets. Returns `null` when no data has been ingested yet. */
+        /** @description Gets the earliest and latest log entry timestamps across all live datasets. */
         get: operations["ingested_time_range"];
         put?: never;
         post?: never;
@@ -129,7 +129,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Gets the earliest and latest log entry timestamps across the given datasets. Returns `null` when the datasets have no archives, including when no datasets are given. Returns 404 when any of the datasets doesn't exist or is marked as deleted. */
+        /** @description Gets the earliest and latest log entry timestamps across the given datasets. */
         get: operations["time_range"];
         put?: never;
         post?: never;
@@ -779,6 +779,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description The time range, or `null` when no data has been ingested yet. */
             200: {
                 headers: {
                     [name: string]: unknown;

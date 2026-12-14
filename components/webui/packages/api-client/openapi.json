@@ -164,11 +164,11 @@
     },
     "/metadata/ingested_time_range": {
       "get": {
-        "description": "Gets the earliest and latest log entry timestamps across all live datasets. Returns `null` when no data has been ingested yet.",
+        "description": "Gets the earliest and latest log entry timestamps across all live datasets.",
         "operationId": "ingested_time_range",
         "responses": {
           "200": {
-            "description": "",
+            "description": "The time range, or `null` when no data has been ingested yet.",
             "content": {
               "application/json": {
                 "schema": {
@@ -213,7 +213,7 @@
     },
     "/metadata/time_range": {
       "get": {
-        "description": "Gets the earliest and latest log entry timestamps across the given datasets. Returns `null` when the datasets have no archives, including when no datasets are given. Returns 404 when any of the datasets doesn't exist or is marked as deleted.",
+        "description": "Gets the earliest and latest log entry timestamps across the given datasets.",
         "operationId": "time_range",
         "parameters": [
           {
