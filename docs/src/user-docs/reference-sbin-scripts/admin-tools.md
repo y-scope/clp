@@ -110,7 +110,8 @@ named `default`.
 
 ## dataset-manager.sh
 
-`dataset-manager.sh` allows users to list and delete datasets. For complete usage information, run:
+`dataset-manager.sh` allows users to list datasets and mark them as deleted. For complete usage
+information, run:
 
 ```bash
 sbin/admin-tools/dataset-manager.sh --help
@@ -120,26 +121,35 @@ sbin/admin-tools/dataset-manager.sh --help
 Currently, `dataset-manager.sh` is only supported for `clp-json` (not `clp-text`).
 :::
 
-When deleting a dataset, the script removes the dataset's archives and metadata entirely. If you
-only want to delete some archives from the dataset, use [archive-manager.sh](#archive-managersh)
-instead.
+By default, `dataset-manager.sh` reads the CLP package's config from `etc/clp-config.yaml`. To use a
+different config file, specify it using `--config <config-path>` (or `-c <config-path>`).
+
+Deleting a dataset only marks it as deleted in the metadata database; `dataset-manager.sh` doesn't
+remove any files:
+
+* The dataset's archives are no longer searchable, but they stay in storage until the
+  [garbage collector](../guides-retention.md) deletes them once they expire under
+  `archive_output.retention_period`. If `archive_output.retention_period` isn't set (the default),
+  the archives stay in storage indefinitely.
+* The dataset's name can't be reused, so compressing logs into a deleted dataset fails.
 
 :::{warning}
-When deleting a dataset, `dataset-manager.sh` removes all files under the dataset's storage
-directory (`key_prefix` in object storage). Therefore, any non-archive files in this storage
-directory will also be deleted. Users should avoid storing non-archive files in the archive storage
-directory.
+Deleting the `default` dataset (including through `del --all`) is permanent: afterwards, compressing
+logs without specifying a dataset (e.g., `sbin/compress.sh` without `--dataset`) fails.
 :::
+
+If you only want to delete some archives from a dataset, use
+[archive-manager.sh](#archive-managersh) instead.
 
 ### Examples
 
-1. List all datasets:
+1. List all datasets that aren't marked as deleted:
 
     ```bash
     sbin/admin-tools/dataset-manager.sh list
     ```
 
-2. Delete dataset by name:
+2. Delete datasets by name:
 
     ```bash
     sbin/admin-tools/dataset-manager.sh del <dataset_0> <dataset_1> ... <dataset_n>
@@ -147,9 +157,8 @@ directory.
 
     * Replace `<dataset_0>`, `<dataset_1>`, etc. with the names of the datasets to delete.
 
-### Limitations
+3. Delete all datasets:
 
-* `dataset-manager.sh` is not supported for Kubernetes (Helm) deployments when using filesystem
-  storage (`archive_output.storage.type: "fs"`). The script relies on bind-mounting the archive
-  directory into a Docker container, which is not possible when archives are backed by
-  PersistentVolumeClaims inside the cluster.
+    ```bash
+    sbin/admin-tools/dataset-manager.sh del --all
+    ```
