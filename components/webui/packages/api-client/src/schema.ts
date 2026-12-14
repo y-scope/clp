@@ -95,7 +95,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Gets the earliest and latest log entry timestamps across all live datasets. Returns `null` when no data has been ingested yet. */
+        /** @description Gets the earliest and latest log entry timestamps across all live datasets. */
         get: operations["ingested_time_range"];
         put?: never;
         post?: never;
@@ -129,7 +129,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Gets the earliest and latest log entry timestamps across the given datasets. Returns `null` when the datasets have no archives, including when no datasets are given. Returns 404 when any of the datasets doesn't exist or is marked as deleted. */
+        /** @description Gets the earliest and latest log entry timestamps across the given datasets. */
         get: operations["time_range"];
         put?: never;
         post?: never;
@@ -258,23 +258,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/usage/compression": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** @description Gets resource usage statistics for compression jobs within the given time range. */
-        get: operations["compression_usage"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -321,8 +304,6 @@ export interface components {
             /** @description Whether the logs are unstructured. Defaults to `false` when absent or `null`. */
             unstructured?: boolean | null;
         };
-        /** @enum {string} */
-        CompressionJobStatus: "Pending" | "Running" | "Succeeded" | "Failed";
         /** @description The metadata of a compression job, with the display fields of its config. */
         CompressionMetadata: {
             /**
@@ -439,46 +420,6 @@ export interface components {
              * @description The target segment size, in bytes.
              */
             target_segment_size?: number | null;
-        };
-        /** @description Resource usage statistics for the compression job with the specified ID. */
-        CompressionUsage: {
-            /**
-             * Format: int64
-             * @description Total compressed archive size, in bytes.
-             */
-            compressed_size_bytes: number;
-            /**
-             * Format: double
-             * @description Wall-clock duration the job ran, in seconds. Absent if the job hasn't finished.
-             */
-            duration_secs?: number | null;
-            /**
-             * Format: int32
-             * @description Compression job ID.
-             */
-            id: number;
-            /** @description Current status of the job. */
-            job_status: components["schemas"]["CompressionJobStatus"];
-            /**
-             * Format: int32
-             * @description Number of tasks the job was split into.
-             */
-            num_tasks: number;
-            /**
-             * Format: int64
-             * @description Time the job started executing (epoch milliseconds).
-             */
-            time_begin_millisecs: number;
-            /**
-             * Format: int64
-             * @description Time the job was created (epoch milliseconds).
-             */
-            time_creation_millisecs: number;
-            /**
-             * Format: int64
-             * @description Total uncompressed size of input files, in bytes.
-             */
-            uncompressed_size_bytes: number;
         };
         /** @description An entry of a directory in the logs input. */
         DirEntry: {
@@ -838,6 +779,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description The time range, or `null` when no data has been ingested yet. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -1375,53 +1317,6 @@ export interface operations {
             };
             /** @description The extraction job didn't finish within `api_server.stream_file_extraction_timeout_secs` */
             504: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    compression_usage: {
-        parameters: {
-            query: {
-                /** @description Start of usage window (epoch milliseconds, inclusive). */
-                time_range_begin_millisecs: number;
-                /** @description End of usage window (epoch milliseconds, exclusive). */
-                time_range_end_millisecs: number;
-                /**
-                 * @description Job statuses to include as a comma-separated list (e.g. `job_status=succeeded,failed`).
-                 *     Recognized values (case-insensitive): `PENDING`, `RUNNING`, `SUCCEEDED`, `FAILED`. Defaults
-                 *     to `SUCCEEDED,FAILED` (all terminal states).
-                 */
-                job_status?: string;
-                /** @description Maximum number of jobs to return. Must be > 0; defaults to 1000. */
-                limit?: number;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CompressionUsage"][];
-                };
-            };
-            /** @description Invalid query parameters (e.g., time_range_begin_millisecs > time_range_end_millisecs, missing required fields) */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/plain": string;
-                };
-            };
-            500: {
                 headers: {
                     [name: string]: unknown;
                 };

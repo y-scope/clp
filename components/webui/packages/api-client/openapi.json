@@ -164,11 +164,11 @@
     },
     "/metadata/ingested_time_range": {
       "get": {
-        "description": "Gets the earliest and latest log entry timestamps across all live datasets. Returns `null` when no data has been ingested yet.",
+        "description": "Gets the earliest and latest log entry timestamps across all live datasets.",
         "operationId": "ingested_time_range",
         "responses": {
           "200": {
-            "description": "",
+            "description": "The time range, or `null` when no data has been ingested yet.",
             "content": {
               "application/json": {
                 "schema": {
@@ -213,7 +213,7 @@
     },
     "/metadata/time_range": {
       "get": {
-        "description": "Gets the earliest and latest log entry timestamps across the given datasets. Returns `null` when the datasets have no archives, including when no datasets are given. Returns 404 when any of the datasets doesn't exist or is marked as deleted.",
+        "description": "Gets the earliest and latest log entry timestamps across the given datasets.",
         "operationId": "time_range",
         "parameters": [
           {
@@ -680,82 +680,6 @@
           }
         }
       }
-    },
-    "/usage/compression": {
-      "get": {
-        "tags": [],
-        "description": "Gets resource usage statistics for compression jobs within the given time range.",
-        "operationId": "compression_usage",
-        "parameters": [
-          {
-            "name": "time_range_begin_millisecs",
-            "in": "query",
-            "description": "Start of usage window (epoch milliseconds, inclusive).",
-            "required": true,
-            "schema": {
-              "type": "integer",
-              "format": "int64"
-            }
-          },
-          {
-            "name": "time_range_end_millisecs",
-            "in": "query",
-            "description": "End of usage window (epoch milliseconds, exclusive).",
-            "required": true,
-            "schema": {
-              "type": "integer",
-              "format": "int64"
-            }
-          },
-          {
-            "name": "job_status",
-            "in": "query",
-            "description": "Job statuses to include as a comma-separated list (e.g. `job_status=succeeded,failed`).\nRecognized values (case-insensitive): `PENDING`, `RUNNING`, `SUCCEEDED`, `FAILED`. Defaults\nto `SUCCEEDED,FAILED` (all terminal states).",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "limit",
-            "in": "query",
-            "description": "Maximum number of jobs to return. Must be > 0; defaults to 1000.",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "format": "int64"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/CompressionUsage"
-                  }
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Invalid query parameters (e.g., time_range_begin_millisecs > time_range_end_millisecs, missing required fields)",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "500": {
-            "description": ""
-          }
-        }
-      }
     }
   },
   "components": {
@@ -858,15 +782,6 @@
           }
         },
         "additionalProperties": false
-      },
-      "CompressionJobStatus": {
-        "type": "string",
-        "enum": [
-          "Pending",
-          "Running",
-          "Succeeded",
-          "Failed"
-        ]
       },
       "CompressionMetadata": {
         "type": "object",
@@ -1059,63 +974,6 @@
             "format": "int64",
             "description": "The target segment size, in bytes.",
             "minimum": 0
-          }
-        }
-      },
-      "CompressionUsage": {
-        "type": "object",
-        "description": "Resource usage statistics for the compression job with the specified ID.",
-        "required": [
-          "id",
-          "job_status",
-          "time_creation_millisecs",
-          "time_begin_millisecs",
-          "uncompressed_size_bytes",
-          "compressed_size_bytes",
-          "num_tasks"
-        ],
-        "properties": {
-          "compressed_size_bytes": {
-            "type": "integer",
-            "format": "int64",
-            "description": "Total compressed archive size, in bytes."
-          },
-          "duration_secs": {
-            "type": [
-              "number",
-              "null"
-            ],
-            "format": "double",
-            "description": "Wall-clock duration the job ran, in seconds. Absent if the job hasn't finished."
-          },
-          "id": {
-            "type": "integer",
-            "format": "int32",
-            "description": "Compression job ID."
-          },
-          "job_status": {
-            "$ref": "#/components/schemas/CompressionJobStatus",
-            "description": "Current status of the job."
-          },
-          "num_tasks": {
-            "type": "integer",
-            "format": "int32",
-            "description": "Number of tasks the job was split into."
-          },
-          "time_begin_millisecs": {
-            "type": "integer",
-            "format": "int64",
-            "description": "Time the job started executing (epoch milliseconds)."
-          },
-          "time_creation_millisecs": {
-            "type": "integer",
-            "format": "int64",
-            "description": "Time the job was created (epoch milliseconds)."
-          },
-          "uncompressed_size_bytes": {
-            "type": "integer",
-            "format": "int64",
-            "description": "Total uncompressed size of input files, in bytes."
           }
         }
       },
