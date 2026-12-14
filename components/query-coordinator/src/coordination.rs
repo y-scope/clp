@@ -26,7 +26,6 @@ use std::time::Duration;
 
 use clp_db::ClpDbClient;
 use clp_rust_utils::clp_config::package::config::ArchiveOutput as ArchiveOutputConfig;
-use clp_rust_utils::clp_config::package::config::Database as DatabaseConfig;
 use clp_rust_utils::clp_config::package::config::QueryCoordinator as CoordinatorConfig;
 use clp_rust_utils::clp_config::package::config::ResultsCache;
 use clp_rust_utils::clp_config::package::config::Spider as SpiderConfig;
@@ -60,7 +59,6 @@ use crate::job_handle::query;
 pub struct Coordinator {
     resource_group_id: ResourceGroupId,
     spider_client: SpiderClient,
-    db_pool: sqlx::MySqlPool,
     job_handle_context: Arc<JobHandleContext>,
     is_first_fetch: bool,
     job_polling_interval: Duration,
@@ -105,8 +103,7 @@ impl Coordinator {
         spider_config: &SpiderConfig,
         archive_output_config: &ArchiveOutputConfig,
         results_cache_config: &ResultsCache,
-        db_pool: sqlx::MySqlPool,
-        db_config: DatabaseConfig,
+        clp_db: ClpDbClient,
     ) -> Result<(Self, CancellationToken), Error> {
         let max_concurrent_jobs = coordinator_config.max_concurrent_jobs.get();
         if max_concurrent_jobs > Semaphore::MAX_PERMITS {
@@ -140,7 +137,7 @@ impl Coordinator {
             })?;
 
         let job_handle_context = Arc::new(JobHandleContext {
-            clp_db: ClpDbClient::new(db_pool.clone(), &db_config),
+            clp_db: clp_db.clone(),
             results_cache: mongodb_client.database(&results_cache_config.db_name),
             archive_selection_options: ArchiveSelectionOptions {
                 archive_retention_period_millisecs: archive_output_config
@@ -162,7 +159,7 @@ impl Coordinator {
             Duration::from_millis(coordinator_config.job_polling_interval_millisecs.get());
 
         let cancellation_monitor =
-            CancellationMonitor::new(db_pool.clone(), spider_client.clone(), job_polling_interval);
+            CancellationMonitor::new(clp_db, spider_client.clone(), job_polling_interval);
         cancellation_monitor.sweep_unsubmitted_jobs().await?;
         let cancellation_monitor_handle =
             tokio::spawn(cancellation_monitor.run(cancellation_token.clone()));
@@ -170,7 +167,6 @@ impl Coordinator {
         let coordinator = Self {
             resource_group_id,
             spider_client,
-            db_pool,
             job_handle_context,
             is_first_fetch: true,
             job_polling_interval,
@@ -304,14 +300,19 @@ impl Coordinator {
             table = QUERY_JOBS_TABLE_NAME,
         );
         tracing::info!(job_id = % job_id, "Failing the query job.");
-        match sqlx::query(QUERY)
-            .bind(QueryJobStatus::Failed)
-            .bind("Failed to deserialize query job config")
-            .bind(job_id)
-            .bind(QueryJobStatus::Pending)
-            .execute(&self.db_pool)
-            .await
-        {
+        let result = async {
+            let mut connection = self.job_handle_context.clp_db.acquire().await?;
+            let result = sqlx::query(QUERY)
+                .bind(QueryJobStatus::Failed)
+                .bind("Failed to deserialize query job config")
+                .bind(job_id)
+                .bind(QueryJobStatus::Pending)
+                .execute(connection.sqlx_connection())
+                .await?;
+            Ok::<_, Error>(result)
+        }
+        .await;
+        match result {
             Ok(result) if result.rows_affected() == 0 => {
                 tracing::info!(
                     job_id = % job_id,
@@ -414,7 +415,7 @@ impl Coordinator {
     /// A [`JobHandle`] for the given job.
     fn create_job_handle(&self, job_id: QueryJobId) -> JobHandle<SpiderClient> {
         JobHandle::new(
-            self.db_pool.clone(),
+            self.job_handle_context.clp_db.clone(),
             self.job_handle_context.spider_option.poll_interval,
             job_id,
             self.spider_client.clone(),
@@ -444,15 +445,15 @@ impl Coordinator {
     ///
     /// ## Forwarded from calls
     ///
-    /// * [`sqlx::Pool::begin`]'s errors.
+    /// * [`ClpDbClient::begin`]'s errors.
     /// * [`sqlx::query::Query::execute`]'s errors.
-    /// * [`sqlx::Transaction::commit`]'s errors.
+    /// * [`clp_db::ClpDbTransaction::commit`]'s errors.
     async fn mark_jobs_dispatched(&self, job_ids: &[QueryJobId]) -> Result<(), Error> {
         if job_ids.is_empty() {
             return Ok(());
         }
 
-        let mut tx = self.db_pool.begin().await?;
+        let mut tx = self.job_handle_context.clp_db.begin().await?;
         for chunk in job_ids.chunks(1000) {
             let mut query_builder = sqlx::QueryBuilder::<sqlx::MySql>::new(formatcp!(
                 "UPDATE `{table}` SET `dispatch_time` = COALESCE(`dispatch_time`, \
@@ -464,7 +465,10 @@ impl Coordinator {
                 separated_ids.push_bind(job_id);
             }
             query_builder.push(");");
-            query_builder.build().execute(&mut *tx).await?;
+            query_builder
+                .build()
+                .execute(&mut **tx.sqlx_transaction())
+                .await?;
         }
         tx.commit().await?;
 
@@ -492,6 +496,7 @@ impl Coordinator {
     ///
     /// ## Forwarded from calls
     ///
+    /// * [`ClpDbClient::acquire`]'s errors.
     /// * [`sqlx::query::QueryAs::fetch_all`]'s errors.
     async fn fetch_new_job_rows(&mut self) -> Result<Vec<PendingJobRowProjection>, Error> {
         const FIRST_FETCH_QUERY: &str = formatcp!(
@@ -520,7 +525,8 @@ impl Coordinator {
                 )
         };
 
-        let rows = query.fetch_all(&self.db_pool).await?;
+        let mut connection = self.job_handle_context.clp_db.acquire().await?;
+        let rows = query.fetch_all(connection.sqlx_connection()).await?;
 
         Ok(rows)
     }
@@ -537,6 +543,7 @@ impl Coordinator {
     ///
     /// ## Forwarded from calls
     ///
+    /// * [`ClpDbClient::acquire`]'s errors.
     /// * [`sqlx::query::QueryAs::fetch_all`]'s errors.
     async fn fetch_submitted_jobs(&self) -> Result<Vec<SubmittedJob>, Error> {
         const QUERY: &str = formatcp!(
@@ -545,11 +552,12 @@ impl Coordinator {
             table = QUERY_JOBS_TABLE_NAME,
         );
 
+        let mut connection = self.job_handle_context.clp_db.acquire().await?;
         let jobs = sqlx::query_as::<_, SubmittedJob>(QUERY)
             .bind(QueryJobStatus::Running)
             .bind(QueryJobStatus::CancelRequested)
             .bind(QueryJobStatus::Cancelling)
-            .fetch_all(&self.db_pool)
+            .fetch_all(connection.sqlx_connection())
             .await?;
 
         Ok(jobs)

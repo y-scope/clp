@@ -2,13 +2,13 @@
 
 use std::time::Duration;
 
+use clp_db::ClpDbClient;
 use clp_rust_utils::job_config::QUERY_JOBS_TABLE_NAME;
 use clp_rust_utils::job_config::QueryJobId;
 use clp_rust_utils::job_config::QueryJobStatus;
 use const_format::formatcp;
 use spider_client::error::ClientError;
 use spider_core::types::id::JobId as SpiderJobId;
-use sqlx::MySqlPool;
 use tokio_util::sync::CancellationToken;
 
 use crate::Error;
@@ -20,7 +20,7 @@ use crate::spider_job_submitter::SpiderJobSubmitter;
 ///
 /// * `SubmitterType` - The type of the job submitter used to cancel Spider jobs.
 pub struct CancellationMonitor<SubmitterType: SpiderJobSubmitter> {
-    db_pool: MySqlPool,
+    clp_db: ClpDbClient,
     job_submitter: SubmitterType,
     polling_interval: Duration,
 }
@@ -32,12 +32,12 @@ impl<SubmitterType: SpiderJobSubmitter> CancellationMonitor<SubmitterType> {
     ///
     /// A newly created [`CancellationMonitor`].
     pub const fn new(
-        db_pool: MySqlPool,
+        clp_db: ClpDbClient,
         job_submitter: SubmitterType,
         polling_interval: Duration,
     ) -> Self {
         Self {
-            db_pool,
+            clp_db,
             job_submitter,
             polling_interval,
         }
@@ -80,6 +80,7 @@ impl<SubmitterType: SpiderJobSubmitter> CancellationMonitor<SubmitterType> {
     ///
     /// ## Forwarded from calls
     ///
+    /// * [`ClpDbClient::acquire`]'s errors.
     /// * [`sqlx::query::QueryScalar::fetch_all`]'s errors.
     pub async fn sweep_unsubmitted_jobs(&self) -> Result<(), Error> {
         const QUERY: &str = formatcp!(
@@ -89,7 +90,7 @@ impl<SubmitterType: SpiderJobSubmitter> CancellationMonitor<SubmitterType> {
 
         let query_job_ids = sqlx::query_scalar::<_, QueryJobId>(QUERY)
             .bind(QueryJobStatus::CancelRequested)
-            .fetch_all(&self.db_pool)
+            .fetch_all(self.clp_db.acquire().await?.sqlx_connection())
             .await?;
 
         for query_job_id in query_job_ids {
@@ -140,6 +141,7 @@ impl<SubmitterType: SpiderJobSubmitter> CancellationMonitor<SubmitterType> {
     ///
     /// ## Forwarded from calls
     ///
+    /// * [`ClpDbClient::acquire`]'s errors.
     /// * [`sqlx::query::QueryAs::fetch_optional`]'s errors.
     async fn fetch_next_cancel_requested_job(
         &self,
@@ -151,7 +153,7 @@ impl<SubmitterType: SpiderJobSubmitter> CancellationMonitor<SubmitterType> {
 
         Ok(sqlx::query_as::<_, CancelRequestedJobRowProjection>(QUERY)
             .bind(QueryJobStatus::CancelRequested)
-            .fetch_optional(&self.db_pool)
+            .fetch_optional(self.clp_db.acquire().await?.sqlx_connection())
             .await?)
     }
 
@@ -250,10 +252,10 @@ impl<SubmitterType: SpiderJobSubmitter> CancellationMonitor<SubmitterType> {
     ///
     /// ## Forwarded from calls
     ///
-    /// * [`sqlx::Pool::begin`]'s errors.
+    /// * [`ClpDbClient::begin`]'s errors.
     /// * [`sqlx::query::QueryScalar::fetch_optional`]'s errors.
     /// * [`sqlx::query::Query::execute`]'s errors.
-    /// * [`sqlx::Transaction::commit`]'s errors.
+    /// * [`clp_db::ClpDbTransaction::commit`]'s errors.
     async fn transition_from_cancel_requested(
         &self,
         query_job_id: QueryJobId,
@@ -271,10 +273,10 @@ impl<SubmitterType: SpiderJobSubmitter> CancellationMonitor<SubmitterType> {
              = ?"
         );
 
-        let mut tx = self.db_pool.begin().await?;
+        let mut tx = self.clp_db.begin().await?;
         let observed_status = sqlx::query_scalar::<_, QueryJobStatus>(SELECT_QUERY)
             .bind(query_job_id)
-            .fetch_optional(&mut *tx)
+            .fetch_optional(&mut **tx.sqlx_transaction())
             .await?
             .ok_or(Error::JobMetadataCorrupted(query_job_id))?;
         if QueryJobStatus::CancelRequested != observed_status {
@@ -297,7 +299,7 @@ impl<SubmitterType: SpiderJobSubmitter> CancellationMonitor<SubmitterType> {
             .bind(to)
             .bind(status_msg)
             .bind(query_job_id)
-            .execute(&mut *tx)
+            .execute(&mut **tx.sqlx_transaction())
             .await?;
         tx.commit().await?;
 

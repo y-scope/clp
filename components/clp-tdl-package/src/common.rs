@@ -10,7 +10,6 @@ use anyhow::Context;
 use clp_db::ClpDbClient;
 use clp_rust_utils::clp_config::package::config::SpiderTaskExecutorConfig;
 use clp_rust_utils::clp_config::package::credentials;
-use secrecy::SecretString;
 use tokio::sync::OnceCell;
 
 /// Initializes the process-wide Tokio runtime the compression tasks use to drive async S3 I/O.
@@ -147,7 +146,7 @@ pub fn runtime() -> tokio::runtime::Handle {
 ///
 /// ## Forwarded from calls
 ///
-/// * [`db_credentials_from_env`]'s errors.
+/// * [`credentials::Database::from_env`]'s errors.
 /// * [`ClpDbClient::connect`]'s errors.
 /// * [`OnceCell::get_or_try_init`]'s errors, which are the errors above on first use.
 pub async fn clp_db_client() -> anyhow::Result<&'static ClpDbClient> {
@@ -156,7 +155,8 @@ pub async fn clp_db_client() -> anyhow::Result<&'static ClpDbClient> {
 
     CLP_DB_CLIENT
         .get_or_try_init(|| async {
-            let credentials = db_credentials_from_env()?;
+            let credentials = credentials::Database::from_env()
+                .context("failed to read the CLP DB credentials")?;
             ClpDbClient::connect(
                 &spider_task_executor_config().database,
                 &credentials,
@@ -166,32 +166,6 @@ pub async fn clp_db_client() -> anyhow::Result<&'static ClpDbClient> {
             .context("failed to connect to the CLP database")
         })
         .await
-}
-
-/// Reads the CLP DB credentials from `CLP_DB_USER` and `CLP_DB_PASS` environment variables.
-///
-/// # Returns
-///
-/// The CLP DB credentials on success.
-///
-/// # Errors
-///
-/// ## Forwarded from calls
-///
-/// * [`std::env::var`]'s errors, if either variable is unset or not valid Unicode.
-pub fn db_credentials_from_env() -> anyhow::Result<credentials::Database> {
-    const CLP_DB_USER_ENV_VAR: &str = "CLP_DB_USER";
-    const CLP_DB_PASS_ENV_VAR: &str = "CLP_DB_PASS";
-    let user = std::env::var(CLP_DB_USER_ENV_VAR).with_context(|| {
-        format!("failed to read the `{CLP_DB_USER_ENV_VAR}` environment variable")
-    })?;
-    let password = std::env::var(CLP_DB_PASS_ENV_VAR).with_context(|| {
-        format!("failed to read the `{CLP_DB_PASS_ENV_VAR}` environment variable")
-    })?;
-    Ok(credentials::Database {
-        user,
-        password: SecretString::from(password),
-    })
 }
 
 /// The env var holding the path to the Spider task executor config YAML.

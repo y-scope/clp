@@ -14,7 +14,6 @@ use spider_core::task::TaskGraph;
 use spider_core::types::id::JobId as SpiderJobId;
 use spider_core::types::id::ResourceGroupId;
 use spider_core::types::io::TaskGraphInput;
-use sqlx::MySqlPool;
 
 use super::lifecycle::JobLifecycle;
 use crate::Error;
@@ -45,14 +44,14 @@ impl<SubmitterType: SpiderJobSubmitter> JobHandle<SubmitterType> {
     /// A new [`JobHandle`].
     #[must_use]
     pub const fn new(
-        db_pool: MySqlPool,
+        clp_db: ClpDbClient,
         poll_interval: Duration,
         job_id: QueryJobId,
         submitter: SubmitterType,
         resource_group_id: ResourceGroupId,
     ) -> Self {
         Self {
-            lifecycle: JobLifecycle::new(db_pool, poll_interval, job_id),
+            lifecycle: JobLifecycle::new(clp_db, poll_interval, job_id),
             submitter,
             resource_group_id,
         }
