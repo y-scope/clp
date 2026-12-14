@@ -91,7 +91,7 @@ enum Command {
 /// The subcommands of `archive-manager del`.
 #[derive(Subcommand)]
 enum DelCommand {
-    /// Delete archives by ID.
+    /// Delete archives by ID, or by UUID with `--uuid`.
     ByIds {
         /// Take the arguments as the UUIDs of archives of the dataset, instead of archive IDs.
         #[arg(long)]
@@ -640,12 +640,13 @@ async fn find_archives(
     archives
         .iter()
         .map(|archive| {
-            let dataset = datasets.get(&archive.dataset_id).with_context(|| {
-                format!(
+            let Some(dataset) = datasets.get(&archive.dataset_id) else {
+                anyhow::bail!(
                     "archive {}'s dataset {} isn't a live dataset",
-                    archive.id, archive.dataset_id
-                )
-            })?;
+                    archive.id,
+                    archive.dataset_id
+                );
+            };
             StoredArchive::new(archive, dataset)
         })
         .collect()
