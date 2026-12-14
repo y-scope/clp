@@ -11,7 +11,6 @@ pub struct Credentials {
 #[derive(Clone, Debug, Deserialize)]
 pub struct Database {
     pub password: SecretString,
-    #[serde(rename = "username")]
     pub user: String,
 }
 

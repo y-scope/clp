@@ -1,7 +1,6 @@
 //! `dataset-manager`: lists the datasets of the CLP database, or marks datasets as deleted.
 
 use std::num::NonZeroU32;
-use std::path::Path;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -13,17 +12,12 @@ use clp_db::DatasetLookup;
 use clp_db::DatasetManagement;
 use clp_package_cli::INTERRUPTED_EXIT_CODE;
 use clp_package_cli::TerminationSignals;
-use clp_package_cli::resolve_config_path;
-use clp_package_cli::resolve_package_path;
 use clp_package_cli::run_on_runtime;
 use clp_package_cli::set_up_logging;
-use clp_rust_utils::clp_config::package::DEFAULT_CREDENTIALS_FILE_PATH;
-use clp_rust_utils::clp_config::package::config::Database;
-use clp_rust_utils::clp_config::package::credentials::Credentials;
+use clp_rust_utils::clp_config::package::config::Config;
 use clp_rust_utils::clp_config::package::credentials::Database as DatabaseCredentials;
 use clp_rust_utils::dataset::DatasetName;
 use clp_rust_utils::serde::yaml;
-use serde::Deserialize;
 use tokio::io::AsyncWriteExt;
 
 /// Command-line arguments for `dataset-manager`.
@@ -34,10 +28,9 @@ use tokio::io::AsyncWriteExt;
     about = "Lists the datasets, or marks datasets as deleted."
 )]
 struct Args {
-    /// The CLP package's config, as a path on the host. Defaults to
-    /// `$CLP_HOME/etc/clp-config.yaml`.
+    /// The CLP package's config.
     #[arg(long, short, value_name = "PATH")]
-    config: Option<PathBuf>,
+    config: PathBuf,
 
     /// Enable debug logging.
     #[arg(long, short)]
@@ -53,9 +46,7 @@ enum Command {
     /// List the datasets, writing each name to stdout on its own line.
     List,
 
-    /// Mark datasets as deleted. Their archives are kept until the garbage collector deletes them
-    /// under the retention period (indefinitely if none is configured), and their names can't be
-    /// reused.
+    /// Mark datasets as deleted. Their archives are kept, and their names can't be reused.
     Del {
         /// The datasets to mark as deleted.
         #[arg(
@@ -69,30 +60,6 @@ enum Command {
         #[arg(long, short)]
         all: bool,
     },
-}
-
-/// Mirror of `clp_py_utils.clp_config.ClpConfig`, limited to the CLP database's access. Must be
-/// kept in sync.
-///
-/// # NOTE
-///
-/// * This type is partially defined: unused fields are omitted and discarded through
-///   deserialization.
-/// * The default values must be kept in sync with the Python definition.
-#[derive(Deserialize)]
-#[serde(default)]
-struct PackageConfig {
-    database: Database,
-    credentials_file_path: PathBuf,
-}
-
-impl Default for PackageConfig {
-    fn default() -> Self {
-        Self {
-            database: Database::default(),
-            credentials_file_path: PathBuf::from(DEFAULT_CREDENTIALS_FILE_PATH),
-        }
-    }
 }
 
 /// The datasets to mark as deleted.
@@ -167,10 +134,9 @@ fn main() -> ExitCode {
         Command::List => "Failed to list the datasets.",
         Command::Del { .. } => "Failed to mark the datasets as deleted.",
     };
-    let outcome = read_package_config(args.config).and_then(|config| {
-        let credentials = read_database_credentials(&config.credentials_file_path)?;
-        run_on_runtime(run(&config.database, &credentials, args.command))
-    });
+    let outcome = yaml::from_path(&args.config)
+        .with_context(|| format!("failed to read {}", args.config.display()))
+        .and_then(|config| run_on_runtime(run(&config, args.command)));
     match outcome {
         Ok(Ok(Some(Ok(())))) => ExitCode::SUCCESS,
         Ok(Ok(None)) => {
@@ -184,50 +150,8 @@ fn main() -> ExitCode {
     }
 }
 
-/// Reads the package config at `host_config_path`, or the default package config. An empty config
-/// is the default config.
-///
-/// # Returns
-///
-/// The package config on success.
-///
-/// # Errors
-///
-/// ## Forwarded from calls
-///
-/// * [`resolve_config_path`]'s errors.
-/// * [`yaml::from_path`]'s errors.
-fn read_package_config(host_config_path: Option<PathBuf>) -> anyhow::Result<PackageConfig> {
-    let config_path = resolve_config_path(host_config_path)?;
-    let config: Option<PackageConfig> = yaml::from_path(&config_path)
-        .with_context(|| format!("failed to read {}", config_path.display()))?;
-    Ok(config.unwrap_or_default())
-}
-
-/// Reads the CLP database's credentials from the package's credentials file at
-/// `host_credentials_file_path`.
-///
-/// # Returns
-///
-/// The CLP database's credentials on success.
-///
-/// # Errors
-///
-/// ## Forwarded from calls
-///
-/// * [`resolve_package_path`]'s errors.
-/// * [`yaml::from_path`]'s errors.
-fn read_database_credentials(
-    host_credentials_file_path: &Path,
-) -> anyhow::Result<DatabaseCredentials> {
-    let credentials_file_path = resolve_package_path(host_credentials_file_path)?;
-    let credentials: Credentials = yaml::from_path(&credentials_file_path)
-        .with_context(|| format!("failed to read {}", credentials_file_path.display()))?;
-    Ok(credentials.database)
-}
-
-/// Runs [`manage_datasets`] on the CLP database that `database` configures, with `credentials`, for
-/// `command`, until it ends or SIGINT or SIGTERM interrupts it.
+/// Runs [`manage_datasets`] on the package config `config` for `command`, until it ends or SIGINT
+/// or SIGTERM interrupts it.
 ///
 /// # Returns
 ///
@@ -238,25 +162,19 @@ fn read_database_credentials(
 /// ## Forwarded from calls
 ///
 /// * [`TerminationSignals::listen`]'s errors.
-async fn run(
-    database: &Database,
-    credentials: &DatabaseCredentials,
-    command: Command,
-) -> anyhow::Result<Option<anyhow::Result<()>>> {
+async fn run(config: &Config, command: Command) -> anyhow::Result<Option<anyhow::Result<()>>> {
     let mut signals = TerminationSignals::listen()?;
-    Ok(signals
-        .until_signal(manage_datasets(database, credentials, command))
-        .await)
+    Ok(signals.until_signal(manage_datasets(config, command)).await)
 }
 
-/// Runs `command` on the live datasets of the CLP database that `database` configures, with
-/// `credentials`: `list` writes their names to stdout, and `del` marks the selected ones as
-/// deleted.
+/// Runs `command` on the live datasets of the CLP database that the package config `config`
+/// configures: `list` writes their names to stdout, and `del` marks the selected ones as deleted.
 ///
 /// # Errors
 ///
 /// ## Forwarded from calls
 ///
+/// * [`DatabaseCredentials::from_env`]'s errors.
 /// * [`ClpDbClient::connect`]'s errors.
 /// * [`ClpDbClient::acquire`]'s errors.
 /// * [`DatasetLookup::get_datasets`]'s errors.
@@ -269,14 +187,12 @@ async fn run(
 /// marks a dataset is a statement of its own that commits on its own. A statement in flight may
 /// still complete on the server. A rerun with `--all`, or with the datasets that aren't marked yet,
 /// marks the rest.
-async fn manage_datasets(
-    database: &Database,
-    credentials: &DatabaseCredentials,
-    command: Command,
-) -> anyhow::Result<()> {
+async fn manage_datasets(config: &Config, command: Command) -> anyhow::Result<()> {
     const MAX_NUM_DB_CONNECTIONS: NonZeroU32 = NonZeroU32::new(1).expect("1 is nonzero");
 
-    let client = ClpDbClient::connect(database, credentials, MAX_NUM_DB_CONNECTIONS)
+    let credentials =
+        DatabaseCredentials::from_env().context("failed to read the database credentials")?;
+    let client = ClpDbClient::connect(&config.database, &credentials, MAX_NUM_DB_CONNECTIONS)
         .await
         .context("failed to connect to the CLP database")?;
     let mut connection = client
