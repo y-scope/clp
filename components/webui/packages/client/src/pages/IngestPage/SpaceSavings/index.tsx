@@ -15,8 +15,8 @@ import UncompressedSize from "./UncompressedSize";
  * Default values for space savings when no data is available.
  */
 const SPACE_SAVINGS_DEFAULT = {
-    total_compressed_size: 0,
-    total_uncompressed_size: 0,
+    num_compressed_bytes: 0,
+    num_uncompressed_bytes: 0,
 };
 
 
@@ -55,8 +55,8 @@ const SpaceSavings = () => {
         );
     }
 
-    const compressedSize = spaceSavings.total_compressed_size;
-    const uncompressedSize = spaceSavings.total_uncompressed_size;
+    const compressedSize = spaceSavings.num_compressed_bytes;
+    const uncompressedSize = spaceSavings.num_uncompressed_bytes;
 
     const spaceSavingsPercent = (0 !== uncompressedSize) ?
         100 * (1 - (compressedSize / uncompressedSize)) :
