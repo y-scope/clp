@@ -1,12 +1,16 @@
 #ifndef CLP_S_INDEXER_MYSQLINDEXSTORAGE_HPP
 #define CLP_S_INDEXER_MYSQLINDEXSTORAGE_HPP
 
+#include <cstdint>
+
 #include "../../clp/MySQLDB.hpp"
 #include "../../clp/MySQLPreparedStatement.hpp"
 #include "../SchemaTree.hpp"
 #include "../TraceableException.hpp"
 
 namespace clp_s::indexer {
+using DatasetId = uint16_t;
+
 /**
  * Class representing a MySQL storage for column metadata (column names and types)
  */
@@ -47,11 +51,10 @@ public:
     void open();
 
     /**
-     * Creates the table if it is required and prepares the insert statement
-     * @param dataset_name
-     * @param should_create_table
+     * Prepares the insert statement
+     * @param dataset_id
      */
-    void init(std::string const& dataset_name, bool should_create_table);
+    auto init(DatasetId dataset_id) -> void;
 
     /**
      * Closes the database connection
@@ -78,6 +81,7 @@ private:
 
     clp::MySQLDB m_db;
 
+    uint64_t m_dataset_id{};
     std::unique_ptr<clp::MySQLPreparedStatement> m_insert_field_statement;
 };
 }  // namespace clp_s::indexer
