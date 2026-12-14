@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 use std::collections::HashSet;
+use std::collections::hash_map::Entry;
 use std::fmt::Display;
 use std::hash::Hash;
 use std::num::NonZeroU32;
@@ -105,11 +106,11 @@ enum DelCommand {
     /// Delete the archives that fall within the specified time range.
     ByFilter {
         /// Time-range lower-bound (inclusive) as milliseconds from the UNIX epoch.
-        #[arg(value_name = "BEGIN_TS", allow_negative_numbers = true)]
-        begin_ts: i64,
+        #[arg(long, value_name = "MILLISECS", allow_negative_numbers = true)]
+        begin_ts: Option<i64>,
 
         /// Time-range upper-bound (inclusive) as milliseconds from the UNIX epoch.
-        #[arg(value_name = "END_TS", allow_negative_numbers = true)]
+        #[arg(long, value_name = "MILLISECS", allow_negative_numbers = true)]
         end_ts: i64,
     },
 }
@@ -190,7 +191,7 @@ impl Operation {
             },
             DelCommand::ByFilter { begin_ts, end_ts } => Selection::TimeRange {
                 dataset: dataset.unwrap_or_default(),
-                time_range: TimeRange::new(Some(begin_ts), Some(end_ts))?,
+                time_range: TimeRange::new(begin_ts, Some(end_ts))?,
             },
         };
         Ok(Self::Delete {
@@ -219,6 +220,84 @@ enum Selection {
     },
 }
 
+/// The archives that a [`Selection`] selects.
+#[derive(Debug)]
+struct SelectedArchives {
+    archives: Vec<StoredArchive>,
+
+    /// The distinct archive storage directories of the archives' datasets.
+    storage_dirs: Vec<ArchiveStorageDir>,
+}
+
+/// The directory that a dataset stores its archives in.
+#[derive(Debug)]
+struct ArchiveStorageDir {
+    dataset: DatasetName,
+    path: PathBuf,
+}
+
+impl ArchiveStorageDir {
+    /// Factory function.
+    ///
+    /// # Returns
+    ///
+    /// The archive storage directory of `dataset` on success.
+    ///
+    /// # Errors
+    ///
+    /// ## Returned directly
+    ///
+    /// * [`anyhow::Error`] if the archive storage path of `dataset` isn't absolute.
+    fn new(dataset: &Dataset) -> anyhow::Result<Self> {
+        let path = PathBuf::from(&dataset.config.archive_storage_path);
+        anyhow::ensure!(
+            path.is_absolute(),
+            "the archive storage path `{}` of dataset `{}` isn't absolute",
+            path.display(),
+            dataset.name
+        );
+        Ok(Self {
+            dataset: dataset.name.clone(),
+            path,
+        })
+    }
+
+    /// Checks that the directory exists on the filesystem.
+    ///
+    /// # Errors
+    ///
+    /// ## Returned directly
+    ///
+    /// * [`anyhow::Error`] if the directory doesn't exist, or the path isn't a directory.
+    ///
+    /// ## Forwarded from calls
+    ///
+    /// * [`tokio::fs::metadata`]'s errors.
+    async fn ensure_exists(&self) -> anyhow::Result<()> {
+        let path = self.path.display();
+        let dataset = &self.dataset;
+        let metadata = match tokio::fs::metadata(&self.path).await {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => anyhow::bail!(
+                "the archive storage directory `{path}` of dataset `{dataset}` doesn't exist"
+            ),
+            Err(error) => {
+                return Err(error).with_context(|| {
+                    format!(
+                        "failed to read the archive storage directory `{path}` of dataset \
+                         `{dataset}`"
+                    )
+                });
+            }
+        };
+        anyhow::ensure!(
+            metadata.is_dir(),
+            "the archive storage directory `{path}` of dataset `{dataset}` isn't a directory"
+        );
+        Ok(())
+    }
+}
+
 /// An archive, and the path of its directory or file on the filesystem.
 #[derive(Debug)]
 struct StoredArchive {
@@ -232,27 +311,14 @@ impl StoredArchive {
     ///
     /// # Returns
     ///
-    /// `archive`, stored under the archive storage path of its dataset `dataset` and named after
-    /// its UUID, on success.
-    ///
-    /// # Errors
-    ///
-    /// ## Returned directly
-    ///
-    /// * [`anyhow::Error`] if the archive storage path of `dataset` isn't absolute.
-    fn new(archive: &ArchiveForView, dataset: &Dataset) -> anyhow::Result<Self> {
-        let storage_path = Path::new(&dataset.config.archive_storage_path);
-        anyhow::ensure!(
-            storage_path.is_absolute(),
-            "the archive storage path `{}` of dataset `{}` isn't absolute",
-            storage_path.display(),
-            dataset.name
-        );
-        Ok(Self {
+    /// `archive`, stored in the archive storage directory `storage_dir` of its dataset and named
+    /// after its UUID.
+    fn new(archive: &ArchiveForView, storage_dir: &ArchiveStorageDir) -> Self {
+        Self {
             id: archive.id,
             uuid: archive.uuid,
-            path: storage_path.join(archive.uuid.to_string()),
-        })
+            path: storage_dir.path.join(archive.uuid.to_string()),
+        }
     }
 }
 
@@ -285,6 +351,7 @@ impl<'client> PendingDeletion<'client> {
     ///
     /// * [`ClpDbClient::begin_read_committed`]'s errors.
     /// * [`find_archives`]'s errors.
+    /// * [`ArchiveStorageDir::ensure_exists`]'s errors.
     /// * [`ArchiveManagement::delete_archives`]'s errors.
     ///
     /// # Cancel safety
@@ -304,9 +371,15 @@ impl<'client> PendingDeletion<'client> {
         if is_dry_run {
             tracing::info!("Running in dry-run mode.");
         }
-        let archives = find_archives(&mut transaction, selection).await?;
+        let SelectedArchives {
+            archives,
+            storage_dirs,
+        } = find_archives(&mut transaction, selection).await?;
         if archives.is_empty() {
             return Ok(None);
+        }
+        for storage_dir in &storage_dirs {
+            storage_dir.ensure_exists().await?;
         }
         if is_dry_run {
             for archive in &archives {
@@ -507,7 +580,7 @@ async fn find(
             .begin_read_committed()
             .await
             .context("failed to start a database transaction")?;
-        find_archives(&mut transaction, &selection).await?
+        find_archives(&mut transaction, &selection).await?.archives
     };
     if archives.is_empty() {
         return Ok(());
@@ -566,7 +639,7 @@ async fn write_archives(archives: &[StoredArchive]) -> anyhow::Result<()> {
 ///
 /// # Returns
 ///
-/// The selected archives, each once, on success.
+/// The selected archives, each once, with their archive storage directories, on success.
 ///
 /// # Errors
 ///
@@ -582,11 +655,11 @@ async fn write_archives(archives: &[StoredArchive]) -> anyhow::Result<()> {
 /// * [`find_archives_by_ids`]'s errors.
 /// * [`ArchiveLookup::find_archive_ids_by_uuids`]'s errors.
 /// * [`ArchiveLookup::find_archives_by_time_range`]'s errors.
-/// * [`StoredArchive::new`]'s errors.
+/// * [`ArchiveStorageDir::new`]'s errors.
 async fn find_archives(
     clp_db: &mut ClpDbTransaction<'_>,
     selection: &Selection,
-) -> anyhow::Result<Vec<StoredArchive>> {
+) -> anyhow::Result<SelectedArchives> {
     let datasets: HashMap<DatasetId, Dataset> = clp_db
         .get_datasets()
         .await
@@ -637,19 +710,31 @@ async fn find_archives(
     if archives.is_empty() {
         tracing::info!("{not_found_message}");
     }
-    archives
-        .iter()
-        .map(|archive| {
-            let Some(dataset) = datasets.get(&archive.dataset_id) else {
-                anyhow::bail!(
-                    "archive {}'s dataset {} isn't a live dataset",
-                    archive.id,
-                    archive.dataset_id
-                );
-            };
-            StoredArchive::new(archive, dataset)
-        })
-        .collect()
+    let mut storage_dirs: HashMap<DatasetId, ArchiveStorageDir> = HashMap::new();
+    let mut stored_archives = Vec::with_capacity(archives.len());
+    for archive in &archives {
+        let storage_dir = match storage_dirs.entry(archive.dataset_id) {
+            Entry::Occupied(entry) => entry.into_mut(),
+            Entry::Vacant(entry) => {
+                let Some(dataset) = datasets.get(&archive.dataset_id) else {
+                    anyhow::bail!(
+                        "archive {}'s dataset {} isn't a live dataset",
+                        archive.id,
+                        archive.dataset_id
+                    );
+                };
+                entry.insert(ArchiveStorageDir::new(dataset)?)
+            }
+        };
+        stored_archives.push(StoredArchive::new(archive, storage_dir));
+    }
+    let mut storage_dirs: Vec<ArchiveStorageDir> = storage_dirs.into_values().collect();
+    storage_dirs.sort_by(|lhs, rhs| lhs.path.cmp(&rhs.path));
+    storage_dirs.dedup_by(|lhs, rhs| lhs.path == rhs.path);
+    Ok(SelectedArchives {
+        archives: stored_archives,
+        storage_dirs,
+    })
 }
 
 /// Finds the archives with the given `ids` on `clp_db`. Logs the IDs that match no archive.
