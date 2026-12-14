@@ -12,5 +12,6 @@ source "$common_env_path"
 
 docker compose -f "$CLP_HOME/docker-compose.runtime.yaml" \
     run --rm "${CLP_COMPOSE_RUN_EXTRA_FLAGS[@]}" clp-runtime \
-    /opt/clp/bin/dataset-manager \
+    python3 \
+    -m clp_package_utils.scripts.dataset_manager \
     "$@"
