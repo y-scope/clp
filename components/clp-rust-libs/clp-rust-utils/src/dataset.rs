@@ -214,6 +214,9 @@ pub struct DatasetConfig {
 const CLP_DEFAULT_DATASET_NAME: &str = "default";
 
 /// The maximum number of characters in a dataset name.
+///
+/// Must be kept in sync with `clp_package_utils.general.DATASET_NAME_MAX_LEN` and the `WebUI`'s
+/// `DATASET_NAME_MAX_LEN` in `components/webui/packages/common/src/schemas/compression.ts`.
 const DATASET_NAME_MAX_LEN: usize = 44;
 
 #[cfg(test)]

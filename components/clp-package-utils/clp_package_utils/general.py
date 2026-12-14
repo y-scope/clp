@@ -56,6 +56,7 @@ EXTRACT_JSON_CMD = "j"
 
 DOCKER_MOUNT_TYPE_STRINGS = ["bind"]
 
+# It must match `DATASET_NAME_MAX_LEN` in `components/clp-rust-libs/clp-rust-utils/src/dataset.rs`.
 DATASET_NAME_MAX_LEN = 44
 
 logger = logging.getLogger(__name__)
