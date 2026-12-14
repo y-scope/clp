@@ -27,6 +27,7 @@ use std::time::Duration;
 use clp_rust_utils::clp_config::package::config::ArchiveOutput as ArchiveOutputConfig;
 use clp_rust_utils::clp_config::package::config::Database as DatabaseConfig;
 use clp_rust_utils::clp_config::package::config::QueryCoordinator as CoordinatorConfig;
+use clp_rust_utils::clp_config::package::config::ResultsCache;
 use clp_rust_utils::clp_config::package::config::Spider as SpiderConfig;
 use clp_rust_utils::job_config::JobConfig;
 use clp_rust_utils::job_config::QUERY_JOBS_TABLE_NAME;
@@ -90,6 +91,7 @@ impl Coordinator {
     ///
     /// ## Forwarded from calls
     ///
+    /// * [`mongodb::Client::with_uri_str`]'s errors.
     /// * [`spider_client::SpiderClientBuilder::connect`]'s errors.
     /// * [`ExternalResourceGroupCredentials::from_env`]'s errors.
     /// * [`SpiderClient::add_or_verify_resource_group`]'s errors.
@@ -101,6 +103,7 @@ impl Coordinator {
         coordinator_config: &CoordinatorConfig,
         spider_config: &SpiderConfig,
         archive_output_config: &ArchiveOutputConfig,
+        results_cache_config: &ResultsCache,
         db_pool: sqlx::MySqlPool,
         db_config: DatabaseConfig,
     ) -> Result<(Self, CancellationToken), Error> {
@@ -112,6 +115,8 @@ impl Coordinator {
             )));
         }
 
+        let mongodb_client =
+            mongodb::Client::with_uri_str(results_cache_config.uri().as_str()).await?;
         let spider_host = spider_config.host.as_str();
         let spider_port = spider_config.port;
         let endpoint_str = format!("http://{spider_host}:{spider_port}");
@@ -136,12 +141,14 @@ impl Coordinator {
         let job_handle_context = Arc::new(JobHandleContext {
             db_pool: db_pool.clone(),
             db_config,
+            results_cache: mongodb_client.database(&results_cache_config.db_name),
             archive_selection_options: ArchiveSelectionOptions {
                 archive_retention_period_millisecs: archive_output_config
                     .retention_period
                     .map(|period| period.saturating_mul(MILLISECS_PER_MINUTE)),
                 max_datasets_per_query: coordinator_config.max_datasets_per_query,
             },
+            top_n_initial_batch_size: coordinator_config.top_n_initial_batch_size,
             spider_option: SpiderOption {
                 poll_interval: Duration::from_millis(
                     coordinator_config.result_polling_interval_millisecs.get(),
@@ -284,18 +291,20 @@ impl Coordinator {
         Ok(())
     }
 
-    /// Marks a job with an unreadable config as [`QueryJobStatus::Failed`] only if it is still
-    /// pending and has no Spider ID.
+    /// Marks a job with an unreadable config as [`QueryJobStatus::Failed`] and records its
+    /// duration, if the job is still [`QueryJobStatus::Pending`] and has no Spider job ID.
     ///
-    /// This is a best-effort update; if it fails, the error is logged and otherwise ignored.
+    /// This is a best-effort update: a job in any other state is left unchanged, and a database
+    /// error is logged and otherwise ignored.
     async fn mark_undecodable_job_failed(&self, job_id: QueryJobId) {
         const QUERY: &str = formatcp!(
-            "UPDATE `{table}` SET `status` = ?, `status_msg` = ? WHERE `id` = ? AND `status` = ? \
-             AND `spider_id` IS NULL;",
+            "UPDATE `{table}` SET `status` = ?, `status_msg` = ?, `duration` = \
+             TIMESTAMPDIFF(MICROSECOND, `start_time`, CURRENT_TIMESTAMP(3)) / 1000000 WHERE `id` \
+             = ? AND `status` = ? AND `spider_id` IS NULL;",
             table = QUERY_JOBS_TABLE_NAME,
         );
         tracing::info!(job_id = % job_id, "Failing the query job.");
-        if let Err(e) = sqlx::query(QUERY)
+        match sqlx::query(QUERY)
             .bind(QueryJobStatus::Failed)
             .bind("Failed to deserialize query job config")
             .bind(job_id)
@@ -303,11 +312,21 @@ impl Coordinator {
             .execute(&self.db_pool)
             .await
         {
-            tracing::error!(
-                error = % e,
-                job_id = % job_id,
-                "Failed to mark the query job as failed."
-            );
+            Ok(result) if result.rows_affected() == 0 => {
+                tracing::info!(
+                    job_id = % job_id,
+                    "Query job is no longer pending or already has a Spider job ID; skipped \
+                     marking it as failed."
+                );
+            }
+            Ok(_) => {}
+            Err(e) => {
+                tracing::error!(
+                    error = % e,
+                    job_id = % job_id,
+                    "Failed to mark the query job as failed."
+                );
+            }
         }
     }
 

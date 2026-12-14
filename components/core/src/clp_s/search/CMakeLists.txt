@@ -43,10 +43,12 @@ if(CLP_BUILD_CLP_S_SEARCH)
                 PUBLIC
                 absl::flat_hash_map
                 clp_s::archive_reader
+                clp_s::filter
                 clp_s::search::ast
                 log-surgeon::log-surgeon
                 simdjson::simdjson
                 utils::profiling
+                ystdlib::containers
                 PRIVATE
                 clp::string_utils
                 clp_s::clp_dependencies

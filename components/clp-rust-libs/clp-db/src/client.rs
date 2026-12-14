@@ -17,8 +17,10 @@ use sqlx::pool::PoolConnection;
 use crate::error::Error;
 use crate::schema::create_archives_table_statement;
 use crate::schema::create_column_metadata_table_statement;
+use crate::schema::create_compression_jobs_table_statement;
 use crate::schema::create_datasets_table_statement;
 use crate::schema::create_long_span_archives_table_statement;
+use crate::schema::create_query_jobs_table_statement;
 
 /// A client of the CLP database. It holds the component's connection pool, and hands out connection
 /// and transaction handles that implement the operation traits.
@@ -77,7 +79,8 @@ impl ClpDbClient {
         Ok(Self::new(pool, config))
     }
 
-    /// Creates the shared metadata tables that don't exist yet. Only the table creator calls it.
+    /// Creates the shared metadata tables and the job tables that don't exist yet. Only the table
+    /// creator calls it.
     ///
     /// # Errors
     ///
@@ -90,6 +93,8 @@ impl ClpDbClient {
             create_archives_table_statement(&self.inner.tables),
             create_long_span_archives_table_statement(&self.inner.tables),
             create_column_metadata_table_statement(&self.inner.tables),
+            create_compression_jobs_table_statement(&self.inner.tables),
+            create_query_jobs_table_statement(&self.inner.tables),
         ] {
             sqlx::query(&statement).execute(&self.inner.pool).await?;
         }

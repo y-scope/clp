@@ -4,12 +4,12 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::process::Command;
 
+use clp_rust_utils::archive::ArchiveUuid;
 use clp_rust_utils::aws::AWS_DEFAULT_REGION;
 use clp_rust_utils::clp_config::package::config::ArchiveOutputStorage;
 use clp_rust_utils::clp_config::package::config::SpiderTaskExecutorConfig;
 use clp_rust_utils::dataset::DatasetName;
 use clp_rust_utils::s3::generate_s3_url;
-use clp_rust_utils::types::ArchiveUuid;
 use non_empty_string::NonEmptyString;
 
 use crate::task::utils::s3_credential_env;
@@ -145,6 +145,7 @@ mod tests {
     use std::ffi::OsStr;
     use std::path::Path;
 
+    use clp_rust_utils::archive::ArchiveUuid;
     use clp_rust_utils::clp_config::S3Config;
     use clp_rust_utils::clp_config::package::config::ArchiveOutput;
     use clp_rust_utils::clp_config::package::config::ArchiveOutputStorage;
@@ -152,7 +153,6 @@ mod tests {
     use clp_rust_utils::clp_config::package::config::SpiderTaskExecutorConfig;
     use clp_rust_utils::clp_config::package::config::StorageEngine;
     use clp_rust_utils::dataset::DatasetName;
-    use clp_rust_utils::types::ArchiveUuid;
     use clp_rust_utils::types::non_empty_string::ExpectedNonEmpty;
     use non_empty_string::NonEmptyString;
 

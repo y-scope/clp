@@ -7,6 +7,9 @@ use std::time::Duration;
 
 use clp_rust_utils::clp_config::package::config::Database;
 use clp_rust_utils::job_config::QueryJobId;
+use clp_rust_utils::search_results::search_document_sort;
+use mongodb::IndexModel;
+use mongodb::bson::Document;
 use spider_core::task::TaskGraph;
 use spider_core::types::id::JobId as SpiderJobId;
 use spider_core::types::id::ResourceGroupId;
@@ -103,10 +106,32 @@ pub struct ArchiveSelectionOptions {
     pub max_datasets_per_query: Option<NonZeroUsize>,
 }
 
-/// Resources shared by job planners.
+/// Resources and configuration for job planning.
 pub struct JobHandleContext {
     pub db_pool: MySqlPool,
     pub db_config: Database,
+    pub results_cache: mongodb::Database,
     pub archive_selection_options: ArchiveSelectionOptions,
+    pub top_n_initial_batch_size: NonZeroUsize,
     pub spider_option: SpiderOption,
+}
+
+impl JobHandleContext {
+    /// Creates the index that serves sorted reads of a query job's search results.
+    ///
+    /// # Errors
+    ///
+    /// ## Forwarded from calls
+    ///
+    /// * [`mongodb::Collection::create_index`]'s errors.
+    pub(super) async fn create_search_results_index(
+        &self,
+        job_id: QueryJobId,
+    ) -> Result<(), Error> {
+        self.results_cache
+            .collection::<Document>(&job_id.to_string())
+            .create_index(IndexModel::builder().keys(search_document_sort()).build())
+            .await?;
+        Ok(())
+    }
 }
