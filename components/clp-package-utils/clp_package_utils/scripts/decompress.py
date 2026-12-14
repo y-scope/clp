@@ -197,8 +197,7 @@ def handle_extract_json_cmd(
 
     dataset = CLP_DEFAULT_DATASET_NAME if parsed_args.dataset is None else parsed_args.dataset
     try:
-        clp_db_connection_params = clp_config.database.get_clp_connection_params_and_type(True)
-        validate_dataset_name(clp_db_connection_params["table_prefix"], dataset)
+        validate_dataset_name(dataset)
     except Exception as e:
         logger.error(e)
         return -1
