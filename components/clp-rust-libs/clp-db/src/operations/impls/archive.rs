@@ -229,7 +229,6 @@ impl TryFrom<ArchiveToQueryRow> for ArchiveToQuery {
             row.end_timestamp_millisecs,
         )?;
         Ok(Self {
-            id: row.id,
             uuid: row.uuid,
             num_uncompressed_bytes: row.num_uncompressed_bytes,
             end_timestamp_millisecs: row.end_timestamp_millisecs,
@@ -576,7 +575,6 @@ mod tests {
             begin_timestamp_millisecs: -5,
             end_timestamp_millisecs: 9,
         })?;
-        assert_eq!(archive.id, ArchiveId::new(3));
         assert_eq!(archive.uuid, uuid);
         assert_eq!(archive.num_uncompressed_bytes, 7);
         assert_eq!(archive.end_timestamp_millisecs, 9);

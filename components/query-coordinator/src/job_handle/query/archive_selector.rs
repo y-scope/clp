@@ -164,7 +164,6 @@ mod tests {
 
     use async_trait::async_trait;
     use clp_db::ArchiveToQuery;
-    use clp_rust_utils::archive::ArchiveId;
     use clp_rust_utils::archive::ArchiveUuid;
     use clp_rust_utils::dataset::DatasetId;
     use clp_rust_utils::dataset::DatasetName;
@@ -250,13 +249,11 @@ mod tests {
                     logs_id,
                     vec![
                         ArchiveToQuery {
-                            id: ArchiveId::new(1),
                             uuid: uuid_300,
                             num_uncompressed_bytes: size_300,
                             end_timestamp_millisecs: 300,
                         },
                         ArchiveToQuery {
-                            id: ArchiveId::new(3),
                             uuid: uuid_100,
                             num_uncompressed_bytes: size_100,
                             end_timestamp_millisecs: 100,
@@ -266,7 +263,6 @@ mod tests {
                 (
                     metrics_id,
                     vec![ArchiveToQuery {
-                        id: ArchiveId::new(2),
                         uuid: uuid_200,
                         num_uncompressed_bytes: size_200,
                         end_timestamp_millisecs: 200,
