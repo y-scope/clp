@@ -196,7 +196,7 @@ impl From<ClientError> for HandlerError {
     fn from(err: ClientError) -> Self {
         match err {
             ClientError::QueryJobNotFound(_)
-            | ClientError::DatasetNotFound(_)
+            | ClientError::ClpDb(clp_db::Error::DatasetNotFound | clp_db::Error::DatasetDeleted)
             | ClientError::LogEventNotFound { .. }
             | ClientError::LogsInput(LogsInputError::NotFound(_)) => Self::NotFound,
             ClientError::QueryJobAlreadyTerminated(_) | ClientError::QueryResultsNotStored(_) => {
@@ -208,6 +208,7 @@ impl From<ClientError> for HandlerError {
             }
             ClientError::StreamExtractionTimeout(_) => Self::GatewayTimeout(format!("{err}")),
             ClientError::Sql(_)
+            | ClientError::ClpDb(_)
             | ClientError::Mongo(_)
             | ClientError::QueryNotSucceeded
             | ClientError::Io(_)
@@ -798,8 +799,16 @@ mod tests {
                 StatusCode::INTERNAL_SERVER_ERROR,
             ),
             (
-                ClientError::DatasetNotFound("logs".parse()?),
+                ClientError::ClpDb(clp_db::Error::DatasetNotFound),
                 StatusCode::NOT_FOUND,
+            ),
+            (
+                ClientError::ClpDb(clp_db::Error::DatasetDeleted),
+                StatusCode::NOT_FOUND,
+            ),
+            (
+                ClientError::ClpDb(clp_db::Error::Sqlx(sqlx::Error::PoolTimedOut)),
+                StatusCode::INTERNAL_SERVER_ERROR,
             ),
             (
                 ClientError::LogEventNotFound {

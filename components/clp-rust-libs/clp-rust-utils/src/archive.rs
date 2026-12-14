@@ -11,6 +11,7 @@ use sqlx::encode::IsNull;
 use sqlx::error::BoxDynError;
 use sqlx::mysql::MySqlTypeInfo;
 use sqlx::mysql::MySqlValueRef;
+use utoipa::ToSchema;
 
 crate::types::define_id!(
     /// An archive's ID in the metadata database (`clp_archives.id`).
@@ -123,8 +124,9 @@ pub struct ParseArchiveUuidError {
 /// [`ArchiveTimestampRange::WITHOUT_TIMESTAMPS`], since `clp_archives` stores both timestamps as
 /// `NOT NULL` columns (the begin timestamp is part of its primary and partition keys). An archive
 /// whose events all have timestamp 0 has the same range, so the two can't be told apart.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
 #[serde(try_from = "UncheckedArchiveTimestampRange")]
+#[schema(description = "An inclusive range of log event timestamps, in Unix epoch milliseconds.")]
 pub struct ArchiveTimestampRange {
     begin_timestamp_millisecs: i64,
     end_timestamp_millisecs: i64,

@@ -44,7 +44,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Gets the timestamp column names for a given dataset (CLP-S only). */
+        /** @description Gets the timestamp column names for a given dataset. */
         get: operations["timestamp_column_names"];
         put?: never;
         post?: never;
@@ -78,7 +78,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Gets the names of all datasets. Returns an empty list for the CLP storage engine, which has no datasets. */
+        /** @description Gets the names of all live datasets. */
         get: operations["datasets"];
         put?: never;
         post?: never;
@@ -88,32 +88,15 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/metadata/ingestion_details": {
+    "/metadata/ingested_time_range": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** @description Gets ingestion details (timestamp range, file count, message count) across all datasets. Returns `null` when no data has been ingested yet. */
-        get: operations["ingestion_details"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/metadata/query_speed": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** @description Gets the query speed (total uncompressed bytes scanned and job duration) for a query job across the given datasets. For the CLP storage engine, the dataset names are validated but otherwise ignored. Returns `null` when the job doesn't exist, the job has no tasks over the datasets' archives, the job hasn't finished yet, or no datasets are given for CLP-S. Returns 404 when any of the datasets doesn't exist for CLP-S. */
-        get: operations["query_speed"];
+        /** @description Gets the earliest and latest log entry timestamps across all live datasets. Returns `null` when no data has been ingested yet. */
+        get: operations["ingested_time_range"];
         put?: never;
         post?: never;
         delete?: never;
@@ -129,7 +112,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Gets aggregated space-savings statistics (total uncompressed and compressed sizes) across all datasets. */
+        /** @description Gets aggregated space-savings statistics (total uncompressed and compressed sizes) across all live datasets. */
         get: operations["space_savings"];
         put?: never;
         post?: never;
@@ -146,7 +129,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Gets the earliest and latest log entry timestamps across the given datasets. For the CLP storage engine, the dataset names are validated but otherwise ignored. Returns `null` when the datasets have no archives, including when no datasets are given for CLP-S. Returns 404 when any of the datasets doesn't exist for CLP-S. */
+        /** @description Gets the earliest and latest log entry timestamps across the given datasets. Returns `null` when the datasets have no archives, including when no datasets are given. Returns 404 when any of the datasets doesn't exist or is marked as deleted. */
         get: operations["time_range"];
         put?: never;
         post?: never;
@@ -305,6 +288,13 @@ export interface components {
             bucket_size_millisecs: number;
             /** @enum {string} */
             type: "count_by_time";
+        };
+        /** @description An inclusive range of log event timestamps, in Unix epoch milliseconds. */
+        ArchiveTimestampRange: {
+            /** Format: int64 */
+            begin_timestamp_millisecs: number;
+            /** Format: int64 */
+            end_timestamp_millisecs: number;
         };
         /** @description Response body of the compression-job submission endpoint. */
         CompressionJob: {
@@ -507,29 +497,6 @@ export interface components {
             /** @description The logs-input path of the directory that contains the entry. */
             parent_path: string;
         };
-        /** @description Ingestion details statistics. */
-        IngestionDetails: {
-            /**
-             * Format: int64
-             * @description Earliest log entry timestamp (epoch milliseconds).
-             */
-            begin_timestamp: number;
-            /**
-             * Format: int64
-             * @description Latest log entry timestamp (epoch milliseconds).
-             */
-            end_timestamp: number;
-            /**
-             * Format: int64
-             * @description Number of distinct ingested files.
-             */
-            num_files: number;
-            /**
-             * Format: int64
-             * @description Total number of ingested messages.
-             */
-            num_messages: number;
-        };
         /** @description Defines the request configuration for submitting a query job. */
         QueryConfig: {
             /** @description Where to store the query results. */
@@ -560,19 +527,6 @@ export interface components {
             /** @description The uri to get the query results. */
             query_results_uri: string;
         };
-        /** @description Query-speed statistics for a query job. */
-        QuerySpeed: {
-            /**
-             * Format: double
-             * @description Total uncompressed size of the archives the job scanned, in bytes.
-             */
-            bytes: number;
-            /**
-             * Format: float
-             * @description Wall-clock duration the job ran, in seconds.
-             */
-            duration: number;
-        };
         /** @description The search a query job runs. */
         SearchQuery: {
             /** @description The datasets to search within. */
@@ -589,18 +543,18 @@ export interface components {
                 end_timestamp_millisecs?: number | null;
             };
         };
-        /** @description Aggregated space-savings statistics. */
+        /** @description The uncompressed and compressed sizes summed over a set of archives. */
         SpaceSavings: {
             /**
              * Format: int64
-             * @description Total compressed size of all archives, in bytes.
+             * @description The compressed size summed over the archives, in bytes.
              */
-            total_compressed_size: number;
+            num_compressed_bytes: number;
             /**
              * Format: int64
-             * @description Total uncompressed size of all archives, in bytes.
+             * @description The uncompressed size summed over the archives, in bytes.
              */
-            total_uncompressed_size: number;
+            num_uncompressed_bytes: number;
         };
         /** @description Request body for the stream-file extraction endpoint. */
         StreamFileExtraction: {
@@ -687,19 +641,6 @@ export interface components {
              * @description The result's timestamp, in milliseconds since the Unix epoch.
              */
             timestamp_millisecs: number;
-        };
-        /** @description Earliest and latest log entry timestamps across the selected datasets. */
-        TimeRange: {
-            /**
-             * Format: int64
-             * @description Earliest log entry timestamp (epoch milliseconds).
-             */
-            begin_timestamp: number;
-            /**
-             * Format: int64
-             * @description Latest log entry timestamp (epoch milliseconds).
-             */
-            end_timestamp: number;
         };
         /** @description A validated timeline bucket with an integral timestamp and nonnegative count. */
         TimelineBucket: {
@@ -828,7 +769,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Dataset not found */
+            /** @description Dataset not found or marked as deleted */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -893,7 +834,7 @@ export interface operations {
             };
         };
     };
-    ingestion_details: {
+    ingested_time_range: {
         parameters: {
             query?: never;
             header?: never;
@@ -907,56 +848,8 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": null | components["schemas"]["IngestionDetails"];
+                    "application/json": null | components["schemas"]["ArchiveTimestampRange"];
                 };
-            };
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    query_speed: {
-        parameters: {
-            query: {
-                /**
-                 * @description Comma-separated list of dataset names. For the CLP storage engine, the names are validated
-                 *     but otherwise ignored.
-                 */
-                datasets?: string;
-                /** @description The query job ID whose scan speed should be computed. */
-                query_job_id: number;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description The query speed, or `null` when the job doesn't exist, has no tasks over the datasets' archives, or hasn't finished yet, or when no datasets are given for CLP-S. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": null | components["schemas"]["QuerySpeed"];
-                };
-            };
-            /** @description Invalid dataset name, missing or malformed `query_job_id`, or unknown query parameter */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Dataset not found (CLP-S only) */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
             };
             500: {
                 headers: {
@@ -994,10 +887,7 @@ export interface operations {
     time_range: {
         parameters: {
             query?: {
-                /**
-                 * @description Comma-separated list of dataset names. For the CLP storage engine, the names are validated
-                 *     but otherwise ignored.
-                 */
+                /** @description Comma-separated list of dataset names. */
                 datasets?: string;
             };
             header?: never;
@@ -1006,13 +896,13 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The time range, or `null` when the datasets have no archives, including when no datasets are given for CLP-S. */
+            /** @description The time range, or `null` when the datasets have no archives, including when no datasets are given. */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": null | components["schemas"]["TimeRange"];
+                    "application/json": null | components["schemas"]["ArchiveTimestampRange"];
                 };
             };
             /** @description Invalid dataset name, or unknown query parameter */
@@ -1022,7 +912,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Dataset not found (CLP-S only) */
+            /** @description Dataset not found or marked as deleted */
             404: {
                 headers: {
                     [name: string]: unknown;
