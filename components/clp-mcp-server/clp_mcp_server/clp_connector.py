@@ -165,7 +165,16 @@ class ClpConnector:
         collection = self._results_cache[str(query_id)]
         results = []
 
-        async for doc in collection.find({}, limit=SEARCH_MAX_NUM_RESULTS):
+        async for doc in collection.find(
+            {
+                "_id": {"$type": "object"},
+                "_id.log_event_idx": {"$type": ["int", "long"]},
+                "_id.timestamp": {"$exists": False},
+                "count": {"$exists": False},
+            },
+            sort=[("timestamp", -1), ("_id", 1)],
+            limit=SEARCH_MAX_NUM_RESULTS,
+        ):
             result_id = doc["_id"]
             doc["archive_id"] = result_id["archive_id"]
             doc["log_event_idx"] = result_id["log_event_idx"]

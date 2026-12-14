@@ -9,6 +9,7 @@ import pytest
 from clp_py_utils.clp_config import ClpDbNameType
 
 from clp_mcp_server.clp_connector import ClpConnector, QueryJobStatus
+from clp_mcp_server.constants import SEARCH_MAX_NUM_RESULTS
 
 
 @pytest.fixture
@@ -146,6 +147,28 @@ async def test_read_results_adds_link_field(mock_clp_config: Any) -> None:
             f"&dataset=default&logEventIdx={original['log_event_idx']}"
         )
         assert result["link"] == expected_link
+
+
+@pytest.mark.asyncio
+async def test_read_results_reads_newest_search_hits(mock_clp_config: Any) -> None:
+    """Ensures read_results reads only search hits, newest first, up to the result limit."""
+    connector = ClpConnector(mock_clp_config)
+    mock_collection = AsyncMock()
+    mock_collection.find = MagicMock(return_value=_aiter([]))
+
+    with patch.object(connector, "_results_cache", {"12": mock_collection}):
+        await connector.read_results("12")
+
+    mock_collection.find.assert_called_once_with(
+        {
+            "_id": {"$type": "object"},
+            "_id.log_event_idx": {"$type": ["int", "long"]},
+            "_id.timestamp": {"$exists": False},
+            "count": {"$exists": False},
+        },
+        sort=[("timestamp", -1), ("_id", 1)],
+        limit=SEARCH_MAX_NUM_RESULTS,
+    )
 
 
 T = TypeVar("T")
