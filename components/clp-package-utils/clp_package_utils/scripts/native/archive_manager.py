@@ -13,11 +13,11 @@ from clp_py_utils.clp_config import (
     Database,
 )
 from clp_py_utils.clp_metadata_db_utils import (
-    Dataset,
     delete_archives_from_shared_metadata_tables,
     fetch_live_datasets,
     get_archives_table_name,
     SharedArchiveKey,
+    SharedDataset,
 )
 from clp_py_utils.sql_adapter import SqlAdapter
 
@@ -210,7 +210,9 @@ def main(argv: list[str]) -> int:
     database_config: Database = clp_config.database
     table_prefix: str = database_config.get_clp_connection_params_and_type(True)["table_prefix"]
     try:
-        dataset: Dataset = _fetch_live_dataset(database_config, table_prefix, parsed_args.dataset)
+        dataset: SharedDataset = _fetch_live_dataset(
+            database_config, table_prefix, parsed_args.dataset
+        )
     except Exception as e:
         logger.error(e)
         return -1
@@ -259,7 +261,7 @@ def main(argv: list[str]) -> int:
     return -1
 
 
-def _fetch_live_dataset(database_config: Database, table_prefix: str, name: str) -> Dataset:
+def _fetch_live_dataset(database_config: Database, table_prefix: str, name: str) -> SharedDataset:
     """
     :param database_config:
     :param table_prefix:
@@ -284,7 +286,7 @@ def _find_archives(
     archives_dir: Path,
     database_config: Database,
     table_prefix: str,
-    dataset: Dataset,
+    dataset: SharedDataset,
     begin_ts: int,
     end_ts: int | None,
 ) -> int:
@@ -344,7 +346,7 @@ def _delete_archives(
     archives_dir: Path,
     database_config: Database,
     table_prefix: str,
-    dataset: Dataset,
+    dataset: SharedDataset,
     delete_handler: DeleteHandler,
     dry_run: bool = False,
 ) -> int:
