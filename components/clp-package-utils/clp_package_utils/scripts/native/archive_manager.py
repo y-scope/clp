@@ -222,6 +222,7 @@ def main(argv: list[str]) -> int:
 
     if FIND_COMMAND == parsed_args.subcommand:
         return _find_archives(
+            archives_dir,
             database_config,
             table_prefix,
             dataset,
@@ -233,6 +234,7 @@ def main(argv: list[str]) -> int:
         if DEL_BY_IDS_SUBCOMMAND == parsed_args.del_subcommand:
             delete_handler: IdDeleteHandler = IdDeleteHandler(parsed_args.ids)
             return _delete_archives(
+                archives_dir,
                 database_config,
                 table_prefix,
                 dataset,
@@ -244,6 +246,7 @@ def main(argv: list[str]) -> int:
                 [parsed_args.begin_ts, parsed_args.end_ts]
             )
             return _delete_archives(
+                archives_dir,
                 database_config,
                 table_prefix,
                 dataset,
@@ -278,6 +281,7 @@ def _fetch_live_dataset(database_config: Database, table_prefix: str, name: str)
 
 
 def _find_archives(
+    archives_dir: Path,
     database_config: Database,
     table_prefix: str,
     dataset: Dataset,
@@ -288,6 +292,7 @@ def _find_archives(
     Lists the IDs of all the dataset's archives where `begin_ts <= archive.begin_timestamp`, and if
     `end_ts` is provided, `archive.end_timestamp <= end_ts`.
 
+    :param archives_dir:
     :param database_config:
     :param table_prefix:
     :param dataset:
@@ -323,7 +328,7 @@ def _find_archives(
             logger.info(f"Found {len(archive_ids)} archives within the specified time range.")
             for archive_id in archive_ids:
                 logger.info(archive_id)
-                archive_path = Path(dataset.archive_storage_path) / archive_id
+                archive_path = archives_dir / dataset.name / archive_id
                 if not archive_path.exists():
                     logger.warning(f"Archive {archive_id} in database not found on disk.")
 
@@ -336,6 +341,7 @@ def _find_archives(
 
 
 def _delete_archives(
+    archives_dir: Path,
     database_config: Database,
     table_prefix: str,
     dataset: Dataset,
@@ -346,6 +352,7 @@ def _delete_archives(
     Deletes the dataset's archives that match `delete_handler`'s criteria from both the metadata
     database and disk.
 
+    :param archives_dir:
     :param database_config:
     :param table_prefix:
     :param dataset:
@@ -421,7 +428,7 @@ def _delete_archives(
 
     deletion_failed = False
     for archive_id in archive_ids:
-        archive_path = Path(dataset.archive_storage_path) / archive_id
+        archive_path = archives_dir / dataset.name / archive_id
         try:
             if not archive_path.exists():
                 logger.warning(f"Archive {archive_id} not found on disk. Skipping deletion.")
