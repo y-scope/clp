@@ -69,7 +69,9 @@ user-experience, reliability, and performance improvements:
 dataset's ID. The `default` dataset is created in the `clp_datasets` table when CLP starts; any
 other dataset is created when the first compression job that targets it is submitted. Compression
 jobs that target a dataset marked as deleted (e.g., using
-[dataset-manager.sh][admin-tools-dataset-manager]) fail.
+[dataset-manager.sh][admin-tools-dataset-manager]) fail. A dataset's archive storage location is
+fixed when the dataset is created, so after changing `archive_output.storage` (e.g., the S3
+`key_prefix`), compression jobs that target an existing dataset (including `default`) fail.
 
 ## Limitations
 
