@@ -54,7 +54,8 @@ enum Command {
     List,
 
     /// Mark datasets as deleted. Their archives are kept until the garbage collector deletes them
-    /// under the retention period, and their names can't be reused.
+    /// under the retention period (indefinitely if none is configured), and their names can't be
+    /// reused.
     Del {
         /// The datasets to mark as deleted.
         #[arg(

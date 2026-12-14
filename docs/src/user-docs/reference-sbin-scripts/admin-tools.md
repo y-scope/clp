@@ -129,12 +129,20 @@ Deleting a dataset only marks it as deleted:
 
 * Its archives are no longer searchable, but they stay in storage until the
   [garbage collector](../guides-retention.md) deletes them under `archive_output.retention_period`.
+  If `archive_output.retention_period` isn't set (the default), the garbage collector never deletes
+  them, so they stay in storage indefinitely. Archives without timestamps also stay indefinitely.
 * Its name can't be reused, so compressing logs into a deleted dataset fails.
 
+:::{warning}
+Deleting the `default` dataset, including through `del --all`, is permanent: compressing logs
+without specifying a dataset (e.g., `sbin/compress.sh` without `--dataset`) fails afterwards, so
+every later compression must specify another dataset.
+:::
+
 To delete some or all archives of a dataset, use [archive-manager.sh](#archive-managersh).
-Since `archive-manager.sh` can't operate on a dataset that's marked as deleted, to delete the
-dataset's archives earlier than the retention period, run `archive-manager.sh` before deleting the
-dataset.
+Since `archive-manager.sh` can't operate on a dataset that's marked as deleted, run it before
+deleting the dataset to delete the dataset's archives earlier than the retention period, or at all
+when no retention period is configured.
 
 ### Examples
 

@@ -66,8 +66,9 @@ user-experience, reliability, and performance improvements:
 
 `compression-coordinator` stores the metadata of every dataset's archives in the same tables
 (`clp_archives`, `clp_long_span_archives`, and `clp_column_metadata`), with each row keyed by its
-dataset's ID. A dataset is created in the `clp_datasets` table when the first compression job that
-targets it is submitted. Compression jobs that target a dataset marked as deleted (e.g., using
+dataset's ID. The `default` dataset is created in the `clp_datasets` table when CLP starts; any
+other dataset is created when the first compression job that targets it is submitted. Compression
+jobs that target a dataset marked as deleted (e.g., using
 [dataset-manager.sh][admin-tools-dataset-manager]) fail.
 
 ## Limitations

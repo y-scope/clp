@@ -4,14 +4,15 @@ This guide details how to configure internal log levels, capture service logs, a
 component-specific log structures emitted by a running CLP deployment. The table below provides a
 high-level overview of the logging behaviors across all component families:
 
-| Component family              | Components                                                                                                                     | Logger                                                          | Format                 | Level control              |
-|-------------------------------|--------------------------------------------------------------------------------------------------------------------------------|-----------------------------------------------------------------|------------------------|----------------------------|
-| Python orchestration services | `compression_scheduler`, `query_scheduler`, `compression_worker`, `query_worker`, `reducer`, `garbage_collector`, `mcp_server` | [`structlog` with stdlib logging compatibility][clp-py-logging] | JSON                   | `CLP_LOGGING_LEVEL`        |
-| Rust HTTP services            | `api_server`, `log_ingestor`                                                                                                   | [`clp_rust_utils::logging`][clp-rust-logging] / `tracing`       | JSON                   | `RUST_LOG`                 |
-| WebUI server                  | Fastify server                                                                                                                 | [Fastify/Pino][pino]                                            | JSON or pretty text    | `LOG_LEVEL`                |
-| WebUI client                  | Browser app                                                                                                                    | Browser console                                                 | Browser console output | Browser/devtools dependent |
-| Native core binaries          | `clp`, `clp-s`, `glt`, native `reducer_server`                                                                                 | `spdlog`                                                        | Text                   | Binary-specific            |
-| Package/setup tools           | Package controller, DB initialization scripts                                                                                  | Python stdlib logging                                           | Text                   | Script-specific            |
+| Component family              | Components                                                                                                                     | Logger                                                          | Format                 | Level control                        |
+|-------------------------------|--------------------------------------------------------------------------------------------------------------------------------|-----------------------------------------------------------------|------------------------|--------------------------------------|
+| Python orchestration services | `compression_scheduler`, `query_scheduler`, `compression_worker`, `query_worker`, `reducer`, `garbage_collector`, `mcp_server` | [`structlog` with stdlib logging compatibility][clp-py-logging] | JSON                   | `CLP_LOGGING_LEVEL`                  |
+| Rust HTTP services            | `api_server`, `log_ingestor`                                                                                                   | [`clp_rust_utils::logging`][clp-rust-logging] / `tracing`       | JSON                   | `RUST_LOG`                           |
+| WebUI server                  | Fastify server                                                                                                                 | [Fastify/Pino][pino]                                            | JSON or pretty text    | `LOG_LEVEL`                          |
+| WebUI client                  | Browser app                                                                                                                    | Browser console                                                 | Browser console output | Browser/devtools dependent           |
+| Native core binaries          | `clp`, `clp-s`, `glt`, native `reducer_server`                                                                                 | `spdlog`                                                        | Text                   | Binary-specific                      |
+| Package/setup tools           | Package controller, results cache initialization script                                                                        | Python stdlib logging                                           | Text                   | Script-specific                      |
+| Rust package tools            | `db-table-creator`, `dataset-manager`                                                                                          | `tracing` (via `clp_package_cli::set_up_logging`)               | Text on stderr         | `--verbose` (`dataset-manager` only) |
 
 ## Log level configuration
 
@@ -65,8 +66,9 @@ logs are additionally written to `<CLP_LOGS_DIR>/<component_name>.log`. This dir
 * **WebUI client**: WebUI client (`console.*`) logs remain local to the user's browser devtools
   and are *not* captured by any backend telemetry service. They should be treated purely as local
   diagnostics.
-* **Package scripts**: Package controller commands and one-shot setup scripts emit unstructured
-  Python stdlib logs to `stdout`.
+* **Package scripts**: Package controller commands and the results cache initialization script emit
+  unstructured Python stdlib logs to `stdout`. The Rust `db-table-creator` and `dataset-manager`
+  emit unstructured `tracing` text to `stderr`.
 
 ## Component-specific log schemas
 
@@ -176,9 +178,11 @@ Example:
 
 ### Core and package tools
 
-Native core binaries emit unstructured `spdlog` text logs. Package controller commands and one-shot
-setup scripts also emit unstructured Python stdlib logs. These tools do not follow the JSON log
-formats described for Python orchestration services, Rust HTTP services, or the WebUI server.
+Native core binaries emit unstructured `spdlog` text logs. Package controller commands and the
+results cache initialization script emit unstructured Python stdlib logs to `stdout`, and the Rust
+`db-table-creator` and `dataset-manager` emit unstructured `tracing` text to `stderr`. These tools
+do not follow the JSON log formats described for Python orchestration services, Rust HTTP services,
+or the WebUI server.
 
 
 [clp-py-logging]: https://github.com/y-scope/clp/blob/DOCS_VAR_CLP_GIT_REF/components/clp-py-utils/clp_py_utils/clp_logging.py
