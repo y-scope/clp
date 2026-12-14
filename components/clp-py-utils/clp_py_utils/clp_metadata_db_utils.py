@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
 from pathlib import Path
 
 from clp_py_utils.clp_config import ArchiveOutput, StorageType
@@ -11,6 +12,8 @@ ARCHIVES_TABLE_SUFFIX = "archives"
 COLUMN_METADATA_TABLE_SUFFIX = "column_metadata"
 DATASETS_TABLE_SUFFIX = "datasets"
 FILES_TABLE_SUFFIX = "files"
+# Left out of `TABLE_SUFFIX_MAX_LEN`: it names only a shared table, never a per-dataset one.
+LONG_SPAN_ARCHIVES_TABLE_SUFFIX = "long_span_archives"
 
 TABLE_SUFFIX_MAX_LEN = max(
     len(ARCHIVES_TABLE_SUFFIX),
@@ -18,6 +21,31 @@ TABLE_SUFFIX_MAX_LEN = max(
     len(DATASETS_TABLE_SUFFIX),
     len(FILES_TABLE_SUFFIX),
 )
+
+# The span above which a clp-s archive has a row in the long-span archives table: 24 hours. It must
+# match `MAX_SPAN_MILLISECS` in `components/clp-rust-libs/clp-db/src/operations/mod.rs`.
+_MAX_SPAN_MILLISECS = 24 * 60 * 60 * 1000
+
+
+@dataclass(frozen=True)
+class LiveDataset:
+    """A clp-s dataset in the shared datasets table that isn't marked as deleted."""
+
+    id: int
+    name: str
+    archive_storage_path: str
+
+
+@dataclass(frozen=True)
+class SharedArchiveKey:
+    """
+    The values, besides the dataset ID, of a clp-s archive's primary keys in the shared archives
+    table and the long-span archives table.
+    """
+
+    id: int
+    begin_timestamp_millisecs: int
+    end_timestamp_millisecs: int
 
 
 def _create_archives_table(db_cursor, archives_table_name: str) -> None:
@@ -71,6 +99,26 @@ def _create_column_metadata_table(db_cursor, table_prefix: str, dataset: str) ->
         )
         """
     )
+
+
+def _delete_by_primary_keys(
+    db_cursor, table_name: str, key_columns: tuple[str, ...], keys: list[tuple[int, ...]]
+) -> None:
+    """
+    Deletes the rows with the given primary keys, one statement per row.
+
+    :param db_cursor:
+    :param table_name:
+    :param key_columns: All of the table's primary key columns, in the order of each key's values.
+    :param keys:
+    """
+    # Index hints need the multi-table DELETE syntax.
+    query = f"""
+        DELETE `{table_name}` FROM `{table_name}` FORCE INDEX (PRIMARY)
+        WHERE {" AND ".join(f"`{column}` = %s" for column in key_columns)}
+        """
+    for key in keys:
+        db_cursor.execute(query, key)
 
 
 def _get_table_name(prefix: str, suffix: str, dataset: str | None) -> str:
@@ -158,6 +206,25 @@ def fetch_existing_datasets(
     return {row["name"] for row in rows}
 
 
+def fetch_live_datasets(db_cursor, table_prefix: str) -> list[LiveDataset]:
+    """
+    Gets the clp-s datasets in the shared datasets table that aren't marked as deleted.
+
+    :param db_cursor: A cursor that returns rows as dictionaries.
+    :param table_prefix:
+    :return: The datasets, ordered by ID.
+    """
+    db_cursor.execute(
+        f"""
+        SELECT `id`, `name`, `archive_storage_path`
+        FROM `{get_datasets_table_name(table_prefix)}`
+        WHERE `is_deleted` = FALSE
+        ORDER BY `id`
+        """
+    )
+    return [LiveDataset(**row) for row in db_cursor.fetchall()]
+
+
 def create_metadata_db_tables(db_cursor, table_prefix: str, dataset: str | None = None) -> None:
     """
     Creates the standard set of tables for CLP's metadata.
@@ -209,6 +276,44 @@ def delete_archives_from_metadata_db(
     )
 
 
+def delete_archives_from_shared_metadata_tables(
+    db_cursor, table_prefix: str, dataset_id: int, archives: list[SharedArchiveKey]
+) -> None:
+    """
+    Deletes a dataset's clp-s archives from the shared archives table and the long-span archives
+    table. The caller is responsible for committing both deletions in one transaction.
+
+    The caller should run the transaction at `READ COMMITTED`, so that the deletion takes no gap
+    locks, which block concurrent commits of new archives. Under `REPEATABLE READ`, deleting a row
+    by its full primary key may still lock the gap at the end of an index page.
+
+    :param db_cursor:
+    :param table_prefix:
+    :param dataset_id:
+    :param archives: The archives' key values as stored, in ascending ID order.
+    """
+    _delete_by_primary_keys(
+        db_cursor,
+        get_archives_table_name(table_prefix, None),
+        ("dataset_id", "begin_timestamp_millisecs", "id"),
+        [(dataset_id, archive.begin_timestamp_millisecs, archive.id) for archive in archives],
+    )
+
+    # Skip the archives without a long-span row: under `REPEATABLE READ`, deleting a nonexistent key
+    # locks the gap around it.
+    _delete_by_primary_keys(
+        db_cursor,
+        get_long_span_archives_table_name(table_prefix),
+        ("dataset_id", "end_timestamp_millisecs", "archive_id"),
+        [
+            (dataset_id, archive.end_timestamp_millisecs, archive.id)
+            for archive in archives
+            if archive.end_timestamp_millisecs - archive.begin_timestamp_millisecs
+            > _MAX_SPAN_MILLISECS
+        ],
+    )
+
+
 def delete_dataset_from_metadata_db(db_cursor, table_prefix: str, dataset: str) -> None:
     """
     Deletes all tables associated with `dataset` from the metadata database.
@@ -251,3 +356,7 @@ def get_datasets_table_name(table_prefix: str) -> str:
 
 def get_files_table_name(table_prefix: str, dataset: str | None) -> str:
     return _get_table_name(table_prefix, FILES_TABLE_SUFFIX, dataset)
+
+
+def get_long_span_archives_table_name(table_prefix: str) -> str:
+    return _get_table_name(table_prefix, LONG_SPAN_ARCHIVES_TABLE_SUFFIX, None)
