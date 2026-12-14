@@ -94,6 +94,8 @@ telemetry:
 ##  query_task_max_retry: 1
 ##  result_polling_interval_millisecs: 100
 ##  termination_timeout_secs: 30
+##  # Initial archive batch size for adaptive top-N searches. Must be positive.
+##  top_n_initial_batch_size: 4
 #
 #results_cache:
 #  host: "localhost"

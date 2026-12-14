@@ -1,9 +1,11 @@
-//! Types that identify CLP archives.
+//! Types that identify CLP archives and describe their metadata.
 
 use std::fmt::Display;
 use std::fmt::Formatter;
 use std::str::FromStr;
 
+use serde::Deserialize;
+use serde::Serialize;
 use sqlx::MySql;
 use sqlx::encode::IsNull;
 use sqlx::error::BoxDynError;
@@ -18,9 +20,9 @@ crate::types::define_id!(
 /// The 16 bytes of a UUID.
 pub type UuidBytes = uuid::Bytes;
 
-/// An archive's UUID as the metadata database stores it. Its [`sqlx`] encoding is its 16 bytes
-/// (`BINARY(16)`).
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+/// An archive's UUID. Its [`sqlx`] encoding is its 16 bytes (`BINARY(16)`).
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
+#[serde(transparent)]
 pub struct ArchiveUuid {
     value: uuid::Uuid,
 }
@@ -115,6 +117,114 @@ pub struct ParseArchiveUuidError {
     source: uuid::Error,
 }
 
+/// An archive's inclusive range of timestamps, in Unix epoch milliseconds.
+///
+/// The begin timestamp never exceeds the end timestamp. An archive without timestamps has the range
+/// [`ArchiveTimestampRange::WITHOUT_TIMESTAMPS`], since `clp_archives` stores both timestamps as
+/// `NOT NULL` columns (the begin timestamp is part of its primary and partition keys). An archive
+/// whose events all have timestamp 0 has the same range, so the two can't be told apart.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(try_from = "UncheckedArchiveTimestampRange")]
+pub struct ArchiveTimestampRange {
+    begin_timestamp_millisecs: i64,
+    end_timestamp_millisecs: i64,
+}
+
+impl ArchiveTimestampRange {
+    /// The range of an archive without timestamps.
+    pub const WITHOUT_TIMESTAMPS: Self = Self {
+        begin_timestamp_millisecs: 0,
+        end_timestamp_millisecs: 0,
+    };
+
+    /// Factory function.
+    ///
+    /// # Returns
+    ///
+    /// The range between the given inclusive timestamps on success.
+    ///
+    /// # Errors
+    ///
+    /// ## Returned directly
+    ///
+    /// * [`InvalidArchiveTimestampRangeError`] if `begin_timestamp_millisecs` exceeds
+    ///   `end_timestamp_millisecs`.
+    pub const fn new(
+        begin_timestamp_millisecs: i64,
+        end_timestamp_millisecs: i64,
+    ) -> Result<Self, InvalidArchiveTimestampRangeError> {
+        if begin_timestamp_millisecs > end_timestamp_millisecs {
+            return Err(InvalidArchiveTimestampRangeError {
+                begin_timestamp_millisecs,
+                end_timestamp_millisecs,
+            });
+        }
+        Ok(Self {
+            begin_timestamp_millisecs,
+            end_timestamp_millisecs,
+        })
+    }
+
+    #[must_use]
+    pub const fn begin_timestamp_millisecs(&self) -> i64 {
+        self.begin_timestamp_millisecs
+    }
+
+    #[must_use]
+    pub const fn end_timestamp_millisecs(&self) -> i64 {
+        self.end_timestamp_millisecs
+    }
+
+    /// # Returns
+    ///
+    /// Whether the range isn't [`Self::WITHOUT_TIMESTAMPS`].
+    #[must_use]
+    pub const fn has_timestamps(&self) -> bool {
+        self.begin_timestamp_millisecs != Self::WITHOUT_TIMESTAMPS.begin_timestamp_millisecs
+            || self.end_timestamp_millisecs != Self::WITHOUT_TIMESTAMPS.end_timestamp_millisecs
+    }
+
+    /// # Returns
+    ///
+    /// The span of the range, `end - begin`. It never overflows.
+    #[must_use]
+    pub const fn span_millisecs(&self) -> u64 {
+        self.end_timestamp_millisecs
+            .abs_diff(self.begin_timestamp_millisecs)
+    }
+}
+
+impl TryFrom<UncheckedArchiveTimestampRange> for ArchiveTimestampRange {
+    type Error = InvalidArchiveTimestampRangeError;
+
+    fn try_from(value: UncheckedArchiveTimestampRange) -> Result<Self, Self::Error> {
+        Self::new(
+            value.begin_timestamp_millisecs,
+            value.end_timestamp_millisecs,
+        )
+    }
+}
+
+/// An error returned when an archive's begin timestamp exceeds its end timestamp.
+#[derive(Debug, Eq, PartialEq, thiserror::Error)]
+#[error(
+    "archive begin timestamp {begin_timestamp_millisecs} is greater than end timestamp \
+     {end_timestamp_millisecs}"
+)]
+pub struct InvalidArchiveTimestampRangeError {
+    begin_timestamp_millisecs: i64,
+    end_timestamp_millisecs: i64,
+}
+
+/// The metadata of an archive to insert. The database assigns its ID and creation time.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct NewArchive {
+    pub uuid: ArchiveUuid,
+    pub timestamp_range: ArchiveTimestampRange,
+    pub num_uncompressed_bytes: u64,
+    pub num_compressed_bytes: u64,
+}
+
 /// An error returned when a stored archive UUID doesn't have exactly 16 bytes.
 #[derive(Debug, Eq, PartialEq, thiserror::Error)]
 #[error("archive UUID has {num_bytes} bytes instead of {}", size_of::<UuidBytes>())]
@@ -122,12 +232,21 @@ struct InvalidArchiveUuidLengthError {
     num_bytes: usize,
 }
 
+/// The fields of an [`ArchiveTimestampRange`] before its invariant is checked.
+#[derive(Deserialize)]
+struct UncheckedArchiveTimestampRange {
+    begin_timestamp_millisecs: i64,
+    end_timestamp_millisecs: i64,
+}
+
 #[cfg(test)]
 mod tests {
     use sqlx::MySql;
     use sqlx::encode::IsNull;
 
+    use super::ArchiveTimestampRange;
     use super::ArchiveUuid;
+    use super::InvalidArchiveTimestampRangeError;
     use super::InvalidArchiveUuidLengthError;
     use super::UuidBytes;
 
@@ -222,5 +341,77 @@ mod tests {
                 Err(InvalidArchiveUuidLengthError { num_bytes })
             );
         }
+    }
+
+    #[test]
+    fn archive_timestamp_range_rejects_only_a_begin_after_the_end() -> anyhow::Result<()> {
+        for (begin, end) in [(0, 0), (-1, 1), (5, 5), (i64::MIN, i64::MAX)] {
+            let range = ArchiveTimestampRange::new(begin, end)?;
+            assert_eq!(range.begin_timestamp_millisecs(), begin);
+            assert_eq!(range.end_timestamp_millisecs(), end);
+        }
+        for (begin, end) in [(1, 0), (i64::MAX, i64::MIN)] {
+            assert_eq!(
+                ArchiveTimestampRange::new(begin, end),
+                Err(InvalidArchiveTimestampRangeError {
+                    begin_timestamp_millisecs: begin,
+                    end_timestamp_millisecs: end,
+                })
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn archive_timestamp_range_msgpack_deserialization_rejects_a_begin_after_the_end()
+    -> anyhow::Result<()> {
+        let valid = rmp_serde::to_vec(&(5_i64, 10_i64))?;
+        assert_eq!(
+            rmp_serde::from_slice::<ArchiveTimestampRange>(&valid)?,
+            ArchiveTimestampRange::new(5, 10)?
+        );
+
+        let invalid = rmp_serde::to_vec(&(10_i64, 5_i64))?;
+        let error = rmp_serde::from_slice::<ArchiveTimestampRange>(&invalid)
+            .expect_err("a begin after the end should be rejected");
+        assert!(
+            error.to_string().contains(
+                &InvalidArchiveTimestampRangeError {
+                    begin_timestamp_millisecs: 10,
+                    end_timestamp_millisecs: 5,
+                }
+                .to_string()
+            ),
+            "unexpected error: {error}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn has_timestamps_is_false_only_for_the_range_without_timestamps() -> anyhow::Result<()> {
+        assert!(!ArchiveTimestampRange::WITHOUT_TIMESTAMPS.has_timestamps());
+        for (begin, end) in [(0, 1), (-1, 0), (1, 1), (-1, -1), (i64::MIN, i64::MAX)] {
+            assert!(ArchiveTimestampRange::new(begin, end)?.has_timestamps());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn span_millisecs_covers_every_valid_range_without_overflow() -> anyhow::Result<()> {
+        for (begin, end, span) in [
+            (0, 0, 0),
+            (-5, 5, 10),
+            (i64::MIN, i64::MIN, 0),
+            (i64::MAX, i64::MAX, 0),
+            (i64::MIN, 0, i64::MIN.unsigned_abs()),
+            (0, i64::MAX, i64::MAX.cast_unsigned()),
+            (i64::MIN, i64::MAX, u64::MAX),
+        ] {
+            assert_eq!(
+                ArchiveTimestampRange::new(begin, end)?.span_millisecs(),
+                span
+            );
+        }
+        Ok(())
     }
 }

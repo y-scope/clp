@@ -4,9 +4,9 @@ use serde::Deserialize;
 use serde::Serialize;
 use utoipa::ToSchema;
 
+use crate::archive::ArchiveUuid;
 use crate::job_config::QueryJobStatus;
 use crate::job_config::SearchQuery;
-use crate::types::ArchiveUuid;
 
 /// Defines the request configuration for submitting a query job whose results are streamed instead
 /// of buffered.

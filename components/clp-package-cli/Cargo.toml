@@ -12,6 +12,10 @@ name = "clp-search"
 path = "src/bin/clp-search.rs"
 
 [[bin]]
+name = "dataset-manager"
+path = "src/bin/dataset-manager.rs"
+
+[[bin]]
 name = "db-table-creator"
 path = "src/bin/db-table-creator.rs"
 

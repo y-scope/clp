@@ -6,10 +6,7 @@ mod dataset;
 mod statistics;
 
 pub use archive::ArchiveForView;
-pub use archive::ArchiveTimestampRange;
 pub use archive::ArchiveToQuery;
-pub use archive::InvalidArchiveTimestampRangeError;
-pub use archive::NewArchive;
 pub use column_metadata::ColumnType;
 pub use dataset::Dataset;
 pub use dataset::NewDataset;
