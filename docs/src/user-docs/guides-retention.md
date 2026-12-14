@@ -73,9 +73,6 @@ archive_output:
 By default, `archive_output.retention_period` is `null`, which means that archives will be retained
 indefinitely.
 
-`archive_output.retention_period` applies package-wide: the same retention period applies to the
-archives of every dataset. CLP doesn't currently support configuring a retention period per dataset.
-
 :::{warning}
 If your log events use timestamps that *aren't* in the UTC time zone, you will need to adjust the
 configured retention period to ensure expired archives are deleted at the correct time. See

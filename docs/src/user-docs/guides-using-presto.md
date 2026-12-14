@@ -8,11 +8,6 @@ Currently, only the [clp-json](quick-start/clp-json.md) flavor of CLP supports q
 Presto.
 :::
 
-:::{warning}
-The Presto integration doesn't yet support CLP's shared metadata tables (`clp_archives`, etc.), so
-it can't currently query archives compressed by this version of CLP.
-:::
-
 :::{note}
 This integration with Presto is under development and may change in the future. It is also being
 maintained in a [fork][yscope-presto] of the Presto project. At some point, these changes will have
