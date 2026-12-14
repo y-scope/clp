@@ -15,7 +15,6 @@ from clp_py_utils.clp_config import (
     BundledService,
     CLP_DB_PASS_ENV_VAR_NAME,
     CLP_DB_ROOT_PASS_ENV_VAR_NAME,
-    CLP_DB_ROOT_USER_ENV_VAR_NAME,
     CLP_DB_USER_ENV_VAR_NAME,
     ClpConfig,
     ClpDbNameType,
@@ -189,7 +188,6 @@ class BaseController(ABC):
         env_vars |= {
             CLP_DB_PASS_ENV_VAR_NAME: credentials[ClpDbUserType.CLP].password,
             CLP_DB_ROOT_PASS_ENV_VAR_NAME: credentials[ClpDbUserType.ROOT].password,
-            CLP_DB_ROOT_USER_ENV_VAR_NAME: credentials[ClpDbUserType.ROOT].username,
             CLP_DB_USER_ENV_VAR_NAME: credentials[ClpDbUserType.CLP].username,
         }
 
@@ -821,7 +819,6 @@ class DockerComposeController(BaseController):
         # Package config
         env_vars |= {
             "CLP_PACKAGE_CONTAINER_IMAGE_REF": self._clp_config.container_image_ref,
-            "CLP_PACKAGE_STORAGE_ENGINE": self._clp_config.package.storage_engine,
         }
 
         # Telemetry

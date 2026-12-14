@@ -58,9 +58,6 @@ SPIDER_RESOURCE_GROUPS_CREDENTIALS_NAME = "spider_resource_groups"
 COMPRESSION_RESOURCE_GROUP_NAME = "compression"
 QUERY_RESOURCE_GROUP_NAME = "query"
 
-# Action names
-ARCHIVE_MANAGER_ACTION_NAME = "archive_manager"
-
 QUERY_JOBS_TABLE_NAME = "query_jobs"
 QUERY_TASKS_TABLE_NAME = "query_tasks"
 COMPRESSION_JOBS_TABLE_NAME = "compression_jobs"
@@ -86,7 +83,6 @@ CLP_SHARED_CONFIG_FILENAME = ".clp-config.yaml"
 CLP_VERSION_FILE_PATH = pathlib.Path("VERSION")
 
 # Environment variable names
-CLP_DB_ROOT_USER_ENV_VAR_NAME = "CLP_DB_ROOT_USER"
 CLP_DB_ROOT_PASS_ENV_VAR_NAME = "CLP_DB_ROOT_PASS"
 CLP_DB_USER_ENV_VAR_NAME = "CLP_DB_USER"
 CLP_DB_PASS_ENV_VAR_NAME = "CLP_DB_PASS"
@@ -343,27 +339,15 @@ class Database(BaseModel):
                 f"Credentials file '{credentials_file_path}' does not contain key '{ex}'."
             )
 
-    def load_credentials_from_env(self, user_type: ClpDbUserType = ClpDbUserType.CLP):
+    def load_credentials_from_env(self):
         """
-        Loads database credentials from environment variables for the given user type.
+        Loads the CLP user's database credentials from environment variables.
 
-        :param user_type:
-        :raise ValueError: If the user type is not supported.
         :raise ValueError: Propagates `_get_env_var`'s exceptions.
         """
-        if user_type == ClpDbUserType.CLP:
-            user_env_var = CLP_DB_USER_ENV_VAR_NAME
-            pass_env_var = CLP_DB_PASS_ENV_VAR_NAME
-        elif user_type == ClpDbUserType.ROOT:
-            user_env_var = CLP_DB_ROOT_USER_ENV_VAR_NAME
-            pass_env_var = CLP_DB_ROOT_PASS_ENV_VAR_NAME
-        else:
-            err_msg = f"Unsupported user type '{user_type}'."
-            raise ValueError(err_msg)
-
-        self.credentials[user_type] = DbUserCredentials(
-            username=_get_env_var(user_env_var),
-            password=_get_env_var(pass_env_var),
+        self.credentials[ClpDbUserType.CLP] = DbUserCredentials(
+            username=_get_env_var(CLP_DB_USER_ENV_VAR_NAME),
+            password=_get_env_var(CLP_DB_PASS_ENV_VAR_NAME),
         )
 
     def transform_for_container(self, is_bundled: bool):

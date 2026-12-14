@@ -103,21 +103,15 @@ services:
     hostname: "db_table_creator"
     environment:
       CLP_DB_PASS: "${CLP_DB_PASS:?Please set a value.}"
-      CLP_DB_ROOT_PASS: "${CLP_DB_ROOT_PASS:?Please set a value.}"
-      CLP_DB_ROOT_USER: "${CLP_DB_ROOT_USER:-root}"
       CLP_DB_USER: "${CLP_DB_USER:-clp-user}"
-      PYTHONPATH: "/opt/clp/lib/python3/site-packages"
     volumes:
       - *volume_clp_config_readonly
     depends_on:
       database:
         condition: "service_healthy"
     command: [
-      "python3",
-      "-u",
-      "-m", "clp_py_utils.create-db-tables",
+      "/opt/clp/bin/db-table-creator",
       "--config", "/etc/clp-config.yaml",
-      "--storage-engine", "${CLP_PACKAGE_STORAGE_ENGINE:-clp-s}",
     ]
 
   results-cache:
