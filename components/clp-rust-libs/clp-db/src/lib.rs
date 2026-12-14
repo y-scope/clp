@@ -24,7 +24,6 @@ pub use operations::DatasetLookup;
 pub use operations::DatasetManagement;
 pub use operations::MetadataStatistics;
 pub use select_list::SelectList;
-pub use types::ArchiveForView;
 pub use types::ArchiveToQuery;
 pub use types::ColumnType;
 pub use types::Dataset;

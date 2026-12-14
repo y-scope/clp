@@ -163,7 +163,6 @@ mod tests {
     use std::num::NonZeroU64;
 
     use async_trait::async_trait;
-    use clp_db::ArchiveForView;
     use clp_db::ArchiveToQuery;
     use clp_rust_utils::archive::ArchiveId;
     use clp_rust_utils::archive::ArchiveUuid;
@@ -223,29 +222,6 @@ mod tests {
                     retention_cutoff_millisecs,
                 });
             Ok(self.archives.remove(&dataset_id).unwrap_or_default())
-        }
-
-        async fn find_archives_by_time_range(
-            &mut self,
-            _dataset_id: DatasetId,
-            _time_range: &TimeRange,
-        ) -> Result<Vec<ArchiveForView>, clp_db::Error> {
-            unimplemented!()
-        }
-
-        async fn find_archives_by_ids(
-            &mut self,
-            _ids: &[ArchiveId],
-        ) -> Result<HashMap<ArchiveId, ArchiveForView>, clp_db::Error> {
-            unimplemented!()
-        }
-
-        async fn find_archive_ids_by_uuids(
-            &mut self,
-            _dataset_id: DatasetId,
-            _uuids: &[ArchiveUuid],
-        ) -> Result<HashMap<ArchiveUuid, ArchiveId>, clp_db::Error> {
-            unimplemented!()
         }
     }
 

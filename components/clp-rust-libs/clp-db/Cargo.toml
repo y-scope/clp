@@ -16,7 +16,6 @@ secrecy = { workspace = true }
 serde = { workspace = true }
 sqlx = { workspace = true, features = ["chrono"] }
 thiserror = { workspace = true }
-tracing = { workspace = true }
 utoipa = { workspace = true }
 
 [dev-dependencies]

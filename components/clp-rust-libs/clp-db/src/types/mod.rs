@@ -5,7 +5,6 @@ mod column_metadata;
 mod dataset;
 mod statistics;
 
-pub use archive::ArchiveForView;
 pub use archive::ArchiveToQuery;
 pub use column_metadata::ColumnType;
 pub use dataset::Dataset;

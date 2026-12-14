@@ -1,8 +1,5 @@
 //! The implementations of [`ArchiveLookup`] and [`ArchiveManagement`].
 
-use std::collections::HashMap;
-use std::collections::HashSet;
-
 use async_trait::async_trait;
 use clp_rust_utils::archive::ArchiveId;
 use clp_rust_utils::archive::ArchiveTimestampRange;
@@ -13,7 +10,6 @@ use clp_rust_utils::clp_config::package::config::MetadataTables;
 use clp_rust_utils::dataset::DatasetId;
 use clp_rust_utils::job_config::CompressionJobId;
 use clp_rust_utils::job_config::TimeRange;
-use sqlx::Executor;
 use sqlx::MySql;
 use sqlx::MySqlConnection;
 use sqlx::QueryBuilder;
@@ -27,7 +23,6 @@ use crate::operations::ArchiveLookup;
 use crate::operations::ArchiveManagement;
 use crate::operations::MAX_BATCH_SIZE;
 use crate::operations::MAX_SPAN_MILLISECS;
-use crate::types::ArchiveForView;
 use crate::types::ArchiveToQuery;
 
 #[async_trait]
@@ -120,115 +115,6 @@ impl<HandleType: ClpDbHandle> ArchiveLookup for HandleType {
             .map(ArchiveToQuery::try_from)
             .collect()
     }
-
-    async fn find_archives_by_time_range(
-        &mut self,
-        dataset_id: DatasetId,
-        time_range: &TimeRange,
-    ) -> Result<Vec<ArchiveForView>, Error> {
-        let ClpDbHandleParts { tables, connection } = self.parts();
-        let mut query_builder = QueryBuilder::<MySql>::new(format!(
-            "SELECT {} FROM `{}` WHERE `dataset_id` = ",
-            ArchiveForViewRow::SELECT_LIST,
-            tables.archives()
-        ));
-        query_builder.push_bind(dataset_id);
-        query_builder.push(" AND ");
-        query_builder.push(live_dataset_condition(tables));
-        if let Some(begin_timestamp_millisecs) = time_range.begin_timestamp_millisecs() {
-            query_builder.push(" AND `begin_timestamp_millisecs` >= ");
-            query_builder.push_bind(begin_timestamp_millisecs);
-        }
-        if let Some(end_timestamp_millisecs) = time_range.end_timestamp_millisecs() {
-            // An archive never begins after it ends, so bounding the begin timestamp too bounds the
-            // primary key's range scan.
-            query_builder.push(" AND `begin_timestamp_millisecs` <= ");
-            query_builder.push_bind(end_timestamp_millisecs);
-            query_builder.push(" AND `end_timestamp_millisecs` <= ");
-            query_builder.push_bind(end_timestamp_millisecs);
-        }
-        query_builder.push(" ORDER BY `begin_timestamp_millisecs`, `id`");
-        query_builder
-            .build_query_as::<ArchiveForViewRow>()
-            .fetch_all(connection)
-            .await?
-            .into_iter()
-            .map(ArchiveForView::try_from)
-            .collect()
-    }
-
-    async fn find_archives_by_ids(
-        &mut self,
-        ids: &[ArchiveId],
-    ) -> Result<HashMap<ArchiveId, ArchiveForView>, Error> {
-        let ClpDbHandleParts { tables, connection } = self.parts();
-        let live_dataset_condition = live_dataset_condition(tables);
-        let mut sorted_ids = ids.to_vec();
-        sorted_ids.sort_unstable();
-        sorted_ids.dedup();
-        let mut archives = HashMap::new();
-        for batch in sorted_ids.chunks(MAX_BATCH_SIZE) {
-            let mut query_builder = QueryBuilder::<MySql>::new(format!(
-                "SELECT {} FROM `{}` WHERE {live_dataset_condition} AND `id` IN (",
-                ArchiveForViewRow::SELECT_LIST,
-                tables.archives()
-            ));
-            let mut separated_ids = query_builder.separated(", ");
-            for id in batch {
-                separated_ids.push_bind(*id);
-            }
-            query_builder.push(")");
-            for row in query_builder
-                .build_query_as::<ArchiveForViewRow>()
-                .fetch_all(&mut *connection)
-                .await?
-            {
-                let archive = ArchiveForView::try_from(row)?;
-                archives.insert(archive.id, archive);
-            }
-        }
-        Ok(archives)
-    }
-
-    async fn find_archive_ids_by_uuids(
-        &mut self,
-        dataset_id: DatasetId,
-        uuids: &[ArchiveUuid],
-    ) -> Result<HashMap<ArchiveUuid, ArchiveId>, Error> {
-        let ClpDbHandleParts { tables, connection } = self.parts();
-        let live_dataset_condition = live_dataset_condition(tables);
-        let distinct_uuids: Vec<ArchiveUuid> = uuids
-            .iter()
-            .copied()
-            .collect::<HashSet<_>>()
-            .into_iter()
-            .collect();
-        let mut ids = HashMap::new();
-        for batch in distinct_uuids.chunks(MAX_BATCH_SIZE) {
-            let mut query_builder = QueryBuilder::<MySql>::new(format!(
-                "SELECT {} FROM `{}` WHERE `dataset_id` = ",
-                ArchiveIdAndUuidRow::SELECT_LIST,
-                tables.archives()
-            ));
-            query_builder.push_bind(dataset_id);
-            query_builder.push(format!(" AND {live_dataset_condition} AND `uuid` IN ("));
-            let mut separated_uuids = query_builder.separated(", ");
-            for uuid in batch {
-                separated_uuids.push_bind(*uuid);
-            }
-            query_builder.push(")");
-            for row in query_builder
-                .build_query_as::<ArchiveIdAndUuidRow>()
-                .fetch_all(&mut *connection)
-                .await?
-            {
-                if ids.insert(row.uuid, row.id).is_some() {
-                    return Err(Error::AmbiguousArchiveUuid { uuid: row.uuid });
-                }
-            }
-        }
-        Ok(ids)
-    }
 }
 
 #[async_trait]
@@ -308,89 +194,6 @@ impl ArchiveManagement for ClpDbTransaction<'_> {
         insert_long_span_archives(tables, connection, dataset_id, &long_span_archives_with_ids)
             .await
     }
-
-    async fn delete_archives(&mut self, ids: &[ArchiveId]) -> Result<u64, Error> {
-        let ClpDbHandleParts { tables, connection } = self.parts();
-        let mut sorted_ids = ids.to_vec();
-        sorted_ids.sort_unstable();
-        sorted_ids.dedup();
-
-        let mut num_deleted_archives = 0;
-        let mut delete_long_span_archive_stmts = Vec::new();
-        for batch in sorted_ids.chunks(MAX_BATCH_SIZE) {
-            // No `FOR UPDATE`: it would next-key-lock the gap after each row in `auto_inc` and
-            // block concurrent inserts. The DELETEs below lock the rows they remove by primary key
-            // (and, under `REPEATABLE READ`, possibly the gap at the end of an index page).
-            let mut query_builder = QueryBuilder::<MySql>::new(format!(
-                "SELECT {} FROM `{}` WHERE `id` IN (",
-                ArchiveToDeleteRow::SELECT_LIST,
-                tables.archives()
-            ));
-            let mut separated_ids = query_builder.separated(", ");
-            for id in batch {
-                separated_ids.push_bind(*id);
-            }
-            query_builder.push(") ORDER BY `id`");
-            let archives_to_delete = query_builder
-                .build_query_as::<ArchiveToDeleteRow>()
-                .fetch_all(&mut *connection)
-                .await?;
-            if archives_to_delete.is_empty() {
-                continue;
-            }
-
-            // Index hints need the multi-table DELETE syntax. Forcing the primary key keeps each
-            // DELETE a point lookup, so it doesn't gap-lock through `auto_inc` or scan the table.
-            let mut delete_archive_stmts = Vec::with_capacity(archives_to_delete.len());
-            for archive_to_delete in archives_to_delete {
-                delete_archive_stmts.push(format!(
-                    "DELETE `{table}` FROM `{table}` FORCE INDEX (PRIMARY) WHERE `dataset_id` = \
-                     {dataset_id} AND `begin_timestamp_millisecs` = {begin_timestamp_millisecs} \
-                     AND `id` = {id}",
-                    table = tables.archives(),
-                    dataset_id = archive_to_delete.dataset_id,
-                    begin_timestamp_millisecs = archive_to_delete.begin_timestamp_millisecs,
-                    id = archive_to_delete.id
-                ));
-                if is_long_span(
-                    archive_to_delete
-                        .end_timestamp_millisecs
-                        .abs_diff(archive_to_delete.begin_timestamp_millisecs),
-                ) {
-                    delete_long_span_archive_stmts.push(format!(
-                        "DELETE `{table}` FROM `{table}` FORCE INDEX (PRIMARY) WHERE `dataset_id` \
-                         = {dataset_id} AND `end_timestamp_millisecs` = {end_timestamp_millisecs} \
-                         AND `archive_id` = {archive_id}",
-                        table = tables.long_span_archives(),
-                        dataset_id = archive_to_delete.dataset_id,
-                        end_timestamp_millisecs = archive_to_delete.end_timestamp_millisecs,
-                        archive_id = archive_to_delete.id
-                    ));
-                }
-            }
-            num_deleted_archives += connection
-                .execute(sqlx::raw_sql(&delete_archive_stmts.join("; ")))
-                .await?
-                .rows_affected();
-        }
-
-        let mut num_deleted_long_span_rows = 0;
-        for batch in delete_long_span_archive_stmts.chunks(MAX_BATCH_SIZE) {
-            num_deleted_long_span_rows += connection
-                .execute(sqlx::raw_sql(&batch.join("; ")))
-                .await?
-                .rows_affected();
-        }
-        let num_long_span_rows_to_delete = delete_long_span_archive_stmts.len();
-        if u64::try_from(num_long_span_rows_to_delete) != Ok(num_deleted_long_span_rows) {
-            tracing::warn!(
-                num_deleted_long_span_rows,
-                num_long_span_rows_to_delete,
-                "Deleted a different number of `clp_long_span_archives` rows than expected."
-            );
-        }
-        Ok(num_deleted_archives)
-    }
 }
 
 /// The columns of a `clp_archives` row that a query selects, and its begin timestamp, which is
@@ -444,33 +247,6 @@ struct LongSpanArchiveToQueryRow {
     end_timestamp_millisecs: i64,
 }
 
-/// The columns of a `clp_archives` row that the archive manager selects.
-#[derive(sqlx::FromRow, SelectList)]
-struct ArchiveForViewRow {
-    id: ArchiveId,
-    dataset_id: DatasetId,
-    uuid: ArchiveUuid,
-    begin_timestamp_millisecs: i64,
-    end_timestamp_millisecs: i64,
-}
-
-impl TryFrom<ArchiveForViewRow> for ArchiveForView {
-    type Error = Error;
-
-    fn try_from(row: ArchiveForViewRow) -> Result<Self, Self::Error> {
-        Ok(Self {
-            id: row.id,
-            dataset_id: row.dataset_id,
-            uuid: row.uuid,
-            timestamp_range: stored_timestamp_range(
-                row.id,
-                row.begin_timestamp_millisecs,
-                row.end_timestamp_millisecs,
-            )?,
-        })
-    }
-}
-
 /// An error returned when the stored `clp_archives` rows of a batch of inserted archives don't give
 /// each archive exactly one ID.
 #[derive(Debug, thiserror::Error)]
@@ -483,16 +259,6 @@ struct MismatchedInsertedArchiveRowsError;
 struct InvalidStoredArchiveTimestampRangeError {
     id: ArchiveId,
     source: InvalidArchiveTimestampRangeError,
-}
-
-/// The columns of a `clp_archives` row to delete that locate it and its `clp_long_span_archives`
-/// row by primary key.
-#[derive(sqlx::FromRow, SelectList)]
-struct ArchiveToDeleteRow {
-    id: ArchiveId,
-    dataset_id: DatasetId,
-    begin_timestamp_millisecs: i64,
-    end_timestamp_millisecs: i64,
 }
 
 /// The ID and UUID columns of a `clp_archives` row.
@@ -712,9 +478,7 @@ mod tests {
     use clp_rust_utils::archive::ArchiveTimestampRange;
     use clp_rust_utils::archive::ArchiveUuid;
     use clp_rust_utils::archive::NewArchive;
-    use clp_rust_utils::dataset::DatasetId;
 
-    use super::ArchiveForViewRow;
     use super::ArchiveIdAndUuidRow;
     use super::ArchiveToQueryRow;
     use super::InvalidStoredArchiveTimestampRangeError;
@@ -724,7 +488,6 @@ mod tests {
     use super::rows_match_derived_ids;
     use crate::error::Error;
     use crate::operations::MAX_SPAN_MILLISECS;
-    use crate::types::ArchiveForView;
     use crate::types::ArchiveToQuery;
 
     const BASE_ARCHIVE: NewArchive = NewArchive {
@@ -738,14 +501,6 @@ mod tests {
         id: ArchiveId::new(0),
         uuid: BASE_ARCHIVE.uuid,
         num_uncompressed_bytes: 0,
-        begin_timestamp_millisecs: 0,
-        end_timestamp_millisecs: 0,
-    };
-
-    const BASE_VIEW_ROW: ArchiveForViewRow = ArchiveForViewRow {
-        id: ArchiveId::new(1),
-        dataset_id: DatasetId::new(2),
-        uuid: BASE_ARCHIVE.uuid,
         begin_timestamp_millisecs: 0,
         end_timestamp_millisecs: 0,
     };
@@ -837,33 +592,6 @@ mod tests {
         });
         assert!(
             is_invalid_stored_timestamp_range(&result, ArchiveId::new(2), 1, 0),
-            "unexpected result: {result:?}"
-        );
-    }
-
-    #[test]
-    fn archive_for_view_try_from_keeps_the_row_fields() -> anyhow::Result<()> {
-        let archive = ArchiveForView::try_from(ArchiveForViewRow {
-            begin_timestamp_millisecs: -1,
-            end_timestamp_millisecs: 1,
-            ..BASE_VIEW_ROW
-        })?;
-        assert_eq!(archive.id, BASE_VIEW_ROW.id);
-        assert_eq!(archive.dataset_id, BASE_VIEW_ROW.dataset_id);
-        assert_eq!(archive.uuid, BASE_VIEW_ROW.uuid);
-        assert_eq!(archive.timestamp_range, ArchiveTimestampRange::new(-1, 1)?);
-        Ok(())
-    }
-
-    #[test]
-    fn archive_for_view_try_from_rejects_a_begin_after_the_end_as_corrupted_db_state() {
-        let result = ArchiveForView::try_from(ArchiveForViewRow {
-            begin_timestamp_millisecs: 1,
-            end_timestamp_millisecs: 0,
-            ..BASE_VIEW_ROW
-        });
-        assert!(
-            is_invalid_stored_timestamp_range(&result, BASE_VIEW_ROW.id, 1, 0),
             "unexpected result: {result:?}"
         );
     }
