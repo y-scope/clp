@@ -4,7 +4,6 @@ import argparse
 import logging
 import os
 import subprocess
-from collections.abc import Callable
 from pathlib import Path
 from typing import Final
 
@@ -33,18 +32,12 @@ HELP_FLAGS: Final[frozenset[str]] = frozenset({"-h", "--help"})
 logger = logging.getLogger(__name__)
 
 
-def run_rust_package_cli(
-    binary_name: str,
-    argv: list[str],
-    validate_config: Callable[[ClpConfig], bool] | None = None,
-) -> int:
+def run_rust_package_cli(binary_name: str, argv: list[str]) -> int:
     """
     Runs the given Rust package CLI with the package's config and the CLP database credentials.
 
     :param binary_name: The name of the CLI's binary in the package's `bin` directory.
     :param argv: The wrapper's command-line arguments, including the program name.
-    :param validate_config: An optional callback that returns whether the CLI can run with the
-        loaded config.
     :return: The CLI's exit code, or -1 if the wrapper failed before running the CLI with a config.
     """
     bin_path = RUST_PACKAGE_CLI_BIN_DIR / binary_name
@@ -78,9 +71,6 @@ def run_rust_package_cli(
         validate_and_load_db_credentials_file(clp_config, clp_home, False)
     except:
         logger.exception("Failed to load config.")
-        return -1
-
-    if validate_config is not None and not validate_config(clp_config):
         return -1
 
     return _run_in_current_container(binary_name, clp_config, cli_args)
