@@ -16,7 +16,7 @@ using DatasetId = uint16_t;
  */
 class MySQLIndexStorage {
 public:
-    static constexpr char cColumnMetadataTableSuffix[] = "column_metadata";
+    static constexpr char cColumnMetadataTableName[] = "column_metadata";
 
     // Types
     class OperationFailed : public TraceableException {
@@ -51,7 +51,8 @@ public:
     void open();
 
     /**
-     * Prepares the insert statement
+     * Prepares the insert statement.
+     *
      * @param dataset_id
      */
     auto init(DatasetId dataset_id) -> void;

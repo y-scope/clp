@@ -29,7 +29,7 @@ auto MySQLIndexStorage::init(DatasetId dataset_id) -> void {
         throw OperationFailed(ErrorCodeNotReady, __FILENAME__, __LINE__);
     }
 
-    auto const table_name{fmt::format("{}{}", m_table_prefix, cColumnMetadataTableSuffix)};
+    auto const table_name{fmt::format("{}{}", m_table_prefix, cColumnMetadataTableName)};
 
     m_insert_field_statement.reset();
 
