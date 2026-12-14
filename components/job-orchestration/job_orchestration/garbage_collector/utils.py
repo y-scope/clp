@@ -7,7 +7,6 @@ from datetime import datetime, timezone
 from bson import ObjectId
 from clp_py_utils.clp_config import (
     ArchiveOutput,
-    FsStorage,
     StorageEngine,
     StorageType,
 )
@@ -49,37 +48,11 @@ def validate_storage_path(output_config: ArchiveOutput, storage_path: str) -> No
         raise ValueError(f"Archive storage path `{storage_path}` isn't absolute.")
 
 
-def execute_fs_deletion(fs_storage_config: FsStorage, candidate: str) -> None:
-    """
-    Deletes a candidate (either a directory or a file) from the filesystem storage. The full path
-    of the candidate is constructed as `fs_storage_config.directory / candidate`. The function
-    performs no action if the candidate does not exist.
-
-    :param fs_storage_config:
-    :param candidate: Relative path of the file or directory to delete.
-    """
-    _delete_fs_path(fs_storage_config.directory / candidate)
-
-
-def execute_deletion(output_config: ArchiveOutput, deletion_candidates: set[str]) -> None:
-    storage_config = output_config.storage
-    storage_type = storage_config.type
-
-    if StorageType.S3 == storage_type:
-        s3_delete_objects(storage_config.s3_config, deletion_candidates)
-    elif StorageType.FS == storage_type:
-        for candidate in deletion_candidates:
-            execute_fs_deletion(storage_config, candidate)
-    else:
-        raise ValueError(f"Unsupported Storage type: {storage_type}")
-
-
 def execute_deletion_by_storage_paths(
     output_config: ArchiveOutput, storage_paths: set[str]
 ) -> None:
     """
-    Deletes archives by their full storage paths. Unlike `execute_deletion`'s candidates, the paths
-    aren't relative to the configured directory or key prefix.
+    Deletes archives by their full storage paths.
 
     :param output_config:
     :param storage_paths: Absolute paths for FS, or full object keys in the configured bucket for

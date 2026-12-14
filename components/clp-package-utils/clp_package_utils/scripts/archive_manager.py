@@ -3,6 +3,7 @@ import logging
 import shlex
 import subprocess
 import sys
+import uuid
 from pathlib import Path
 from typing import Final
 
@@ -12,7 +13,6 @@ from clp_py_utils.clp_config import (
     CLP_DEFAULT_CONFIG_FILE_RELATIVE_PATH,
     CLP_DEFAULT_DATASET_NAME,
     ClpDbUserType,
-    StorageEngine,
     StorageType,
 )
 from clp_py_utils.core import resolve_host_path_in_container
@@ -79,7 +79,7 @@ def main(argv: list[str]) -> int:
     args_parser.add_argument(
         "--dataset",
         type=str,
-        default=None,
+        default=CLP_DEFAULT_DATASET_NAME,
         help="The dataset that the archives belong to.",
     )
 
@@ -136,6 +136,7 @@ def main(argv: list[str]) -> int:
     del_id_parser.add_argument(
         "ids",
         nargs="+",
+        type=uuid.UUID,
         help="List of archive IDs to delete",
     )
 
@@ -186,18 +187,12 @@ def main(argv: list[str]) -> int:
         logger.error(f"Archive manager is not supported for storage type: {storage_type}.")
         return -1
 
-    storage_engine = StorageEngine(clp_config.package.storage_engine)
-    dataset = parsed_args.dataset
-    if StorageEngine.CLP_S == storage_engine:
-        dataset = CLP_DEFAULT_DATASET_NAME if dataset is None else dataset
-        try:
-            clp_db_connection_params = clp_config.database.get_clp_connection_params_and_type(True)
-            validate_dataset_name(clp_db_connection_params["table_prefix"], dataset)
-        except Exception as e:
-            logger.error(e)
-            return -1
-    elif dataset is not None:
-        logger.error(f"Dataset selection is not supported for storage engine: {storage_engine}.")
+    dataset: str = parsed_args.dataset
+    try:
+        clp_db_connection_params = clp_config.database.get_clp_connection_params_and_type(True)
+        validate_dataset_name(clp_db_connection_params["table_prefix"], dataset)
+    except Exception as e:
+        logger.error(e)
         return -1
 
     # Validate input depending on subcommands
@@ -241,9 +236,7 @@ def main(argv: list[str]) -> int:
     # fmt : on
     if parsed_args.verbose:
         archive_manager_cmd.append("--verbose")
-    if dataset is not None:
-        archive_manager_cmd.append("--dataset")
-        archive_manager_cmd.append(dataset)
+    archive_manager_cmd.extend(["--dataset", dataset])
 
     archive_manager_cmd.append(subcommand)
 
@@ -253,7 +246,7 @@ def main(argv: list[str]) -> int:
             archive_manager_cmd.append(DRY_RUN_ARG)
         if DEL_BY_IDS_SUBCOMMAND == parsed_args.del_subcommand:
             archive_manager_cmd.append(DEL_BY_IDS_SUBCOMMAND)
-            archive_manager_cmd.extend(parsed_args.ids)
+            archive_manager_cmd.extend(str(archive_id) for archive_id in parsed_args.ids)
         elif DEL_BY_FILTER_SUBCOMMAND == parsed_args.del_subcommand:
             archive_manager_cmd.extend([
                 DEL_BY_FILTER_SUBCOMMAND,

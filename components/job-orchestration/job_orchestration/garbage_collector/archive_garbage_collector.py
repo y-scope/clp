@@ -9,11 +9,9 @@ from clp_py_utils.clp_config import (
     ClpConfig,
     Database,
     QUERY_JOBS_TABLE_NAME,
-    StorageEngine,
 )
 from clp_py_utils.clp_logging import configure_logging, get_logger
 from clp_py_utils.clp_metadata_db_utils import (
-    delete_archives_from_metadata_db,
     delete_archives_from_shared_metadata_tables,
     fetch_live_datasets,
     get_archives_table_name,
@@ -29,7 +27,6 @@ from job_orchestration.garbage_collector.constants import (
 )
 from job_orchestration.garbage_collector.utils import (
     DeletionCandidatesBuffer,
-    execute_deletion,
     execute_deletion_by_storage_paths,
     validate_storage_path,
     validate_storage_type,
@@ -37,52 +34,6 @@ from job_orchestration.garbage_collector.utils import (
 from job_orchestration.scheduler.constants import QueryJobStatus
 
 logger = get_logger(ARCHIVE_GARBAGE_COLLECTOR_NAME)
-
-
-def _delete_expired_archives(
-    db_conn,
-    db_cursor,
-    table_prefix: str,
-    archive_expiry_epoch_secs: int,
-    candidates_buffer: DeletionCandidatesBuffer,
-    archive_output_config: ArchiveOutput,
-) -> None:
-    archives_table = get_archives_table_name(table_prefix, None)
-    archive_end_ts_upper_bound = archive_expiry_epoch_secs * SECOND_TO_MILLISECOND
-
-    db_cursor.execute(
-        f"""
-        SELECT id FROM `{archives_table}`
-        WHERE end_timestamp < %s
-        AND end_timestamp != 0
-        """,
-        [archive_end_ts_upper_bound],
-    )
-
-    results = db_cursor.fetchall()
-    archive_ids = [result["id"] for result in results]
-    if len(archive_ids) != 0:
-        delete_archives_from_metadata_db(db_cursor, archive_ids, table_prefix, None)
-
-        for candidate in archive_ids:
-            candidates_buffer.add_candidate(candidate)
-
-        candidates_buffer.persist_new_candidates()
-        db_conn.commit()
-
-    candidates_to_delete = candidates_buffer.get_candidates()
-    num_candidates_to_delete = len(candidates_to_delete)
-    if 0 == num_candidates_to_delete:
-        logger.debug(
-            f"No archives matched the expiry criteria: `end_ts < {archive_end_ts_upper_bound}`."
-        )
-        return
-
-    execute_deletion(archive_output_config, candidates_to_delete)
-
-    deleted_candidates = list(candidates_to_delete)
-    candidates_buffer.clear()
-    logger.info(f"Deleted {num_candidates_to_delete} archive(s): {deleted_candidates}")
 
 
 def _sweep_expired_clp_s_archives(
@@ -281,7 +232,6 @@ def _get_archive_safe_expiry_epoch(
 
 def _collect_and_sweep_expired_archives(
     archive_output_config: ArchiveOutput,
-    storage_engine: str,
     database_config: Database,
     recovery_file: pathlib.Path,
 ) -> None:
@@ -298,34 +248,21 @@ def _collect_and_sweep_expired_archives(
             db_cursor,
             archive_output_config.retention_period,
         )
-        if StorageEngine.CLP_S == storage_engine:
-            _sweep_expired_clp_s_archives(
-                db_conn,
-                db_cursor,
-                table_prefix,
-                archive_expiry_epoch,
-                candidates_buffer,
-                archive_output_config,
-            )
-        elif StorageEngine.CLP == storage_engine:
-            _delete_expired_archives(
-                db_conn,
-                db_cursor,
-                table_prefix,
-                archive_expiry_epoch,
-                candidates_buffer,
-                archive_output_config,
-            )
-        else:
-            raise ValueError(f"Unsupported Storage engine: {storage_engine}.")
+        _sweep_expired_clp_s_archives(
+            db_conn,
+            db_cursor,
+            table_prefix,
+            archive_expiry_epoch,
+            candidates_buffer,
+            archive_output_config,
+        )
 
 
 async def archive_garbage_collector(clp_config: ClpConfig) -> None:
     configure_logging(logger, ARCHIVE_GARBAGE_COLLECTOR_NAME)
 
     archive_output_config = clp_config.archive_output
-    storage_engine = clp_config.package.storage_engine
-    validate_storage_type(archive_output_config, storage_engine)
+    validate_storage_type(archive_output_config, clp_config.package.storage_engine)
 
     sweep_interval_secs = clp_config.garbage_collector.sweep_interval.archive * MIN_TO_SECONDS
     recovery_file = clp_config.tmp_directory / f"{ARCHIVE_GARBAGE_COLLECTOR_NAME}.tmp"
@@ -334,7 +271,7 @@ async def archive_garbage_collector(clp_config: ClpConfig) -> None:
     try:
         while True:
             _collect_and_sweep_expired_archives(
-                archive_output_config, storage_engine, clp_config.database, recovery_file
+                archive_output_config, clp_config.database, recovery_file
             )
             await asyncio.sleep(sweep_interval_secs)
     except Exception:
