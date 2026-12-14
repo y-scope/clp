@@ -798,6 +798,10 @@ mod tests {
     /// # Returns
     ///
     /// A [`JobLifecycle`] backed by a closed database pool, so every database access fails.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the fixture's database URL is invalid.
     async fn create_lifecycle_over_closed_pool() -> JobLifecycle {
         use clp_db::ClpDbClient;
         use clp_rust_utils::clp_config::package::config::Database;
