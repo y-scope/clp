@@ -10,6 +10,7 @@
 enum class TableMetadataFieldIndexes : uint16_t {
     Name = 0,
     Type,
+    DatasetId,
     Length,
 };
 
@@ -23,26 +24,12 @@ void MySQLIndexStorage::open() {
     m_is_open = true;
 }
 
-void MySQLIndexStorage::init(std::string const& dataset_name, bool should_create_table) {
+auto MySQLIndexStorage::init(DatasetId dataset_id) -> void {
     if (false == m_is_open) {
         throw OperationFailed(ErrorCodeNotReady, __FILENAME__, __LINE__);
     }
 
-    auto const table_name{
-            fmt::format("{}{}_{}", m_table_prefix, dataset_name, cColumnMetadataTableSuffix)
-    };
-    if (should_create_table) {
-        m_db.execute_query(
-                fmt::format(
-                        "CREATE TABLE IF NOT EXISTS {} ("
-                        "name VARCHAR(512) NOT NULL, "
-                        "type TINYINT NOT NULL,"
-                        "PRIMARY KEY (name, type)"
-                        ")",
-                        table_name
-                )
-        );
-    }
+    auto const table_name{fmt::format("{}{}", m_table_prefix, cColumnMetadataTableName)};
 
     m_insert_field_statement.reset();
 
@@ -53,6 +40,8 @@ void MySQLIndexStorage::init(std::string const& dataset_name, bool should_create
             = "name";
     table_metadata_field_names[clp::enum_to_underlying_type(TableMetadataFieldIndexes::Type)]
             = "type";
+    table_metadata_field_names[clp::enum_to_underlying_type(TableMetadataFieldIndexes::DatasetId)]
+            = "dataset_id";
     fmt::memory_buffer statement_buffer;
     auto statement_buffer_ix = std::back_inserter(statement_buffer);
 
@@ -66,6 +55,11 @@ void MySQLIndexStorage::init(std::string const& dataset_name, bool should_create
     SPDLOG_DEBUG("{:.{}}", statement_buffer.data(), statement_buffer.size());
     m_insert_field_statement = std::make_unique<clp::MySQLPreparedStatement>(
             m_db.prepare_statement(statement_buffer.data(), statement_buffer.size())
+    );
+    m_dataset_id = dataset_id;
+    m_insert_field_statement->get_statement_bindings().bind_uint16(
+            clp::enum_to_underlying_type(TableMetadataFieldIndexes::DatasetId),
+            m_dataset_id
     );
 
     m_is_init = true;
