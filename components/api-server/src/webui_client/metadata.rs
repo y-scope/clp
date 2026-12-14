@@ -170,9 +170,10 @@ impl WebuiClient {
     ///
     /// ## Forwarded from calls
     ///
-    /// * [`clp_db::ClpDbClient::acquire`]'s errors.
+    /// * [`clp_db::ClpDbClient::begin`]'s errors.
     /// * [`resolve_dataset_ids`]'s errors.
     /// * [`MetadataStatistics::get_timestamp_bounds`]'s errors.
+    /// * [`clp_db::ClpDbTransaction::commit`]'s errors.
     pub async fn get_time_range(
         &self,
         datasets: &[DatasetName],
@@ -180,9 +181,11 @@ impl WebuiClient {
         if datasets.is_empty() {
             return Ok(None);
         }
-        let mut connection = self.clp_db.acquire().await?;
-        let dataset_ids = resolve_dataset_ids(&mut connection, datasets).await?;
-        Ok(connection.get_timestamp_bounds(&dataset_ids).await?)
+        let mut transaction = self.clp_db.begin().await?;
+        let dataset_ids = resolve_dataset_ids(&mut transaction, datasets).await?;
+        let time_range = transaction.get_timestamp_bounds(&dataset_ids).await?;
+        transaction.commit().await?;
+        Ok(time_range)
     }
 
     /// Fetches the space savings across all live datasets.
@@ -214,20 +217,23 @@ impl WebuiClient {
     ///
     /// ## Forwarded from calls
     ///
-    /// * [`clp_db::ClpDbClient::acquire`]'s errors.
+    /// * [`clp_db::ClpDbClient::begin`]'s errors.
     /// * [`DatasetLookup::get_datasets`]'s errors.
     /// * [`MetadataStatistics::get_timestamp_bounds`]'s errors.
+    /// * [`clp_db::ClpDbTransaction::commit`]'s errors.
     pub async fn get_ingested_time_range(
         &self,
     ) -> Result<Option<ArchiveTimestampRange>, ClientError> {
-        let mut connection = self.clp_db.acquire().await?;
-        let dataset_ids: Vec<DatasetId> = connection
+        let mut transaction = self.clp_db.begin().await?;
+        let dataset_ids: Vec<DatasetId> = transaction
             .get_datasets()
             .await?
             .into_iter()
             .map(|dataset| dataset.id)
             .collect();
-        Ok(connection.get_timestamp_bounds(&dataset_ids).await?)
+        let time_range = transaction.get_timestamp_bounds(&dataset_ids).await?;
+        transaction.commit().await?;
+        Ok(time_range)
     }
 
     /// Fetches the timestamp column names of a given live dataset.
@@ -244,23 +250,26 @@ impl WebuiClient {
     ///
     /// ## Forwarded from calls
     ///
-    /// * [`clp_db::ClpDbClient::acquire`]'s errors.
+    /// * [`clp_db::ClpDbClient::begin`]'s errors.
     /// * [`DatasetLookup::get_dataset_by_name`]'s errors.
     /// * [`MetadataStatistics::get_column_names_by_types`]'s errors.
+    /// * [`clp_db::ClpDbTransaction::commit`]'s errors.
     pub async fn get_timestamp_column_names(
         &self,
         dataset: &DatasetName,
     ) -> Result<Vec<String>, ClientError> {
-        let mut connection = self.clp_db.acquire().await?;
-        let Some(stored_dataset) = connection.get_dataset_by_name(dataset).await? else {
+        let mut transaction = self.clp_db.begin().await?;
+        let Some(stored_dataset) = transaction.get_dataset_by_name(dataset).await? else {
             return Err(ClientError::ClpDb(clp_db::Error::DatasetNotFound));
         };
-        Ok(connection
+        let column_names = transaction
             .get_column_names_by_types(
                 stored_dataset.id,
                 &[ColumnType::Timestamp, ColumnType::DeprecatedDateString],
             )
-            .await?)
+            .await?;
+        transaction.commit().await?;
+        Ok(column_names)
     }
 
     /// Fetches the metadata of the most recent compression jobs, with the display fields of each
