@@ -9,10 +9,8 @@ use aws_sdk_s3::config::ProvideCredentials;
 use clp_rust_utils::aws::AWS_DEFAULT_REGION;
 use clp_rust_utils::clp_config::AwsAuthentication;
 use clp_rust_utils::clp_config::S3Config;
-use clp_rust_utils::clp_config::package::credentials;
 use clp_rust_utils::s3::create_new_client;
 use non_empty_string::NonEmptyString;
-use secrecy::SecretString;
 use spider_tdl::TdlError;
 
 /// Attempts to remove registered temporary paths on drop, logging cleanup failures.
@@ -173,32 +171,6 @@ pub(super) async fn upload_file_to_s3(
         .await
         .with_context(|| format!("failed to upload to s3://{bucket}/{key}"))?;
     Ok(())
-}
-
-/// Reads the CLP DB credentials from `CLP_DB_USER` and `CLP_DB_PASS` environment variables.
-///
-/// # Returns
-///
-/// The CLP DB credentials on success.
-///
-/// # Errors
-///
-/// ## Forwarded from calls
-///
-/// * [`std::env::var`]'s errors, if either variable is unset or not valid Unicode.
-pub(super) fn db_credentials_from_env() -> anyhow::Result<credentials::Database> {
-    const CLP_DB_USER_ENV_VAR: &str = "CLP_DB_USER";
-    const CLP_DB_PASS_ENV_VAR: &str = "CLP_DB_PASS";
-    let user = std::env::var(CLP_DB_USER_ENV_VAR).with_context(|| {
-        format!("failed to read the `{CLP_DB_USER_ENV_VAR}` environment variable")
-    })?;
-    let password = std::env::var(CLP_DB_PASS_ENV_VAR).with_context(|| {
-        format!("failed to read the `{CLP_DB_PASS_ENV_VAR}` environment variable")
-    })?;
-    Ok(credentials::Database {
-        user,
-        password: SecretString::from(password),
-    })
 }
 
 /// # Returns
