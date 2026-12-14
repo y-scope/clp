@@ -1,5 +1,6 @@
 //! The error type of every CLP database operation.
 
+use clp_rust_utils::archive::ArchiveUuid;
 use clp_rust_utils::dataset::DatasetConfig;
 
 /// An error returned by a CLP database operation.
@@ -17,6 +18,11 @@ pub enum Error {
     /// dataset, but with other settings than requested.
     #[error("the dataset exists with other settings than requested: {existing:?}")]
     DatasetConfigMismatch { existing: DatasetConfig },
+
+    /// [`find_archive_ids_by_uuids`](crate::ArchiveLookup::find_archive_ids_by_uuids) found more
+    /// than one archive with the same UUID.
+    #[error("more than one archive has the UUID {uuid}")]
+    AmbiguousArchiveUuid { uuid: ArchiveUuid },
 
     /// A stored row breaks an invariant that the library's writes keep.
     #[error("the stored data is corrupted: {0}")]

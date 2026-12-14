@@ -290,7 +290,9 @@ mod tests {
     use std::num::NonZeroUsize;
 
     use async_trait::async_trait;
+    use clp_db::ArchiveForView;
     use clp_db::ArchiveToQuery;
+    use clp_rust_utils::archive::ArchiveId;
     use clp_rust_utils::archive::ArchiveUuid;
     use clp_rust_utils::dataset::DatasetId;
     use clp_rust_utils::dataset::DatasetName;
@@ -352,6 +354,29 @@ mod tests {
                 });
             Ok(self.archives.remove(&dataset_id).unwrap_or_default())
         }
+
+        async fn find_archives_by_time_range(
+            &mut self,
+            _dataset_id: DatasetId,
+            _time_range: &TimeRange,
+        ) -> Result<Vec<ArchiveForView>, clp_db::Error> {
+            unimplemented!()
+        }
+
+        async fn find_archives_by_ids(
+            &mut self,
+            _ids: &[ArchiveId],
+        ) -> Result<HashMap<ArchiveId, ArchiveForView>, clp_db::Error> {
+            unimplemented!()
+        }
+
+        async fn find_archive_ids_by_uuids(
+            &mut self,
+            _dataset_id: DatasetId,
+            _uuids: &[ArchiveUuid],
+        ) -> Result<HashMap<ArchiveUuid, ArchiveId>, clp_db::Error> {
+            unimplemented!()
+        }
     }
 
     /// The arguments of a [`clp_db::ArchiveLookup::find_archives_for_query`] call.
@@ -379,11 +404,13 @@ mod tests {
                     logs_id,
                     vec![
                         ArchiveToQuery {
+                            id: ArchiveId::new(1),
                             uuid: uuid_300,
                             num_uncompressed_bytes: size_300,
                             end_timestamp_millisecs: 300,
                         },
                         ArchiveToQuery {
+                            id: ArchiveId::new(3),
                             uuid: uuid_100,
                             num_uncompressed_bytes: size_100,
                             end_timestamp_millisecs: 100,
@@ -393,6 +420,7 @@ mod tests {
                 (
                     metrics_id,
                     vec![ArchiveToQuery {
+                        id: ArchiveId::new(2),
                         uuid: uuid_200,
                         num_uncompressed_bytes: size_200,
                         end_timestamp_millisecs: 200,
