@@ -145,7 +145,6 @@ class ClpDockerMounts:
         self.logs_dir: DockerMount | None = None
         self.archives_output_dir: DockerMount | None = None
         self.stream_output_dir: DockerMount | None = None
-        self.aws_config_dir: DockerMount | None = None
         self.generated_config_file: DockerMount | None = None
 
 
@@ -350,14 +349,6 @@ def generate_container_config(
             container_clp_config.get_shared_config_file_path(),
         )
 
-    # Only create the mount if the directory exists
-    if clp_config.aws_config_directory is not None:
-        container_clp_config.aws_config_directory = CONTAINER_AWS_CONFIG_DIRECTORY
-        docker_mounts.aws_config_dir = DockerMount(
-            DockerMountType.BIND,
-            clp_config.aws_config_directory,
-            container_clp_config.aws_config_directory,
-        )
     return container_clp_config, docker_mounts
 
 

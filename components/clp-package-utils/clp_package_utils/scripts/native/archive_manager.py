@@ -287,6 +287,7 @@ def _find_archives(
     """
     Lists the IDs of all the dataset's archives where `begin_ts <= archive.begin_timestamp`, and if
     `end_ts` is provided, `archive.end_timestamp <= end_ts`.
+
     :param database_config:
     :param table_prefix:
     :param dataset:
