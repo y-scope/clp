@@ -5,10 +5,12 @@ from types import SimpleNamespace
 from typing import Any, TypeVar
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import msgpack
 import pytest
-from clp_py_utils.clp_config import ClpDbNameType
+from clp_py_utils.clp_config import CLP_DEFAULT_DATASET_NAME, ClpDbNameType
 
 from clp_mcp_server.clp_connector import ClpConnector, QueryJobStatus
+from clp_mcp_server.constants import SEARCH_MAX_NUM_RESULTS
 
 
 @pytest.fixture
@@ -61,6 +63,53 @@ async def test_submit_query_invalid_timestamps(mock_clp_config: Any) -> None:
     connector = ClpConnector(mock_clp_config)
     with pytest.raises(ValueError, match="smaller than"):
         await connector.submit_query("test", 100, 50)
+
+
+@pytest.mark.asyncio
+async def test_submit_query_empty_query(mock_clp_config: Any) -> None:
+    """Tests submitting an empty query string."""
+    connector = ClpConnector(mock_clp_config)
+    with pytest.raises(ValueError, match="must not be empty"):
+        await connector.submit_query("", 0, 100)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("begin_ts", "end_ts"),
+    [
+        (0, 1790790051822),
+        (None, None),
+        (1790790051822, None),
+        (None, 1790790051822),
+    ],
+)
+async def test_submit_query_stores_query_job_config(
+    begin_ts: int | None, end_ts: int | None, mock_clp_config: Any
+) -> None:
+    """Tests that a query is stored as a tagged query job config the query coordinator decodes."""
+    connector = ClpConnector(mock_clp_config)
+    query_id, sql, params = await _submit_query_with_mocked_dbs(
+        connector, "level: ERROR", begin_ts, end_ts
+    )
+
+    assert query_id == "7"
+    assert sql == "INSERT INTO query_jobs (job_config) VALUES (%s);"
+    assert len(params) == 1
+    assert msgpack.unpackb(params[0]) == {
+        "type": "query",
+        "config": {
+            "query": {
+                "datasets": [CLP_DEFAULT_DATASET_NAME],
+                "query_string": "level: ERROR",
+                "time_range": {
+                    "begin_timestamp_millisecs": begin_ts,
+                    "end_timestamp_millisecs": end_ts,
+                },
+                "ignore_case": True,
+            },
+            "output": {"type": "results_cache", "max_num_results": SEARCH_MAX_NUM_RESULTS},
+        },
+    }
 
 
 @pytest.mark.asyncio
@@ -146,6 +195,42 @@ async def test_read_results_adds_link_field(mock_clp_config: Any) -> None:
             f"&dataset=default&logEventIdx={original['log_event_idx']}"
         )
         assert result["link"] == expected_link
+
+
+async def _submit_query_with_mocked_dbs(
+    connector: ClpConnector, query: str, begin_ts: int | None, end_ts: int | None
+) -> tuple[str, str, tuple[Any, ...]]:
+    """
+    Submits a query through the connector with MariaDB and MongoDB mocked out.
+
+    :param connector:
+    :param query:
+    :param begin_ts:
+    :param end_ts:
+    :return: A tuple of:
+        - The ID returned by `ClpConnector.submit_query`.
+        - The SQL statement that inserted the query job.
+        - The parameters bound to that statement.
+    """
+    cursor = AsyncMock()
+    cursor.fetchone.return_value = (7,)
+    conn = MagicMock()
+    conn.commit = AsyncMock()
+    conn.cursor.return_value.__aenter__.return_value = cursor
+    connect = MagicMock()
+    connect.return_value.__aenter__.return_value = conn
+    results_cache = MagicMock()
+    results_cache.create_collection = AsyncMock()
+    results_cache.__getitem__.return_value.insert_one = AsyncMock()
+
+    with (
+        patch("clp_mcp_server.clp_connector.aiomysql.connect", connect),
+        patch.object(connector, "_results_cache", results_cache),
+    ):
+        query_id = await connector.submit_query(query, begin_ts, end_ts)
+
+    sql, params = cursor.execute.await_args_list[0].args
+    return query_id, sql, params
 
 
 T = TypeVar("T")
