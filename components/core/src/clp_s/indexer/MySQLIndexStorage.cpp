@@ -29,7 +29,7 @@ auto MySQLIndexStorage::init(DatasetId dataset_id) -> void {
         throw OperationFailed(ErrorCodeNotReady, __FILENAME__, __LINE__);
     }
 
-    auto const table_name{fmt::format("{}{}", m_table_prefix, cColumnMetadataTableSuffix)};
+    auto const table_name{fmt::format("{}{}", m_table_prefix, cColumnMetadataTableName)};
 
     m_insert_field_statement.reset();
 
@@ -57,7 +57,7 @@ auto MySQLIndexStorage::init(DatasetId dataset_id) -> void {
             m_db.prepare_statement(statement_buffer.data(), statement_buffer.size())
     );
     m_dataset_id = dataset_id;
-    m_insert_field_statement->get_statement_bindings().bind_uint64(
+    m_insert_field_statement->get_statement_bindings().bind_uint16(
             clp::enum_to_underlying_type(TableMetadataFieldIndexes::DatasetId),
             m_dataset_id
     );

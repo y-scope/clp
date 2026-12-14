@@ -85,9 +85,7 @@ async fn datasets(
 #[utoipa::path(
     get,
     path = "/metadata/time_range",
-    description = "Gets the earliest and latest log entry timestamps across the given datasets. \
-        Returns `null` when the datasets have no archives, including when no datasets are given. \
-        Returns 404 when any of the datasets doesn't exist or is marked as deleted.",
+    description = "Gets the earliest and latest log entry timestamps across the given datasets.",
     params(TimeRangeParams),
     responses(
         (
@@ -135,10 +133,13 @@ async fn space_savings(
 #[utoipa::path(
     get,
     path = "/metadata/ingested_time_range",
-    description = "Gets the earliest and latest log entry timestamps across all live datasets. \
-        Returns `null` when no data has been ingested yet.",
+    description = "Gets the earliest and latest log entry timestamps across all live datasets.",
     responses(
-        (status = OK, body = Option<ArchiveTimestampRange>),
+        (
+            status = OK,
+            body = Option<ArchiveTimestampRange>,
+            description = "The time range, or `null` when no data has been ingested yet."
+        ),
         (status = INTERNAL_SERVER_ERROR)
     )
 )]
