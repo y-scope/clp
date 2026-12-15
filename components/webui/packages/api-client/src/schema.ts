@@ -105,15 +105,15 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/metadata/query_speed": {
+    "/metadata/query_duration": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** @description Gets the query speed (total uncompressed bytes scanned and job duration) for a query job across the given datasets. For the CLP storage engine, the dataset names are validated but otherwise ignored. Returns `null` when the job doesn't exist, the job has no tasks over the datasets' archives, the job hasn't finished yet, or no datasets are given for CLP-S. Returns 404 when any of the datasets doesn't exist for CLP-S. */
-        get: operations["query_speed"];
+        /** @description Gets the recorded duration of a query job in seconds. */
+        get: operations["query_duration"];
         put?: never;
         post?: never;
         delete?: never;
@@ -560,19 +560,6 @@ export interface components {
             /** @description The uri to get the query results. */
             query_results_uri: string;
         };
-        /** @description Query-speed statistics for a query job. */
-        QuerySpeed: {
-            /**
-             * Format: double
-             * @description Total uncompressed size of the archives the job scanned, in bytes.
-             */
-            bytes: number;
-            /**
-             * Format: float
-             * @description Wall-clock duration the job ran, in seconds.
-             */
-            duration: number;
-        };
         /** @description The search a query job runs. */
         SearchQuery: {
             /** @description The datasets to search within. */
@@ -918,15 +905,10 @@ export interface operations {
             };
         };
     };
-    query_speed: {
+    query_duration: {
         parameters: {
             query: {
-                /**
-                 * @description Comma-separated list of dataset names. For the CLP storage engine, the names are validated
-                 *     but otherwise ignored.
-                 */
-                datasets?: string;
-                /** @description The query job ID whose scan speed should be computed. */
+                /** @description The ID of the query job. */
                 query_job_id: number;
             };
             header?: never;
@@ -935,24 +917,17 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The query speed, or `null` when the job doesn't exist, has no tasks over the datasets' archives, or hasn't finished yet, or when no datasets are given for CLP-S. */
+            /** @description The duration in seconds, or `null` if the job doesn't exist or has no recorded duration. */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": null | components["schemas"]["QuerySpeed"];
+                    "application/json": number | null;
                 };
             };
-            /** @description Invalid dataset name, missing or malformed `query_job_id`, or unknown query parameter */
+            /** @description Missing or malformed `query_job_id` or unknown query parameter */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Dataset not found (CLP-S only) */
-            404: {
                 headers: {
                     [name: string]: unknown;
                 };
