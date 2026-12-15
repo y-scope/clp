@@ -1288,11 +1288,15 @@ auto SchemaMatch::build_negated_leaf_query_expr(
         if (false == leaf_filters.has_value()) {
             return std::nullopt;
         }
-        auto no_type_variant_matches{ast::AndExpr::create()};
+        // This is safe because each type variant is bound only to the schemas storing its node at
+        // this leaf position, so the variants map to disjoint sets of records. Within any one
+        // schema only a single variant survives schema splitting, so this OR reduces to negating
+        // that variant.
+        auto any_type_variant_fails{ast::OrExpr::create()};
         for (auto const& leaf_filter : leaf_filters.value()) {
-            no_type_variant_matches->add_operand(leaf_filter);
+            any_type_variant_fails->add_operand(leaf_filter);
         }
-        any_leaf_fails->add_operand(no_type_variant_matches);
+        any_leaf_fails->add_operand(any_type_variant_fails);
     }
     return any_leaf_fails;
 }
@@ -1310,19 +1314,64 @@ auto SchemaMatch::build_leaf_filters(
     if (false == leaf_cols.has_value()) {
         return std::nullopt;
     }
+
+    // A leaf's value is stored as a different node type depending on its lexeme, so the schemas
+    // sharing this leaf can store it as different nodes. Each schema stores exactly one node per
+    // leaf position.
+    auto const structurized_text_id{find_enclosing_structurized_text_node_id(decomposition_root)};
+    std::unordered_map<mpt_node_id_t, std::unordered_set<int32_t>> schema_ids_by_node_id;
+    for (auto const schema_id : matched_schema_ids) {
+        auto const node_id{m_clpp_matcher.find_leaf_node_id(
+                schema_id,
+                structurized_text_id,
+                occurrence_idx,
+                leaf.m_leaf_position
+        )};
+        if (false == node_id.has_value()) {
+            throw std::runtime_error{fmt::format(
+                    "Schema {} has no leaf at position {} of occurrence {} of StructurizedText "
+                    "node {} for leaf rule \"{}\".",
+                    schema_id,
+                    leaf.m_leaf_position,
+                    occurrence_idx,
+                    structurized_text_id,
+                    leaf.m_qualified_name
+            )};
+        }
+        schema_ids_by_node_id.try_emplace(node_id.value()).first->second.emplace(schema_id);
+    }
+
     std::vector<std::shared_ptr<ast::Expression>> filters;
     filters.reserve(leaf_cols->size());
     for (auto& [leaf_col, node_id] : leaf_cols.value()) {
+        auto const schema_ids_it{schema_ids_by_node_id.find(node_id)};
+        if (schema_ids_by_node_id.end() == schema_ids_it) {
+            continue;
+        }
         leaf_col->bind_as_decomposed_leaf(
                 node_id,
                 leaf.m_leaf_position,
                 occurrence_idx,
-                matched_schema_ids
+                schema_ids_it->second
         );
+        schema_ids_by_node_id.erase(schema_ids_it);
         auto leaf_literal{ast::ValueLiteral::create_from_string(leaf.m_query)};
         filters.emplace_back(
                 FilterExpr::create(leaf_col, FilterOperation::EQ, leaf_literal, is_inverted)
         );
+    }
+    if (false == schema_ids_by_node_id.empty()) {
+        auto const& [node_id, schema_ids]{*schema_ids_by_node_id.begin()};
+        throw std::runtime_error{fmt::format(
+                "Schema {} stores leaf rule \"{}\" at position {} of occurrence {} of "
+                "StructurizedText node {} as node {}, which the leaf rule doesn't resolve to.",
+                *schema_ids.begin(),
+                leaf.m_qualified_name,
+                leaf.m_leaf_position,
+                occurrence_idx,
+                structurized_text_id,
+                node_id
+        )};
     }
     return filters;
 }

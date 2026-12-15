@@ -19,8 +19,9 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use clp_db::ClpDbClient;
+use clp_rust_utils::clp_config::package::config::ArchiveOutput;
 use clp_rust_utils::clp_config::package::config::CompressionCoordinator as CoordinatorConfig;
-use clp_rust_utils::clp_config::package::config::Database as DatabaseConfig;
 use clp_rust_utils::clp_config::package::config::Spider as SpiderConfig;
 use clp_rust_utils::job_config::COMPRESSION_JOBS_TABLE_NAME;
 use clp_rust_utils::job_config::ClpIoConfig;
@@ -88,8 +89,8 @@ impl Coordinator {
     pub async fn new(
         coordinator_config: &CoordinatorConfig,
         spider_config: &SpiderConfig,
-        db_pool: sqlx::MySqlPool,
-        db_config: DatabaseConfig,
+        clp_db: ClpDbClient,
+        archive_output: ArchiveOutput,
     ) -> Result<(Self, CancellationToken), Error> {
         let max_concurrent_jobs = coordinator_config.max_concurrent_jobs.get();
         if max_concurrent_jobs > Semaphore::MAX_PERMITS {
@@ -150,8 +151,8 @@ impl Coordinator {
             resource_group_id,
             spider_client,
             context: Arc::new(CompressionJobHandleContext {
-                db_pool,
-                db_config,
+                clp_db,
+                archive_output,
                 spider_option,
             }),
             is_first_fetch: true,
@@ -264,7 +265,7 @@ impl Coordinator {
             .bind(job_id)
             .bind(CompressionJobStatus::Pending)
             .bind(CompressionJobStatus::Running)
-            .execute(&self.context.db_pool)
+            .execute(self.context.clp_db.pool())
             .await
         {
             Ok(result) if result.rows_affected() == 0 => {
@@ -367,15 +368,15 @@ impl Coordinator {
     ///
     /// ## Forwarded from calls
     ///
-    /// * [`sqlx::Pool::begin`]'s errors.
+    /// * [`ClpDbClient::begin`]'s errors.
     /// * [`sqlx::query::Query::execute`]'s errors.
-    /// * [`sqlx::Transaction::commit`]'s errors.
+    /// * [`clp_db::ClpDbTransaction::commit`]'s errors.
     async fn mark_jobs_dispatched(&self, job_ids: &[CompressionJobId]) -> Result<(), Error> {
         if job_ids.is_empty() {
             return Ok(());
         }
 
-        let mut tx = self.context.db_pool.begin().await?;
+        let mut tx = self.context.clp_db.begin().await?;
         for chunk in job_ids.chunks(1000) {
             let mut query_builder = sqlx::QueryBuilder::<sqlx::MySql>::new(formatcp!(
                 "UPDATE `{table}` SET `dispatch_time` = COALESCE(`dispatch_time`, \
@@ -387,7 +388,10 @@ impl Coordinator {
                 separated_ids.push_bind(job_id);
             }
             query_builder.push(");");
-            query_builder.build().execute(&mut *tx).await?;
+            query_builder
+                .build()
+                .execute(&mut **tx.sqlx_transaction())
+                .await?;
         }
         tx.commit().await?;
 
@@ -486,7 +490,7 @@ impl Coordinator {
                 )
         };
 
-        let rows = query.fetch_all(&self.context.db_pool).await?;
+        let rows = query.fetch_all(self.context.clp_db.pool()).await?;
 
         Ok(rows)
     }
@@ -522,7 +526,7 @@ impl Coordinator {
         let mut recovery_context = Vec::new();
         for row in sqlx::query_as::<_, RunningJobRowProjection>(QUERY)
             .bind(CompressionJobStatus::Running)
-            .fetch_all(&self.context.db_pool)
+            .fetch_all(self.context.clp_db.pool())
             .await?
         {
             let clp_io_config: ClpIoConfig =
