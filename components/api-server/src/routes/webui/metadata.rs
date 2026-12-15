@@ -20,7 +20,6 @@ use crate::routes::HandlerError;
 use crate::routes::webui::log_unexpected_error;
 use crate::webui_client::CompressionMetadata;
 use crate::webui_client::IngestionDetails;
-use crate::webui_client::QuerySpeed;
 use crate::webui_client::SpaceSavings;
 use crate::webui_client::TimeRange;
 use crate::webui_client::WebuiClient;
@@ -36,7 +35,7 @@ pub(super) fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(time_range))
         .routes(routes!(space_savings))
         .routes(routes!(ingestion_details))
-        .routes(routes!(query_speed))
+        .routes(routes!(query_duration))
         .routes(routes!(timestamp_column_names))
         .routes(routes!(compression_metadata))
 }
@@ -53,17 +52,12 @@ struct TimeRangeParams {
     datasets: Vec<DatasetName>,
 }
 
-/// Query parameters for the query speed endpoint.
+/// Query parameters for the query duration endpoint.
 #[derive(Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 #[serde(deny_unknown_fields)]
-struct QuerySpeedParams {
-    /// Comma-separated list of dataset names. For the CLP storage engine, the names are validated
-    /// but otherwise ignored.
-    #[serde(default, deserialize_with = "deserialize_datasets")]
-    #[param(value_type = Option<String>)]
-    datasets: Vec<DatasetName>,
-    /// The query job ID whose scan speed should be computed.
+struct QueryDurationParams {
+    /// The ID of the query job.
     #[param(value_type = i32)]
     query_job_id: QueryJobId,
 }
@@ -176,39 +170,32 @@ async fn ingestion_details(
 
 #[utoipa::path(
     get,
-    path = "/metadata/query_speed",
-    description = "Gets the query speed (total uncompressed bytes scanned and job duration) for a \
-        query job across the given datasets. For the CLP storage engine, the dataset names are \
-        validated but otherwise ignored. Returns `null` when the job doesn't exist, the job has no \
-        tasks over the datasets' archives, the job hasn't finished yet, or no datasets are given \
-        for CLP-S. Returns 404 when any of the datasets doesn't exist for CLP-S.",
-    params(QuerySpeedParams),
+    path = "/metadata/query_duration",
+    description = "Gets the recorded duration of a query job in seconds.",
+    params(QueryDurationParams),
     responses(
         (
             status = OK,
-            body = Option<QuerySpeed>,
-            description = "The query speed, or `null` when the job doesn't exist, has no tasks \
-                over the datasets' archives, or hasn't finished yet, or when no datasets are given \
-                for CLP-S."
+            body = Option<f32>,
+            description = "The duration in seconds, or `null` if the job doesn't exist or has no \
+                recorded duration."
         ),
         (
             status = BAD_REQUEST,
-            description = "Invalid dataset name, missing or malformed `query_job_id`, or unknown \
-                query parameter"
+            description = "Missing or malformed `query_job_id` or unknown query parameter"
         ),
-        (status = NOT_FOUND, description = "Dataset not found (CLP-S only)"),
         (status = INTERNAL_SERVER_ERROR)
     )
 )]
-async fn query_speed(
+async fn query_duration(
     State(client): State<WebuiClient>,
-    Query(params): Query<QuerySpeedParams>,
-) -> Result<Json<Option<QuerySpeed>>, HandlerError> {
-    let query_speed = client
-        .get_query_speed(&params.datasets, params.query_job_id)
+    Query(params): Query<QueryDurationParams>,
+) -> Result<Json<Option<f32>>, HandlerError> {
+    let duration = client
+        .get_query_duration(params.query_job_id)
         .await
-        .inspect_err(|err| log_unexpected_error("query_speed", err))?;
-    Ok(Json(query_speed))
+        .inspect_err(|err| log_unexpected_error("query_duration", err))?;
+    Ok(Json(duration))
 }
 
 #[utoipa::path(

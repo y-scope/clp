@@ -9,7 +9,6 @@ use clp_rust_utils::dataset::DatasetName;
 use clp_rust_utils::job_config::COMPRESSION_JOBS_TABLE_NAME;
 use clp_rust_utils::job_config::CompressionJobId;
 use clp_rust_utils::job_config::QUERY_JOBS_TABLE_NAME;
-use clp_rust_utils::job_config::QUERY_TASKS_TABLE_NAME;
 use clp_rust_utils::job_config::QueryJobId;
 use clp_rust_utils::serde::ZstdMsgpack;
 use serde::Deserialize;
@@ -48,15 +47,6 @@ pub struct IngestionDetails {
     pub num_files: i64,
     /// Total number of ingested messages.
     pub num_messages: i64,
-}
-
-/// Query-speed statistics for a query job.
-#[derive(Debug, PartialEq, Serialize, ToSchema)]
-pub struct QuerySpeed {
-    /// Total uncompressed size of the archives the job scanned, in bytes.
-    pub bytes: f64,
-    /// Wall-clock duration the job ran, in seconds.
-    pub duration: f32,
 }
 
 /// The metadata of a compression job, with the display fields of its config.
@@ -372,69 +362,26 @@ impl WebuiClient {
         Ok(row.into())
     }
 
-    /// Fetches the query speed (total uncompressed bytes scanned and job duration) for a query job
-    /// across the given datasets.
-    ///
-    /// For the CLP storage engine, `datasets` is ignored.
-    ///
     /// # Returns
     ///
-    /// The query-speed statistics on success, or `None` when:
-    ///
-    /// * the job doesn't exist;
-    /// * the job has no tasks over the archives of the given datasets;
-    /// * the job hasn't finished yet or never started (its duration is `NULL`);
-    /// * for CLP-S, `datasets` is empty.
+    /// The query job's duration in seconds on success, or `None` if the job doesn't exist or has no
+    /// recorded duration.
     ///
     /// # Errors
     ///
     /// ## Forwarded from calls
     ///
-    /// * [`sqlx::query::QueryAs::fetch_optional`]'s errors, as [`ClientError`], which they become
-    ///   as follows:
-    ///   * [`ClientError::DatasetNotFound`] if, for CLP-S, any of `datasets` doesn't exist. The
-    ///     first missing dataset in `datasets` is reported.
-    ///   * [`ClientError::Sql`] with [`sqlx::query::QueryScalar::fetch_all`]'s error if looking up
-    ///     the missing dataset fails.
-    ///   * [`ClientError::Sql`] with the error itself on any other failure.
-    pub async fn get_query_speed(
+    /// * [`sqlx::query::QueryScalar::fetch_optional`]'s errors.
+    pub async fn get_query_duration(
         &self,
-        datasets: &[DatasetName],
         query_job_id: QueryJobId,
-    ) -> Result<Option<QuerySpeed>, ClientError> {
-        let database = &self.config.database;
-        let archives_subquery = match self.config.package.storage_engine {
-            StorageEngine::Clp => format!(
-                "SELECT id, uncompressed_size FROM `{}`",
-                database.unscoped_archives_table_name()
-            ),
-            StorageEngine::ClpS => {
-                if datasets.is_empty() {
-                    return Ok(None);
-                }
-                Self::union_all(datasets.iter().map(|dataset| {
-                    format!(
-                        "SELECT id, uncompressed_size FROM `{}`",
-                        database.archives_table_name(dataset)
-                    )
-                }))
-            }
-        };
-        let sql = format!(
-            "SELECT CAST(SUM(ca.uncompressed_size) AS DOUBLE) AS bytes, qj.duration AS duration \
-             FROM `{QUERY_JOBS_TABLE_NAME}` qj JOIN `{QUERY_TASKS_TABLE_NAME}` qt ON qt.job_id = \
-             qj.id JOIN ({archives_subquery}) ca ON qt.archive_id = ca.id WHERE qj.id = ? GROUP \
-             BY qj.id, qj.duration"
-        );
-        let row = match sqlx::query_as::<_, QuerySpeedRowProjection>(&sql)
+    ) -> Result<Option<f32>, ClientError> {
+        let sql = format!("SELECT duration FROM `{QUERY_JOBS_TABLE_NAME}` WHERE id = ?");
+        Ok(sqlx::query_scalar::<_, Option<f32>>(&sql)
             .bind(query_job_id)
             .fetch_optional(&self.sql_pool)
-            .await
-        {
-            Ok(row) => row,
-            Err(err) => return Err(self.resolve_dataset_query_error(datasets, err).await),
-        };
-        Ok(row.and_then(Into::into))
+            .await?
+            .flatten())
     }
 
     /// Fetches the timestamp column names for a given dataset (CLP-S only).
@@ -624,23 +571,6 @@ impl From<IngestionDetailsRowProjection> for Option<IngestionDetails> {
     }
 }
 
-/// A projection of a query job's scanned bytes and duration. The duration is `NULL` until the job
-/// finishes, or if the job never started.
-#[derive(Debug, sqlx::FromRow)]
-struct QuerySpeedRowProjection {
-    bytes: f64,
-    duration: Option<f32>,
-}
-
-impl From<QuerySpeedRowProjection> for Option<QuerySpeed> {
-    fn from(row: QuerySpeedRowProjection) -> Self {
-        Some(QuerySpeed {
-            bytes: row.bytes,
-            duration: row.duration?,
-        })
-    }
-}
-
 /// A projection of a compression job row, with its config still serialized.
 #[derive(Debug, sqlx::FromRow)]
 struct CompressionMetadataRowProjection {
@@ -677,8 +607,6 @@ mod tests {
     use super::CompressionMetadataRowProjection;
     use super::IngestionDetails;
     use super::IngestionDetailsRowProjection;
-    use super::QuerySpeed;
-    use super::QuerySpeedRowProjection;
     use super::TimeRange;
     use super::TimeRangeRowProjection;
     use crate::webui_client::WebuiClient;
@@ -737,26 +665,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn query_speed_is_none_until_the_duration_is_recorded() {
-        let row = QuerySpeedRowProjection {
-            bytes: 1024.0,
-            duration: None,
-        };
-        assert_eq!(Option::<QuerySpeed>::from(row), None);
-        let row = QuerySpeedRowProjection {
-            bytes: 1024.0,
-            duration: Some(2.0),
-        };
-        assert_eq!(
-            Option::<QuerySpeed>::from(row),
-            Some(QuerySpeed {
-                bytes: 1024.0,
-                duration: 2.0,
-            })
-        );
-    }
-
     #[tokio::test]
     async fn clp_dataset_names_are_empty() -> anyhow::Result<()> {
         let config = Config {
@@ -771,23 +679,6 @@ mod tests {
         let mongodb_client = mongodb::Client::with_uri_str("mongodb://localhost:1").await?;
         let client = WebuiClient::new(config, sql_pool, mongodb_client).await;
         assert_eq!(client.get_dataset_names().await?, Vec::<DatasetName>::new());
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn clp_s_query_speed_without_datasets_is_none() -> anyhow::Result<()> {
-        let config = Config {
-            package: Package {
-                storage_engine: StorageEngine::ClpS,
-            },
-            ..Config::default()
-        };
-        let sql_pool = sqlx::mysql::MySqlPoolOptions::new()
-            .acquire_timeout(std::time::Duration::from_secs(1))
-            .connect_lazy("mysql://localhost:1/clp-db")?;
-        let mongodb_client = mongodb::Client::with_uri_str("mongodb://localhost:1").await?;
-        let client = WebuiClient::new(config, sql_pool, mongodb_client).await;
-        assert_eq!(client.get_query_speed(&[], 1).await?, None);
         Ok(())
     }
 
