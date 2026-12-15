@@ -6,7 +6,8 @@ scripts are located in the `sbin/admin-tools/` directory within the CLP package.
 Available scripts:
 
 * [archive-manager.sh](#archive-managersh) for listing and deleting archives.
-* [dataset-manager.sh](#dataset-managersh) for listing and deleting datasets (only for `clp-json`).
+* [dataset-manager.sh](#dataset-managersh) for listing datasets and marking them as deleted (only
+  for `clp-json`).
 
 :::{note}
 The admin scripts can only be used after CLP starts. For help using CLP, see
@@ -30,12 +31,36 @@ information, run:
 sbin/admin-tools/archive-manager.sh --help
 ```
 
+The script reads the CLP package's configuration file from `etc/clp-config.yaml` by default. To use
+another file, specify `--config <path>` (or `-c <path>`).
+
 :::{note}
 `clp-json` groups archives into different datasets, whereas `clp-text` currently does not. When
 using `archive-manager.sh` with `clp-json`, you should specify a specific dataset using
-`--dataset <dataset>`. Otherwise, `archive-manager.sh` will only operate on archives in the dataset
-named `default`.
+`--dataset <dataset>` before the subcommand (e.g., `--dataset <dataset> find`). Otherwise,
+`archive-manager.sh` will only operate on archives in the dataset named `default`.
+
+The exception is deleting archives by ID. Archive IDs identify archives across datasets, so
+`--dataset` isn't allowed with them.
 :::
+
+`archive-manager.sh` doesn't list or delete the archives of datasets that are marked as deleted.
+
+### Output
+
+`find` and `del` write each archive that they list or delete to `stdout`, as a JSON object on its
+own line:
+
+```json
+{"id":42,"uuid":"018e90e5-8b2a-4a61-a2fc-cac799936caf","dataset":"default","begin_ts":1700000000000,"end_ts":1700000600000}
+```
+
+* `id` is the archive's ID, and `uuid` is its UUID.
+* `dataset` is the name of the dataset that the archive belongs to.
+* `begin_ts` and `end_ts` are the timestamps of the archive's earliest and latest log events (in
+  milliseconds since the Unix epoch). Both are `0` if the archive has no timestamps.
+
+Logs are written to `stderr`.
 
 ### Examples
 
@@ -45,7 +70,7 @@ named `default`.
     sbin/admin-tools/archive-manager.sh find
     ```
 
-2. List only archives that contain log events in a specified time range:
+2. List only archives whose log events fall entirely within a specified time range:
 
     ```bash
     sbin/admin-tools/archive-manager.sh find \
@@ -64,14 +89,29 @@ named `default`.
     sbin/admin-tools/archive-manager.sh del by-ids <archive_id_0> <archive_id_1>
     ```
 
-    * Replace `<archive_id_0>`, `<archive_id_1>`, etc. with the IDs of the archives to delete.
+    * Replace `<archive_id_0>`, `<archive_id_1>`, etc. with the IDs of the archives to delete (the
+      `id` values that `find` outputs).
 
-4. Delete archives whose log events fall entirely within a specified time range:
+4. Delete archives from a dataset by UUID:
+
+    ```bash
+    sbin/admin-tools/archive-manager.sh --dataset <dataset> \
+      del by-ids --uuid <archive_uuid_0> <archive_uuid_1>
+    ```
+
+    * Replace `<dataset>` with the name of the dataset that the archives belong to. If you omit
+      `--dataset`, the script uses the `default` dataset.
+    * Replace `<archive_uuid_0>`, `<archive_uuid_1>`, etc. with the UUIDs of the archives to delete.
+
+5. Delete archives whose log events fall entirely within a specified time range:
 
     :::{note}
     Only archives whose log events fall entirely within the specified time range will be deleted.
     Archives whose log events fall outside the specified time range will not be deleted, even if
     those archives also contain log events that fall inside the specified time range.
+
+    `--begin-ts` is optional. Without it, every archive whose log events end at or before `--end-ts`
+    is deleted, including archives without timestamps.
     :::
 
     ```bash
@@ -82,6 +122,16 @@ named `default`.
 
     * Replace `<begin-epoch-time-millis>` with the timestamp of the time range's beginning (in
       milliseconds since the Unix epoch).
+    * Replace `<end-epoch-time-millis>` with the timestamp of time range's end (in milliseconds
+      since the Unix epoch).
+
+6. List the archives that a `del` command would delete, without deleting them, by adding
+   `--dry-run` after `del`:
+
+    ```bash
+    sbin/admin-tools/archive-manager.sh del --dry-run by-filter --end-ts <end-epoch-time-millis>
+    ```
+
     * Replace `<end-epoch-time-millis>` with the timestamp of time range's end (in milliseconds
       since the Unix epoch).
 
@@ -110,36 +160,47 @@ named `default`.
 
 ## dataset-manager.sh
 
-`dataset-manager.sh` allows users to list and delete datasets. For complete usage information, run:
+`dataset-manager.sh` allows users to list datasets and mark them as deleted. For complete usage
+information, run:
 
 ```bash
 sbin/admin-tools/dataset-manager.sh --help
 ```
 
+The script reads the CLP package's configuration file from `etc/clp-config.yaml` by default. To use
+another file, specify `--config <path>` (or `-c <path>`).
+
 :::{note}
 Currently, `dataset-manager.sh` is only supported for `clp-json` (not `clp-text`).
 :::
 
-When deleting a dataset, the script removes the dataset's archives and metadata entirely. If you
-only want to delete some archives from the dataset, use [archive-manager.sh](#archive-managersh)
-instead.
+Deleting a dataset only marks it as deleted, without removing any files:
+
+* The dataset's archives are no longer searchable. They remain in storage until the garbage
+  collector deletes them according to the [archive retention period][archive-retention]
+  (`archive_output.retention_period`). If no retention period is set, or if an archive has no
+  timestamps, the archive remains in storage indefinitely.
+* The dataset's name can't be reused, so compressing logs into it fails.
+
+If you only want to delete some archives from the dataset, use
+[archive-manager.sh](#archive-managersh) instead. `archive-manager.sh` can't access the archives of
+a deleted dataset, so if you want to use it to remove the dataset's archives from storage, do so
+before deleting the dataset.
 
 :::{warning}
-When deleting a dataset, `dataset-manager.sh` removes all files under the dataset's storage
-directory (`key_prefix` in object storage). Therefore, any non-archive files in this storage
-directory will also be deleted. Users should avoid storing non-archive files in the archive storage
-directory.
+Deleting a dataset is permanent, including the `default` dataset, which `del --all` also deletes.
+After `default` is deleted, compressing logs without specifying `--dataset` fails.
 :::
 
 ### Examples
 
-1. List all datasets:
+1. List all datasets that aren't marked as deleted:
 
     ```bash
     sbin/admin-tools/dataset-manager.sh list
     ```
 
-2. Delete dataset by name:
+2. Delete datasets by name:
 
     ```bash
     sbin/admin-tools/dataset-manager.sh del <dataset_0> <dataset_1> ... <dataset_n>
@@ -147,9 +208,10 @@ directory.
 
     * Replace `<dataset_0>`, `<dataset_1>`, etc. with the names of the datasets to delete.
 
-### Limitations
+3. Delete all datasets, including `default`:
 
-* `dataset-manager.sh` is not supported for Kubernetes (Helm) deployments when using filesystem
-  storage (`archive_output.storage.type: "fs"`). The script relies on bind-mounting the archive
-  directory into a Docker container, which is not possible when archives are backed by
-  PersistentVolumeClaims inside the cluster.
+    ```bash
+    sbin/admin-tools/dataset-manager.sh del --all
+    ```
+
+[archive-retention]: ../guides-retention.md#archive-retention-period

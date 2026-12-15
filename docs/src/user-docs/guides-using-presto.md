@@ -8,6 +8,12 @@ Currently, only the [clp-json](quick-start/clp-json.md) flavor of CLP supports q
 Presto.
 :::
 
+:::{warning}
+The Presto images that this guide deploys can't query logs compressed with this version of CLP,
+since their CLP connector doesn't support the schema of this version's
+[metadata database][metadata-db].
+:::
+
 :::{note}
 This integration with Presto is under development and may change in the future. It is also being
 maintained in a [fork][yscope-presto] of the Presto project. At some point, these changes will have
@@ -324,6 +330,7 @@ These limitations will be addressed in a future release of the Presto integratio
 [Docker]: https://docs.docker.com/engine/install/
 [k8s-deployment]: guides-k8s-deployment.md
 [k8s-scheduling]: guides-k8s-deployment.md#component-scheduling
+[metadata-db]: ../dev-docs/design-metadata-db.md
 [postgresql]: https://zenodo.org/records/10516401
 [Presto]: https://prestodb.io/
 [y-scope/presto#8]: https://github.com/y-scope/presto/issues/8
