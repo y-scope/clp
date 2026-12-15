@@ -46,7 +46,8 @@ enum Command {
     /// List the datasets, writing each name to stdout on its own line.
     List,
 
-    /// Mark datasets as deleted. Their archives are kept, and their names can't be reused.
+    /// Mark datasets as deleted. Their names can't be reused, and the garbage collector still
+    /// deletes their expired archives.
     Del {
         /// The datasets to mark as deleted.
         #[arg(
