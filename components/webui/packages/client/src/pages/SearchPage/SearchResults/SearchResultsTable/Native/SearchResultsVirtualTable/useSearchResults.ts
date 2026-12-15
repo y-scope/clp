@@ -37,9 +37,6 @@ type RawSearchResult =
  */
 const useSearchResults = (searchJobId: string | null) => {
     return useQueryResults<SearchResult>(apiClient, searchJobId, {
-        // Sort by timestamp (desc) to match the previous MongoDB cursor ordering.
-        compareFn: (a, b) => b.timestamp - a.timestamp,
-        earlyHits: true,
         onDone: (jobId, results) => {
             useSearchStore.getState().completeNativeOutput(jobId, {type: "hits", results: results});
         },

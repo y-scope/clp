@@ -214,7 +214,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Streams the results of a previously submitted query as Server-Sent Events (SSE). */
+        /** @description Streams the results of a previously submitted query as Server-Sent Events (SSE). For results-cache queries with a limit and a timeline, final hits may arrive before the timeline finishes. Receiving hits does not imply that the job succeeded. Published hits remain available if the job fails or is cancelled. */
         get: operations["query_results"];
         put?: never;
         post?: never;
@@ -1163,12 +1163,6 @@ export interface operations {
                  *     Otherwise, the results are streamed without sorting.
                  */
                 sorted?: boolean;
-                /**
-                 * @description When `true`, a limited results-cache query with a timeline can return its published hits
-                 *     before the timeline finishes. Published hits remain readable if the job fails or is
-                 *     cancelled.
-                 */
-                early_hits?: boolean;
             };
             header?: never;
             path: {

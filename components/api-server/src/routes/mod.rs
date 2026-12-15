@@ -159,13 +159,6 @@ struct QueryResultsParams {
     /// Otherwise, the results are streamed without sorting.
     #[serde(default)]
     sorted: bool,
-
-    /// When `true`, a limited results-cache query with a timeline can return its published hits
-    /// before the timeline finishes. Published hits remain readable if the job fails or is
-    /// cancelled.
-    #[serde(default)]
-    #[param(default = false)]
-    early_hits: bool,
 }
 
 /// Generic errors for request handlers.
@@ -401,7 +394,9 @@ async fn stream_query(
     get,
     path = "/query_results/{query_job_id}",
     description = "Streams the results of a previously submitted query as Server-Sent Events \
-        (SSE).",
+        (SSE). For results-cache queries with a limit and a timeline, final hits may arrive \
+        before the timeline finishes. Receiving hits does not imply that the job succeeded. \
+        Published hits remain available if the job fails or is cancelled.",
     params(QueryResultsParams),
     responses(
         (
@@ -433,12 +428,7 @@ async fn query_results(
 ) -> Result<Sse<impl Stream<Item = Result<Event, HandlerError>>>, HandlerError> {
     tracing::info!("Fetching results for query job ID: {}", query_job_id);
     let results_stream = match client
-        .fetch_results(
-            query_job_id,
-            params.raw_docs,
-            params.sorted,
-            params.early_hits,
-        )
+        .fetch_results(query_job_id, params.raw_docs, params.sorted)
         .await
     {
         Ok(stream) => {

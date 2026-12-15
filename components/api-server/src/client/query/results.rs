@@ -21,8 +21,9 @@ use crate::client::Client;
 use crate::error::ClientError;
 
 impl Client {
-    /// Fetches the buffered results of a query job. When `early_hits` is enabled for a limited
-    /// results-cache query with aggregation, its published hits are available before job success.
+    /// Fetches buffered query results. For results-cache queries with a limit and a timeline, final
+    /// hits can be read before the timeline finishes. Published hits remain available if the job
+    /// fails or is cancelled.
     ///
     /// # Returns
     ///
@@ -51,7 +52,6 @@ impl Client {
         query_job_id: u64,
         raw_docs: bool,
         sorted: bool,
-        early_hits: bool,
     ) -> Result<
         SearchResultStream<
             impl Stream<Item = Result<String, ClientError>> + use<>,
@@ -68,30 +68,27 @@ impl Client {
         let output = self.get_job_config(query_job_id).await?.output;
         match output {
             QueryOutput::ResultsCache(ResultsCacheOutput {
-                max_num_results,
-                aggregation,
+                max_num_results, ..
             }) => {
-                let early_hits = early_hits && max_num_results.is_some() && aggregation.is_some();
-                let options = if early_hits {
-                    CollectionOptions::builder()
+                let database = self
+                    .mongodb_client
+                    .database(&self.config.results_cache.db_name);
+                let name = query_job_id.to_string();
+                let collection = if max_num_results.is_some() && output.has_timeline() {
+                    let options = CollectionOptions::builder()
                         .selection_criteria(SelectionCriteria::ReadPreference(
                             ReadPreference::Primary,
                         ))
                         .read_concern(ReadConcern::local())
-                        .build()
-                } else {
-                    CollectionOptions::default()
-                };
-                let collection = self
-                    .mongodb_client
-                    .database(&self.config.results_cache.db_name)
-                    .collection_with_options(&query_job_id.to_string(), options);
-                if early_hits {
+                        .build();
+                    let collection = database.collection_with_options(&name, options);
                     self.wait_for_published_hits(query_job_id, &collection)
                         .await?;
+                    collection
                 } else {
                     self.wait_for_query_success(query_job_id).await?;
-                }
+                    database.collection(&name)
+                };
                 Self::fetch_results_from_mongo(&collection, max_num_results, raw_docs, sorted)
                     .await
                     .map(|inner| SearchResultStream::Mongo { inner })
