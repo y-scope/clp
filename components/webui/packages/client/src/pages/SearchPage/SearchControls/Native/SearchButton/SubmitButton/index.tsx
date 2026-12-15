@@ -35,7 +35,6 @@ const SubmitButton = () => {
     const queryString = useSearchStore((state) => state.queryString);
     const selectedDatasets = useSearchStore((state) => state.selectedDatasets);
     const maxNumResults = useSearchStore((state) => state.maxNumResults);
-    const updateQueriedDatasets = useSearchStore((state) => state.updateQueriedDatasets);
     const [messageApi, contextHolder] = message.useMessage();
 
     /**
@@ -68,7 +67,6 @@ const SubmitButton = () => {
 
             return;
         }
-        updateQueriedDatasets(selectedDatasets);
 
         handleQuerySubmit({
             datasets: selectedDatasets,
@@ -96,7 +94,6 @@ const SubmitButton = () => {
         updateTimeRange,
         messageApi,
         selectedDatasets,
-        updateQueriedDatasets,
         maxNumResults,
     ]);
 

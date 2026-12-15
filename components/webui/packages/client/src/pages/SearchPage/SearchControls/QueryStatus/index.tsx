@@ -8,14 +8,14 @@ import {PRESTO_SQL_INTERFACE} from "../../SearchState/Presto/typings";
 import {SEARCH_UI_STATE} from "../../SearchState/typings";
 import OpenQueryDrawerButton from "./OpenQueryDrawerButton";
 import QueryDrawer from "./QueryDrawer";
-import QuerySpeed from "./QuerySpeed";
+import QueryDuration from "./QueryDuration";
 import Results from "./Results";
 
 
 const {Text} = Typography;
 
 /**
- * Displays the search job ID and the number of results found.
+ * Displays the search status, result count, and available query duration.
  *
  * @return
  */
@@ -89,7 +89,9 @@ const QueryStatus = () => {
                     <Results/>
                     {" "}
                     <Text type={"secondary"}>results</Text>
-                    {CLP_QUERY_ENGINES.PRESTO !== SETTINGS_QUERY_ENGINE && <QuerySpeed/>}
+                    {CLP_QUERY_ENGINES.PRESTO !== SETTINGS_QUERY_ENGINE && null !== searchJobId && (
+                        <QueryDuration jobId={searchJobId}/>
+                    )}
                 </>
             )}
             {searchUiState === SEARCH_UI_STATE.FAILED && (
