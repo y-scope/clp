@@ -1,0 +1,6 @@
+{"idx":0,"msg":"request done latency=1.5 status ok"}
+{"idx":1,"msg":"request done latency=1.00000000000000000001 status ok"}
+{"idx":2,"msg":"request done count=5 status ok"}
+{"idx":3,"msg":"request done count=99999999999999999999 status ok"}
+{"idx":4,"msg":"pair x=5 y=99999999999999999999"}
+{"idx":5,"msg":"pair x=99999999999999999999 y=5"}
