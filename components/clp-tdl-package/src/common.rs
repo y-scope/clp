@@ -1,12 +1,17 @@
 //! Process-global state shared by this package's tasks: the Tokio runtime, the Spider task executor
-//! config, and this cdylib's `tracing` subscriber.
+//! config, the CLP DB client, and this cdylib's `tracing` subscriber.
 
+use std::num::NonZeroU32;
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
 use anyhow::Context;
+use clp_db::ClpDbClient;
 use clp_rust_utils::clp_config::package::config::SpiderTaskExecutorConfig;
+use clp_rust_utils::clp_config::package::credentials;
+use secrecy::SecretString;
+use tokio::sync::OnceCell;
 
 /// Initializes the process-wide Tokio runtime the compression tasks use to drive async S3 I/O.
 ///
@@ -134,6 +139,61 @@ pub fn runtime() -> tokio::runtime::Handle {
         .clone()
 }
 
+/// # Returns
+///
+/// The process-wide [`ClpDbClient`], connecting it on first use, on success.
+///
+/// # Errors
+///
+/// ## Forwarded from calls
+///
+/// * [`db_credentials_from_env`]'s errors.
+/// * [`ClpDbClient::connect`]'s errors.
+/// * [`OnceCell::get_or_try_init`]'s errors, which are the errors above on first use.
+pub async fn clp_db_client() -> anyhow::Result<&'static ClpDbClient> {
+    // A Spider task executor runs one task at a time.
+    const MAX_NUM_DB_CONNECTIONS: NonZeroU32 = NonZeroU32::new(1).expect("1 is nonzero");
+
+    CLP_DB_CLIENT
+        .get_or_try_init(|| async {
+            let credentials = db_credentials_from_env()?;
+            ClpDbClient::connect(
+                &spider_task_executor_config().database,
+                &credentials,
+                MAX_NUM_DB_CONNECTIONS,
+            )
+            .await
+            .context("failed to connect to the CLP database")
+        })
+        .await
+}
+
+/// Reads the CLP DB credentials from `CLP_DB_USER` and `CLP_DB_PASS` environment variables.
+///
+/// # Returns
+///
+/// The CLP DB credentials on success.
+///
+/// # Errors
+///
+/// ## Forwarded from calls
+///
+/// * [`std::env::var`]'s errors, if either variable is unset or not valid Unicode.
+pub fn db_credentials_from_env() -> anyhow::Result<credentials::Database> {
+    const CLP_DB_USER_ENV_VAR: &str = "CLP_DB_USER";
+    const CLP_DB_PASS_ENV_VAR: &str = "CLP_DB_PASS";
+    let user = std::env::var(CLP_DB_USER_ENV_VAR).with_context(|| {
+        format!("failed to read the `{CLP_DB_USER_ENV_VAR}` environment variable")
+    })?;
+    let password = std::env::var(CLP_DB_PASS_ENV_VAR).with_context(|| {
+        format!("failed to read the `{CLP_DB_PASS_ENV_VAR}` environment variable")
+    })?;
+    Ok(credentials::Database {
+        user,
+        password: SecretString::from(password),
+    })
+}
+
 /// The env var holding the path to the Spider task executor config YAML.
 const CLP_CONFIG_PATH_ENV_VAR: &str = "CLP_CONFIG_PATH";
 
@@ -148,6 +208,9 @@ static TOKIO_RUNTIME: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
 
 /// Process-wide cache of the Spider task executor config, initialized by [`init_config`].
 static SPIDER_TASK_EXECUTOR_CONFIG: OnceLock<SpiderTaskExecutorConfig> = OnceLock::new();
+
+/// Process-wide CLP DB client, connected by [`clp_db_client`] on first use.
+static CLP_DB_CLIENT: OnceCell<ClpDbClient> = OnceCell::const_new();
 
 /// Loads the [`SpiderTaskExecutorConfig`] from the YAML file at the path named by
 /// [`CLP_CONFIG_PATH_ENV_VAR`].

@@ -6,6 +6,8 @@ use axum::Json;
 use axum::extract::Path;
 use axum::extract::Query;
 use axum::extract::State;
+use clp_db::SpaceSavings;
+use clp_rust_utils::archive::ArchiveTimestampRange;
 use clp_rust_utils::dataset::DatasetName;
 use clp_rust_utils::job_config::QueryJobId;
 use serde::Deserialize;
@@ -19,9 +21,6 @@ use crate::routes::AppState;
 use crate::routes::HandlerError;
 use crate::routes::webui::log_unexpected_error;
 use crate::webui_client::CompressionMetadata;
-use crate::webui_client::IngestionDetails;
-use crate::webui_client::SpaceSavings;
-use crate::webui_client::TimeRange;
 use crate::webui_client::WebuiClient;
 
 /// Factory function.
@@ -34,7 +33,7 @@ pub(super) fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(datasets))
         .routes(routes!(time_range))
         .routes(routes!(space_savings))
-        .routes(routes!(ingestion_details))
+        .routes(routes!(ingested_time_range))
         .routes(routes!(query_duration))
         .routes(routes!(timestamp_column_names))
         .routes(routes!(compression_metadata))
@@ -45,8 +44,7 @@ pub(super) fn router() -> OpenApiRouter<AppState> {
 #[into_params(parameter_in = Query)]
 #[serde(deny_unknown_fields)]
 struct TimeRangeParams {
-    /// Comma-separated list of dataset names. For the CLP storage engine, the names are validated
-    /// but otherwise ignored.
+    /// Comma-separated list of dataset names.
     #[serde(default, deserialize_with = "deserialize_datasets")]
     #[param(value_type = Option<String>)]
     datasets: Vec<DatasetName>,
@@ -80,8 +78,7 @@ struct TimestampColumnNamesPath {
 #[utoipa::path(
     get,
     path = "/metadata/datasets",
-    description = "Gets the names of all datasets. Returns an empty list for the CLP storage \
-        engine, which has no datasets.",
+    description = "Gets the names of all live datasets.",
     responses(
         (status = OK, body = Vec<String>),
         (status = INTERNAL_SERVER_ERROR)
@@ -100,27 +97,24 @@ async fn datasets(
 #[utoipa::path(
     get,
     path = "/metadata/time_range",
-    description = "Gets the earliest and latest log entry timestamps across the given datasets. \
-        For the CLP storage engine, the dataset names are validated but otherwise ignored. Returns \
-        `null` when the datasets have no archives, including when no datasets are given for CLP-S. \
-        Returns 404 when any of the datasets doesn't exist for CLP-S.",
+    description = "Gets the earliest and latest log entry timestamps across the given datasets.",
     params(TimeRangeParams),
     responses(
         (
             status = OK,
-            body = Option<TimeRange>,
+            body = Option<ArchiveTimestampRange>,
             description = "The time range, or `null` when the datasets have no archives, including \
-                when no datasets are given for CLP-S."
+                when no datasets are given."
         ),
         (status = BAD_REQUEST, description = "Invalid dataset name, or unknown query parameter"),
-        (status = NOT_FOUND, description = "Dataset not found (CLP-S only)"),
+        (status = NOT_FOUND, description = "Dataset not found or marked as deleted"),
         (status = INTERNAL_SERVER_ERROR)
     )
 )]
 async fn time_range(
     State(client): State<WebuiClient>,
     Query(params): Query<TimeRangeParams>,
-) -> Result<Json<Option<TimeRange>>, HandlerError> {
+) -> Result<Json<Option<ArchiveTimestampRange>>, HandlerError> {
     let time_range = client
         .get_time_range(&params.datasets)
         .await
@@ -132,7 +126,7 @@ async fn time_range(
     get,
     path = "/metadata/space_savings",
     description = "Gets aggregated space-savings statistics (total uncompressed and compressed \
-        sizes) across all datasets.",
+        sizes) across all live datasets.",
     responses(
         (status = OK, body = SpaceSavings),
         (status = INTERNAL_SERVER_ERROR)
@@ -150,22 +144,25 @@ async fn space_savings(
 
 #[utoipa::path(
     get,
-    path = "/metadata/ingestion_details",
-    description = "Gets ingestion details (timestamp range, file count, message count) across all \
-        datasets. Returns `null` when no data has been ingested yet.",
+    path = "/metadata/ingested_time_range",
+    description = "Gets the earliest and latest log entry timestamps across all live datasets.",
     responses(
-        (status = OK, body = Option<IngestionDetails>),
+        (
+            status = OK,
+            body = Option<ArchiveTimestampRange>,
+            description = "The time range, or `null` when no data has been ingested yet."
+        ),
         (status = INTERNAL_SERVER_ERROR)
     )
 )]
-async fn ingestion_details(
+async fn ingested_time_range(
     State(client): State<WebuiClient>,
-) -> Result<Json<Option<IngestionDetails>>, HandlerError> {
-    let ingestion_details = client
-        .get_ingestion_details()
+) -> Result<Json<Option<ArchiveTimestampRange>>, HandlerError> {
+    let ingested_time_range = client
+        .get_ingested_time_range()
         .await
-        .inspect_err(|err| log_unexpected_error("ingestion_details", err))?;
-    Ok(Json(ingestion_details))
+        .inspect_err(|err| log_unexpected_error("ingested_time_range", err))?;
+    Ok(Json(ingested_time_range))
 }
 
 #[utoipa::path(
@@ -201,12 +198,12 @@ async fn query_duration(
 #[utoipa::path(
     get,
     path = "/metadata/column_metadata/{dataset_name}/timestamp",
-    description = "Gets the timestamp column names for a given dataset (CLP-S only).",
+    description = "Gets the timestamp column names for a given dataset.",
     params(TimestampColumnNamesPath),
     responses(
         (status = OK, body = Vec<String>),
         (status = BAD_REQUEST, description = "Invalid dataset name"),
-        (status = NOT_FOUND, description = "Dataset not found"),
+        (status = NOT_FOUND, description = "Dataset not found or marked as deleted"),
         (status = INTERNAL_SERVER_ERROR)
     )
 )]

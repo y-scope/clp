@@ -1,3 +1,4 @@
+import logging
 import os
 import pathlib
 import shutil
@@ -11,6 +12,11 @@ from clp_py_utils.clp_config import (
     StorageType,
 )
 from clp_py_utils.s3_utils import s3_delete_objects
+
+from job_orchestration.garbage_collector.constants import ARCHIVE_GARBAGE_COLLECTOR_NAME
+
+# Not from `get_logger`, which would add a second console handler to the collector's logger.
+logger = logging.getLogger(ARCHIVE_GARBAGE_COLLECTOR_NAME)
 
 
 def validate_storage_type(output_config: ArchiveOutput, storage_engine: str) -> None:
@@ -28,6 +34,21 @@ def get_oid_with_expiry_time(expiry_epoch_secs: int) -> ObjectId:
     return ObjectId.from_datetime(datetime.fromtimestamp(expiry_epoch_secs, tz=timezone.utc))
 
 
+def validate_storage_path(output_config: ArchiveOutput, storage_path: str) -> None:
+    """
+    Validates that a storage path can be passed to `execute_deletion_by_storage_paths`.
+
+    :param output_config:
+    :param storage_path:
+    :raises ValueError: If the storage type is FS and `storage_path` isn't absolute.
+    """
+    if (
+        StorageType.FS == output_config.storage.type
+        and not pathlib.Path(storage_path).is_absolute()
+    ):
+        raise ValueError(f"Archive storage path `{storage_path}` isn't absolute.")
+
+
 def execute_fs_deletion(fs_storage_config: FsStorage, candidate: str) -> None:
     """
     Deletes a candidate (either a directory or a file) from the filesystem storage. The full path
@@ -37,14 +58,7 @@ def execute_fs_deletion(fs_storage_config: FsStorage, candidate: str) -> None:
     :param fs_storage_config:
     :param candidate: Relative path of the file or directory to delete.
     """
-    path_to_delete = fs_storage_config.directory / candidate
-    if not path_to_delete.exists():
-        return
-
-    if path_to_delete.is_dir():
-        shutil.rmtree(path_to_delete)
-    else:
-        os.remove(path_to_delete)
+    _delete_fs_path(fs_storage_config.directory / candidate)
 
 
 def execute_deletion(output_config: ArchiveOutput, deletion_candidates: set[str]) -> None:
@@ -60,6 +74,34 @@ def execute_deletion(output_config: ArchiveOutput, deletion_candidates: set[str]
         raise ValueError(f"Unsupported Storage type: {storage_type}")
 
 
+def execute_deletion_by_storage_paths(
+    output_config: ArchiveOutput, storage_paths: set[str]
+) -> None:
+    """
+    Deletes archives by their full storage paths. Unlike `execute_deletion`'s candidates, the paths
+    aren't relative to the configured directory or key prefix.
+
+    :param output_config:
+    :param storage_paths: Absolute paths for FS, or full object keys in the configured bucket for
+        S3.
+    :raises ValueError: If the storage type is unsupported.
+    :raises: Propagates `s3_delete_objects`'s exceptions.
+    :raises: Propagates `_delete_fs_path`'s exceptions.
+    """
+    storage_config = output_config.storage
+    storage_type = storage_config.type
+
+    if StorageType.S3 == storage_type:
+        # `s3_delete_objects` prepends `key_prefix`, which `storage_paths` already include.
+        s3_config = storage_config.s3_config.model_copy(update={"key_prefix": ""})
+        s3_delete_objects(s3_config, storage_paths)
+    elif StorageType.FS == storage_type:
+        for storage_path in storage_paths:
+            _delete_fs_path(pathlib.Path(storage_path))
+    else:
+        raise ValueError(f"Unsupported Storage type: {storage_type}")
+
+
 class DeletionCandidatesBuffer:
     """
     Represents an in-memory buffer for deletion candidates with fault-tolerance support.
@@ -67,7 +109,7 @@ class DeletionCandidatesBuffer:
     This class supports recovering from a previous failure by reading previously persisted
     candidates from a recovery file. The user is expected to explicitly call
     `persist_new_candidates` to persist any new candidates on to the disk for fault-tolerance
-    purposes.
+    purposes, before committing the deletion of their metadata.
 
     :param recovery_file_path: Path to the file used for recovering and persisting candidates.
     :raises ValueError: If the recovery path exists but is not a file.
@@ -83,6 +125,8 @@ class DeletionCandidatesBuffer:
 
         if not self._recovery_file_path.is_file():
             raise ValueError(f"{self._recovery_file_path} does not resolve to a file")
+
+        self._discard_incomplete_last_line()
 
         with open(self._recovery_file_path, "r") as f:
             for line in f:
@@ -120,3 +164,36 @@ class DeletionCandidatesBuffer:
         self._candidates.clear()
         if self._recovery_file_path.exists():
             os.unlink(self._recovery_file_path)
+
+    def _discard_incomplete_last_line(self) -> None:
+        """
+        Truncates the recovery file to the end of its last complete line.
+
+        A last line without a newline is a write that didn't complete, so it may name a parent
+        directory of its candidate. The candidate's metadata wasn't deleted, since that is only
+        committed after the write.
+        """
+        content = self._recovery_file_path.read_bytes()
+        complete_lines_size = content.rfind(b"\n") + 1
+        if len(content) == complete_lines_size:
+            return
+
+        logger.warning(f"Discarding the incomplete last line of `{self._recovery_file_path}`.")
+        os.truncate(self._recovery_file_path, complete_lines_size)
+
+
+def _delete_fs_path(path: pathlib.Path) -> None:
+    """
+    Deletes a directory or a file. The function performs no action if `path` does not exist.
+
+    :param path:
+    :raises: Propagates `shutil.rmtree`'s exceptions.
+    :raises: Propagates `os.remove`'s exceptions.
+    """
+    if not path.exists():
+        return
+
+    if path.is_dir():
+        shutil.rmtree(path)
+    else:
+        os.remove(path)

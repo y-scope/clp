@@ -4,7 +4,7 @@ use non_empty_string::NonEmptyString;
 use serde::Deserialize;
 use serde::Serialize;
 
-use crate::archive::ArchiveUuid;
+use crate::archive::NewArchive;
 use crate::clp_config::AwsAuthentication;
 use crate::dataset::DatasetName;
 use crate::logs_input::LogsInputPath;
@@ -38,17 +38,5 @@ pub struct FsInputSource {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CompressionTaskOutput {
     pub dataset: DatasetName,
-    pub archives: Vec<ArchiveMetadata>,
-}
-
-/// Metadata of an archive produced by `clp-s`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ArchiveMetadata {
-    // `clp-s --print-archive-stats` names the archive's UUID `id`.
-    #[serde(rename = "id")]
-    pub uuid: ArchiveUuid,
-    pub begin_timestamp: i64,
-    pub end_timestamp: i64,
-    pub size: i64,
-    pub uncompressed_size: i64,
+    pub archives: Vec<NewArchive>,
 }

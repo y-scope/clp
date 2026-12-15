@@ -6,6 +6,7 @@
 
 #include "../../clp/GlobalMetadataDBConfig.hpp"
 #include "../InputConfig.hpp"
+#include "MySQLIndexStorage.hpp"
 
 namespace clp_s::indexer {
 /**
@@ -28,7 +29,7 @@ public:
 
     std::string const& get_program_name() const { return m_program_name; }
 
-    std::string const& get_dataset_name() const { return m_dataset_name; }
+    [[nodiscard]] auto get_dataset_id() const -> DatasetId { return m_dataset_id; }
 
     Path const& get_archive_path() const { return m_archive_path; }
 
@@ -36,19 +37,16 @@ public:
         return m_metadata_db_config;
     }
 
-    bool should_create_table() const { return m_should_create_table; }
-
 private:
     // Methods
     void print_basic_usage() const;
 
     // Variables
     std::string m_program_name;
-    std::string m_dataset_name;
+    DatasetId m_dataset_id{};
     Path m_archive_path;
 
     std::optional<clp::GlobalMetadataDBConfig> m_metadata_db_config;
-    bool m_should_create_table{false};
 };
 }  // namespace clp_s::indexer
 

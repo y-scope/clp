@@ -1,10 +1,13 @@
 //! Read-only metadata about the CLP package's datasets, archives, and jobs.
 
-use std::collections::HashSet;
-
 use chrono::DateTime;
 use chrono::Utc;
-use clp_rust_utils::clp_config::package::config::StorageEngine;
+use clp_db::ColumnType;
+use clp_db::DatasetLookup;
+use clp_db::MetadataStatistics;
+use clp_db::SpaceSavings;
+use clp_rust_utils::archive::ArchiveTimestampRange;
+use clp_rust_utils::dataset::DatasetId;
 use clp_rust_utils::dataset::DatasetName;
 use clp_rust_utils::job_config::COMPRESSION_JOBS_TABLE_NAME;
 use clp_rust_utils::job_config::CompressionJobId;
@@ -17,37 +20,6 @@ use utoipa::ToSchema;
 
 use crate::error::ClientError;
 use crate::webui_client::WebuiClient;
-
-/// Earliest and latest log entry timestamps across the selected datasets.
-#[derive(Debug, PartialEq, Eq, Serialize, ToSchema)]
-pub struct TimeRange {
-    /// Earliest log entry timestamp (epoch milliseconds).
-    pub begin_timestamp: i64,
-    /// Latest log entry timestamp (epoch milliseconds).
-    pub end_timestamp: i64,
-}
-
-/// Aggregated space-savings statistics.
-#[derive(Debug, Serialize, sqlx::FromRow, ToSchema)]
-pub struct SpaceSavings {
-    /// Total uncompressed size of all archives, in bytes.
-    pub total_uncompressed_size: i64,
-    /// Total compressed size of all archives, in bytes.
-    pub total_compressed_size: i64,
-}
-
-/// Ingestion details statistics.
-#[derive(Debug, PartialEq, Eq, Serialize, ToSchema)]
-pub struct IngestionDetails {
-    /// Earliest log entry timestamp (epoch milliseconds).
-    pub begin_timestamp: i64,
-    /// Latest log entry timestamp (epoch milliseconds).
-    pub end_timestamp: i64,
-    /// Number of distinct ingested files.
-    pub num_files: i64,
-    /// Total number of ingested messages.
-    pub num_messages: i64,
-}
 
 /// The metadata of a compression job, with the display fields of its config.
 #[derive(Debug, Serialize, ToSchema)]
@@ -167,199 +139,103 @@ pub struct CompressionMetadataDisplayOutput {
 }
 
 impl WebuiClient {
-    /// Fetches all dataset names from the datasets table.
-    ///
-    /// The CLP storage engine has no datasets table, so no dataset names are returned for it.
+    /// Fetches the names of all live datasets.
     ///
     /// # Returns
     ///
-    /// The dataset names, ordered by name, on success, or an empty list for the CLP storage engine.
+    /// The dataset names, ordered by name, on success.
     ///
     /// # Errors
     ///
     /// ## Forwarded from calls
     ///
-    /// * [`sqlx::query::QueryScalar::fetch_all`]'s errors.
+    /// * [`clp_db::ClpDbClient::acquire`]'s errors.
+    /// * [`DatasetLookup::get_datasets`]'s errors.
     pub async fn get_dataset_names(&self) -> Result<Vec<DatasetName>, ClientError> {
-        if self.config.package.storage_engine == StorageEngine::Clp {
-            return Ok(Vec::new());
-        }
-        let table = self.config.database.datasets_table_name();
-        let names = sqlx::query_scalar(&format!("SELECT name FROM `{table}` ORDER BY name"))
-            .fetch_all(&self.sql_pool)
-            .await?;
-        Ok(names)
+        let mut connection = self.clp_db.acquire().await?;
+        Ok(connection
+            .get_datasets()
+            .await?
+            .into_iter()
+            .map(|dataset| dataset.name)
+            .collect())
     }
 
     /// Fetches the earliest and latest log entry timestamps across the given datasets.
     ///
-    /// For the CLP storage engine, `datasets` is ignored and the single archives table is queried.
-    /// For CLP-S, the union of the per-dataset archives tables is queried.
-    ///
     /// # Returns
     ///
     /// The earliest and latest log entry timestamps on success, or `None` when the datasets have no
-    /// archives (including, for CLP-S, when `datasets` is empty).
+    /// archives, including when `datasets` is empty.
     ///
     /// # Errors
     ///
     /// ## Forwarded from calls
     ///
-    /// * [`sqlx::query::QueryAs::fetch_one`]'s errors, as [`ClientError`], which they become as
-    ///   follows:
-    ///   * [`ClientError::DatasetNotFound`] if, for CLP-S, any of `datasets` doesn't exist. The
-    ///     first missing dataset in `datasets` is reported.
-    ///   * [`ClientError::Sql`] with [`sqlx::query::QueryScalar::fetch_all`]'s error if looking up
-    ///     the missing dataset fails.
-    ///   * [`ClientError::Sql`] with the error itself on any other failure.
+    /// * [`clp_db::ClpDbClient::begin`]'s errors.
+    /// * [`resolve_dataset_ids`]'s errors.
+    /// * [`MetadataStatistics::get_timestamp_bounds`]'s errors.
+    /// * [`clp_db::ClpDbTransaction::commit`]'s errors.
     pub async fn get_time_range(
         &self,
         datasets: &[DatasetName],
-    ) -> Result<Option<TimeRange>, ClientError> {
-        let database = &self.config.database;
-        let sql = match self.config.package.storage_engine {
-            StorageEngine::Clp => format!(
-                "SELECT MIN(begin_timestamp) AS begin_timestamp, MAX(end_timestamp) AS \
-                 end_timestamp FROM `{}`",
-                database.unscoped_archives_table_name()
-            ),
-            StorageEngine::ClpS => {
-                if datasets.is_empty() {
-                    return Ok(None);
-                }
-                let union = Self::union_all(datasets.iter().map(|dataset| {
-                    format!(
-                        "SELECT MIN(begin_timestamp) AS begin_timestamp, MAX(end_timestamp) AS \
-                         end_timestamp FROM `{}`",
-                        database.archives_table_name(dataset)
-                    )
-                }));
-                format!(
-                    "SELECT MIN(begin_timestamp) AS begin_timestamp, MAX(end_timestamp) AS \
-                     end_timestamp FROM ({union}) AS combined"
-                )
-            }
-        };
-        let row = match sqlx::query_as::<_, TimeRangeRowProjection>(&sql)
-            .fetch_one(&self.sql_pool)
-            .await
-        {
-            Ok(row) => row,
-            Err(err) => return Err(self.resolve_dataset_query_error(datasets, err).await),
-        };
-        Ok(row.into())
+    ) -> Result<Option<ArchiveTimestampRange>, ClientError> {
+        if datasets.is_empty() {
+            return Ok(None);
+        }
+        let mut transaction = self.clp_db.begin().await?;
+        let dataset_ids = resolve_dataset_ids(&mut transaction, datasets).await?;
+        let time_range = transaction.get_timestamp_bounds(&dataset_ids).await?;
+        transaction.commit().await?;
+        Ok(time_range)
     }
 
-    /// Fetches aggregated space-savings statistics across all datasets.
+    /// Fetches the space savings across all live datasets.
     ///
     /// # Returns
     ///
-    /// The total uncompressed and compressed sizes on success; both are `0` when no data has been
+    /// The uncompressed and compressed sizes summed over the archives of all live datasets on
+    /// success; both are `0` when no data has been ingested yet.
+    ///
+    /// # Errors
+    ///
+    /// ## Forwarded from calls
+    ///
+    /// * [`clp_db::ClpDbClient::acquire`]'s errors.
+    /// * [`MetadataStatistics::get_space_savings`]'s errors.
+    pub async fn get_space_savings(&self) -> Result<SpaceSavings, ClientError> {
+        let mut connection = self.clp_db.acquire().await?;
+        Ok(connection.get_space_savings().await?)
+    }
+
+    /// Fetches the earliest and latest log entry timestamps across all live datasets.
+    ///
+    /// # Returns
+    ///
+    /// The earliest and latest log entry timestamps on success, or `None` when no data has been
     /// ingested yet.
     ///
     /// # Errors
     ///
     /// ## Forwarded from calls
     ///
-    /// * [`Self::get_dataset_names`]'s errors.
-    /// * [`sqlx::query::QueryAs::fetch_one`]'s errors, including when the tables of a dataset
-    ///   that's being deleted no longer exist.
-    pub async fn get_space_savings(&self) -> Result<SpaceSavings, ClientError> {
-        let database = &self.config.database;
-        let sql = match self.config.package.storage_engine {
-            StorageEngine::Clp => format!(
-                "SELECT CAST(COALESCE(SUM(uncompressed_size), 0) AS SIGNED) AS \
-                 total_uncompressed_size, CAST(COALESCE(SUM(size), 0) AS SIGNED) AS \
-                 total_compressed_size FROM `{}`",
-                database.unscoped_archives_table_name()
-            ),
-            StorageEngine::ClpS => {
-                let datasets = self.get_dataset_names().await?;
-                if datasets.is_empty() {
-                    return Ok(SpaceSavings {
-                        total_uncompressed_size: 0,
-                        total_compressed_size: 0,
-                    });
-                }
-                let union = Self::union_all(datasets.iter().map(|dataset| {
-                    format!(
-                        "SELECT SUM(uncompressed_size) AS uncompressed_size, SUM(size) AS size \
-                         FROM `{}`",
-                        database.archives_table_name(dataset)
-                    )
-                }));
-                format!(
-                    "SELECT CAST(COALESCE(SUM(uncompressed_size), 0) AS SIGNED) AS \
-                     total_uncompressed_size, CAST(COALESCE(SUM(size), 0) AS SIGNED) AS \
-                     total_compressed_size FROM ({union}) AS archives_combined"
-                )
-            }
-        };
-        let space_savings = sqlx::query_as::<_, SpaceSavings>(&sql)
-            .fetch_one(&self.sql_pool)
-            .await?;
-        Ok(space_savings)
-    }
-
-    /// Fetches ingestion details (timestamp range, file count, message count) across all datasets.
-    ///
-    /// # Returns
-    ///
-    /// The ingestion details on success, or `None` when no data has been ingested yet.
-    ///
-    /// # Errors
-    ///
-    /// ## Forwarded from calls
-    ///
-    /// * [`Self::get_dataset_names`]'s errors.
-    /// * [`sqlx::query::QueryAs::fetch_one`]'s errors, including when the tables of a dataset
-    ///   that's being deleted no longer exist.
-    pub async fn get_ingestion_details(&self) -> Result<Option<IngestionDetails>, ClientError> {
-        let database = &self.config.database;
-        let sql = match self.config.package.storage_engine {
-            StorageEngine::Clp => {
-                let archives = database.unscoped_archives_table_name();
-                let files = database.unscoped_files_table_name();
-                format!(
-                    "SELECT a.begin_timestamp, a.end_timestamp, f.num_files, f.num_messages FROM \
-                     (SELECT MIN(begin_timestamp) AS begin_timestamp, MAX(end_timestamp) AS \
-                     end_timestamp FROM `{archives}`) AS a, (SELECT COUNT(DISTINCT orig_file_id) \
-                     AS num_files, CAST(COALESCE(SUM(num_messages), 0) AS SIGNED) AS num_messages \
-                     FROM `{files}`) AS f"
-                )
-            }
-            StorageEngine::ClpS => {
-                let datasets = self.get_dataset_names().await?;
-                if datasets.is_empty() {
-                    return Ok(None);
-                }
-                let archives_union = Self::union_all(datasets.iter().map(|dataset| {
-                    format!(
-                        "SELECT MIN(begin_timestamp) AS begin_timestamp, MAX(end_timestamp) AS \
-                         end_timestamp FROM `{}`",
-                        database.archives_table_name(dataset)
-                    )
-                }));
-                let files_union = Self::union_all(datasets.iter().map(|dataset| {
-                    format!(
-                        "SELECT COUNT(DISTINCT orig_file_id) AS num_files, \
-                         CAST(COALESCE(SUM(num_messages), 0) AS SIGNED) AS num_messages FROM `{}`",
-                        database.files_table_name(dataset)
-                    )
-                }));
-                format!(
-                    "SELECT a.begin_timestamp, a.end_timestamp, f.num_files, f.num_messages FROM \
-                     (SELECT MIN(begin_timestamp) AS begin_timestamp, MAX(end_timestamp) AS \
-                     end_timestamp FROM ({archives_union}) AS archives_combined) AS a, (SELECT \
-                     CAST(SUM(num_files) AS SIGNED) AS num_files, CAST(SUM(num_messages) AS \
-                     SIGNED) AS num_messages FROM ({files_union}) AS files_combined) AS f"
-                )
-            }
-        };
-        let row = sqlx::query_as::<_, IngestionDetailsRowProjection>(&sql)
-            .fetch_one(&self.sql_pool)
-            .await?;
-        Ok(row.into())
+    /// * [`clp_db::ClpDbClient::begin`]'s errors.
+    /// * [`DatasetLookup::get_datasets`]'s errors.
+    /// * [`MetadataStatistics::get_timestamp_bounds`]'s errors.
+    /// * [`clp_db::ClpDbTransaction::commit`]'s errors.
+    pub async fn get_ingested_time_range(
+        &self,
+    ) -> Result<Option<ArchiveTimestampRange>, ClientError> {
+        let mut transaction = self.clp_db.begin().await?;
+        let dataset_ids: Vec<DatasetId> = transaction
+            .get_datasets()
+            .await?
+            .into_iter()
+            .map(|dataset| dataset.id)
+            .collect();
+        let time_range = transaction.get_timestamp_bounds(&dataset_ids).await?;
+        transaction.commit().await?;
+        Ok(time_range)
     }
 
     /// # Returns
@@ -384,7 +260,7 @@ impl WebuiClient {
             .flatten())
     }
 
-    /// Fetches the timestamp column names for a given dataset (CLP-S only).
+    /// Fetches the timestamp column names of a given live dataset.
     ///
     /// # Returns
     ///
@@ -392,35 +268,32 @@ impl WebuiClient {
     ///
     /// # Errors
     ///
+    /// ## Returned directly
+    ///
+    /// * [`ClientError::ClpDb`] if no live dataset is named `dataset`.
+    ///
     /// ## Forwarded from calls
     ///
-    /// * [`sqlx::query::QueryScalar::fetch_all`]'s errors, which become:
-    ///   * [`ClientError::DatasetNotFound`] if the dataset's column metadata table doesn't exist.
-    ///   * [`ClientError::Sql`] on any other failure.
+    /// * [`clp_db::ClpDbClient::begin`]'s errors.
+    /// * [`DatasetLookup::get_dataset_by_name`]'s errors.
+    /// * [`MetadataStatistics::get_column_names_by_types`]'s errors.
+    /// * [`clp_db::ClpDbTransaction::commit`]'s errors.
     pub async fn get_timestamp_column_names(
         &self,
         dataset: &DatasetName,
     ) -> Result<Vec<String>, ClientError> {
-        // Must be kept in sync with `NodeType::Timestamp` and `NodeType::DeprecatedDateString` in
-        // `components/core/src/clp_s/SchemaTree.hpp`.
-        const TIMESTAMP_NODE_TYPE: i8 = 14;
-        const DEPRECATED_DATE_STRING_NODE_TYPE: i8 = 8;
-
-        let table_name = self.config.database.column_metadata_table_name(dataset);
-        let names: Vec<String> = sqlx::query_scalar(&format!(
-            "SELECT DISTINCT name FROM `{table_name}` WHERE type IN (?, ?) ORDER BY name"
-        ))
-        .bind(TIMESTAMP_NODE_TYPE)
-        .bind(DEPRECATED_DATE_STRING_NODE_TYPE)
-        .fetch_all(&self.sql_pool)
-        .await
-        .map_err(|err| {
-            if Self::is_table_not_found(&err) {
-                return ClientError::DatasetNotFound(dataset.clone());
-            }
-            err.into()
-        })?;
-        Ok(names)
+        let mut transaction = self.clp_db.begin().await?;
+        let Some(stored_dataset) = transaction.get_dataset_by_name(dataset).await? else {
+            return Err(ClientError::ClpDb(clp_db::Error::DatasetNotFound));
+        };
+        let column_names = transaction
+            .get_column_names_by_types(
+                stored_dataset.id,
+                &[ColumnType::Timestamp, ColumnType::DeprecatedDateString],
+            )
+            .await?;
+        transaction.commit().await?;
+        Ok(column_names)
     }
 
     /// Fetches the metadata of the most recent compression jobs, with the display fields of each
@@ -460,115 +333,6 @@ impl WebuiClient {
         })
         .await?
     }
-
-    /// Converts the failure of a query over the given datasets' tables into a [`ClientError`].
-    ///
-    /// # Returns
-    ///
-    /// * [`ClientError::DatasetNotFound`] for the first of `datasets` that isn't in the datasets
-    ///   table, if `error` is a "table doesn't exist" error and the storage engine is CLP-S.
-    /// * The lookup's error, if looking up `datasets` in the datasets table fails.
-    /// * `error` otherwise, including when every one of `datasets` is in the datasets table.
-    async fn resolve_dataset_query_error(
-        &self,
-        datasets: &[DatasetName],
-        error: sqlx::Error,
-    ) -> ClientError {
-        if self.config.package.storage_engine != StorageEngine::ClpS
-            || datasets.is_empty()
-            || !Self::is_table_not_found(&error)
-        {
-            return error.into();
-        }
-        let table = self.config.database.datasets_table_name();
-        let placeholders = vec!["?"; datasets.len()].join(", ");
-        let sql = format!("SELECT name FROM `{table}` WHERE name IN ({placeholders})");
-        let mut query = sqlx::query_scalar::<_, DatasetName>(&sql);
-        for dataset in datasets {
-            query = query.bind(dataset);
-        }
-        let existing: HashSet<DatasetName> = match query.fetch_all(&self.sql_pool).await {
-            Ok(names) => names.into_iter().collect(),
-            Err(lookup_error) => return lookup_error.into(),
-        };
-        datasets
-            .iter()
-            .find(|dataset| !existing.contains(*dataset))
-            .map_or_else(
-                || error.into(),
-                |dataset| ClientError::DatasetNotFound(dataset.clone()),
-            )
-    }
-
-    /// Combines `SELECT` statements with `UNION ALL`.
-    ///
-    /// # Returns
-    ///
-    /// The combined statement.
-    fn union_all(selects: impl Iterator<Item = String>) -> String {
-        selects.collect::<Vec<_>>().join("\nUNION ALL\n")
-    }
-
-    /// # Returns
-    ///
-    /// Whether `error` is a `MySQL` "table doesn't exist" error.
-    fn is_table_not_found(error: &sqlx::Error) -> bool {
-        // MySQL error number for "Table doesn't exist".
-        const MYSQL_TABLE_NOT_FOUND: u16 = 1146;
-
-        if let sqlx::Error::Database(db_err) = error
-            && let Some(mysql_err) = db_err.try_downcast_ref::<sqlx::mysql::MySqlDatabaseError>()
-        {
-            return mysql_err.number() == MYSQL_TABLE_NOT_FOUND;
-        }
-        false
-    }
-}
-
-/// A projection of the earliest and latest log entry timestamps aggregated over archives. Both are
-/// `NULL` when there are no archives to aggregate.
-#[derive(Debug, sqlx::FromRow)]
-struct TimeRangeRowProjection {
-    begin_timestamp: Option<i64>,
-    end_timestamp: Option<i64>,
-}
-
-impl From<TimeRangeRowProjection> for Option<TimeRange> {
-    fn from(row: TimeRangeRowProjection) -> Self {
-        let (Some(begin_timestamp), Some(end_timestamp)) = (row.begin_timestamp, row.end_timestamp)
-        else {
-            return None;
-        };
-        Some(TimeRange {
-            begin_timestamp,
-            end_timestamp,
-        })
-    }
-}
-
-/// A projection of the ingestion details aggregated over archives and files. The timestamps are
-/// `NULL` when there are no archives to aggregate.
-#[derive(Debug, sqlx::FromRow)]
-struct IngestionDetailsRowProjection {
-    begin_timestamp: Option<i64>,
-    end_timestamp: Option<i64>,
-    num_files: i64,
-    num_messages: i64,
-}
-
-impl From<IngestionDetailsRowProjection> for Option<IngestionDetails> {
-    fn from(row: IngestionDetailsRowProjection) -> Self {
-        let (Some(begin_timestamp), Some(end_timestamp)) = (row.begin_timestamp, row.end_timestamp)
-        else {
-            return None;
-        };
-        Some(IngestionDetails {
-            begin_timestamp,
-            end_timestamp,
-            num_files: row.num_files,
-            num_messages: row.num_messages,
-        })
-    }
 }
 
 /// A projection of a compression job row, with its config still serialized.
@@ -585,15 +349,54 @@ struct CompressionMetadataRowProjection {
     clp_config: Vec<u8>,
 }
 
+/// Resolves the names of live datasets to their IDs.
+///
+/// # Type Parameters
+///
+/// * `ClpDbType` - The type of the CLP database handle that the datasets are read from.
+///
+/// # Returns
+///
+/// The IDs of `datasets`, in the same order, on success.
+///
+/// # Errors
+///
+/// ## Returned directly
+///
+/// * [`clp_db::Error::DatasetNotFound`] if any of `datasets` isn't a live dataset.
+///
+/// ## Forwarded from calls
+///
+/// * [`DatasetLookup::get_dataset_ids_by_names`]'s errors.
+async fn resolve_dataset_ids<ClpDbType: DatasetLookup>(
+    clp_db: &mut ClpDbType,
+    datasets: &[DatasetName],
+) -> Result<Vec<DatasetId>, clp_db::Error> {
+    let dataset_ids = clp_db.get_dataset_ids_by_names(datasets).await?;
+    datasets
+        .iter()
+        .map(|dataset| {
+            dataset_ids
+                .get(dataset)
+                .copied()
+                .ok_or(clp_db::Error::DatasetNotFound)
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
+    use std::collections::HashMap;
+
+    use async_trait::async_trait;
     use chrono::DateTime;
+    use clp_db::Dataset;
+    use clp_db::DatasetLookup;
     use clp_rust_utils::clp_config::AwsAuthentication;
     use clp_rust_utils::clp_config::AwsCredentials;
     use clp_rust_utils::clp_config::S3Config;
     use clp_rust_utils::clp_config::package::config::Config;
-    use clp_rust_utils::clp_config::package::config::Package;
-    use clp_rust_utils::clp_config::package::config::StorageEngine;
+    use clp_rust_utils::dataset::DatasetId;
     use clp_rust_utils::dataset::DatasetName;
     use clp_rust_utils::job_config::ClpIoConfig;
     use clp_rust_utils::job_config::FsInputConfig;
@@ -605,97 +408,85 @@ mod tests {
 
     use super::CompressionMetadata;
     use super::CompressionMetadataRowProjection;
-    use super::IngestionDetails;
-    use super::IngestionDetailsRowProjection;
-    use super::TimeRange;
-    use super::TimeRangeRowProjection;
+    use super::resolve_dataset_ids;
     use crate::webui_client::WebuiClient;
+
+    /// A CLP database handle that resolves names against canned live datasets.
+    struct MockClpDb {
+        dataset_ids: HashMap<DatasetName, DatasetId>,
+    }
+
+    #[async_trait]
+    impl DatasetLookup for MockClpDb {
+        async fn get_datasets(&mut self) -> Result<Vec<Dataset>, clp_db::Error> {
+            unimplemented!()
+        }
+
+        async fn get_dataset_by_name(
+            &mut self,
+            _name: &DatasetName,
+        ) -> Result<Option<Dataset>, clp_db::Error> {
+            unimplemented!()
+        }
+
+        async fn get_dataset_ids_by_names(
+            &mut self,
+            names: &[DatasetName],
+        ) -> Result<HashMap<DatasetName, DatasetId>, clp_db::Error> {
+            let mut dataset_ids = self.dataset_ids.clone();
+            dataset_ids.retain(|name, _| names.contains(name));
+            Ok(dataset_ids)
+        }
+    }
 
     fn non_empty(value: &str) -> NonEmptyString {
         NonEmptyString::new(value.to_owned()).expect("the test value should be non-empty")
     }
 
-    #[test]
-    fn time_range_is_none_unless_both_timestamps_are_present() {
-        for (begin_timestamp, end_timestamp) in [(None, None), (Some(1), None), (None, Some(2))] {
-            let row = TimeRangeRowProjection {
-                begin_timestamp,
-                end_timestamp,
-            };
-            assert_eq!(Option::<TimeRange>::from(row), None);
-        }
-        let row = TimeRangeRowProjection {
-            begin_timestamp: Some(1),
-            end_timestamp: Some(2),
-        };
-        assert_eq!(
-            Option::<TimeRange>::from(row),
-            Some(TimeRange {
-                begin_timestamp: 1,
-                end_timestamp: 2,
-            })
-        );
-    }
-
-    #[test]
-    fn ingestion_details_is_none_unless_both_timestamps_are_present() {
-        for (begin_timestamp, end_timestamp) in [(None, None), (Some(1), None), (None, Some(2))] {
-            let row = IngestionDetailsRowProjection {
-                begin_timestamp,
-                end_timestamp,
-                num_files: 0,
-                num_messages: 0,
-            };
-            assert_eq!(Option::<IngestionDetails>::from(row), None);
-        }
-        let row = IngestionDetailsRowProjection {
-            begin_timestamp: Some(1),
-            end_timestamp: Some(2),
-            num_files: 3,
-            num_messages: 4,
-        };
-        assert_eq!(
-            Option::<IngestionDetails>::from(row),
-            Some(IngestionDetails {
-                begin_timestamp: 1,
-                end_timestamp: 2,
-                num_files: 3,
-                num_messages: 4,
-            })
-        );
-    }
-
     #[tokio::test]
-    async fn clp_dataset_names_are_empty() -> anyhow::Result<()> {
-        let config = Config {
-            package: Package {
-                storage_engine: StorageEngine::Clp,
-            },
-            ..Config::default()
-        };
+    async fn time_range_without_datasets_is_none() -> anyhow::Result<()> {
         let sql_pool = sqlx::mysql::MySqlPoolOptions::new()
             .acquire_timeout(std::time::Duration::from_secs(1))
             .connect_lazy("mysql://localhost:1/clp-db")?;
         let mongodb_client = mongodb::Client::with_uri_str("mongodb://localhost:1").await?;
-        let client = WebuiClient::new(config, sql_pool, mongodb_client).await;
-        assert_eq!(client.get_dataset_names().await?, Vec::<DatasetName>::new());
+        let client = WebuiClient::new(Config::default(), sql_pool, mongodb_client).await;
+        assert_eq!(client.get_time_range(&[]).await?, None);
         Ok(())
     }
 
     #[tokio::test]
-    async fn clp_s_time_range_without_datasets_is_none() -> anyhow::Result<()> {
-        let config = Config {
-            package: Package {
-                storage_engine: StorageEngine::ClpS,
-            },
-            ..Config::default()
+    async fn resolve_dataset_ids_returns_only_the_requested_ids_in_request_order()
+    -> anyhow::Result<()> {
+        let [logs, metrics, traces]: [DatasetName; 3] =
+            ["logs".parse()?, "metrics".parse()?, "traces".parse()?];
+        let [logs_id, metrics_id, traces_id] = [1, 2, 3].map(DatasetId::new);
+        let mut clp_db = MockClpDb {
+            dataset_ids: HashMap::from([
+                (logs.clone(), logs_id),
+                (metrics, metrics_id),
+                (traces.clone(), traces_id),
+            ]),
         };
-        let sql_pool = sqlx::mysql::MySqlPoolOptions::new()
-            .acquire_timeout(std::time::Duration::from_secs(1))
-            .connect_lazy("mysql://localhost:1/clp-db")?;
-        let mongodb_client = mongodb::Client::with_uri_str("mongodb://localhost:1").await?;
-        let client = WebuiClient::new(config, sql_pool, mongodb_client).await;
-        assert_eq!(client.get_time_range(&[]).await?, None);
+
+        assert_eq!(
+            resolve_dataset_ids(&mut clp_db, &[traces, logs]).await?,
+            [traces_id, logs_id]
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn resolve_dataset_ids_fails_if_any_dataset_is_missing() -> anyhow::Result<()> {
+        let [logs, missing]: [DatasetName; 2] = ["logs".parse()?, "missing".parse()?];
+        let mut clp_db = MockClpDb {
+            dataset_ids: HashMap::from([(logs.clone(), DatasetId::new(1))]),
+        };
+
+        let result = resolve_dataset_ids(&mut clp_db, &[logs, missing]).await;
+        assert!(
+            matches!(result, Err(clp_db::Error::DatasetNotFound)),
+            "unexpected result: {result:?}"
+        );
         Ok(())
     }
 

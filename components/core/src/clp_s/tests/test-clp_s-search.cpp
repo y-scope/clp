@@ -99,6 +99,68 @@ auto search_archive(
 ) -> void;
 
 /**
+ * Runs the archive-level search passes on a standardized query, up to and including schema
+ * matching.
+ * @param expr The standardized query.
+ * @param ignore_case
+ * @param archive_reader
+ * @return A pair of the schema matching pass and the expression it returned.
+ */
+[[nodiscard]] auto run_schema_match(
+        std::shared_ptr<clp_s::search::ast::Expression> const& expr,
+        bool ignore_case,
+        std::shared_ptr<clp_s::ArchiveReader> const& archive_reader
+) -> std::
+        pair<std::shared_ptr<clp_s::search::SchemaMatch>,
+             std::shared_ptr<clp_s::search::ast::Expression>>;
+
+/**
+ * @param expr
+ * @return Every filter in `expr`.
+ */
+[[nodiscard]] auto collect_filters(std::shared_ptr<clp_s::search::ast::Expression> const& expr)
+        -> std::vector<std::shared_ptr<clp_s::search::ast::FilterExpr>>;
+
+/**
+ * Runs schema matching for `query` on every archive in `cTestSearchArchiveDirectory`, and checks
+ * that, for every matched schema:
+ * - every filter pinned to a leaf position is bound to the node the schema stores at that position;
+ * - every column reported as searched is a node the schema contains.
+ * @param query
+ */
+auto check_decomposed_leaf_bindings(std::string const& query) -> void;
+
+/**
+ * Captures the IDs of the column readers a `SchemaReader` initializes a filter with, in column
+ * order.
+ */
+class ColumnIdCollector : public clp_s::FilterClass {
+public:
+    // Methods
+    using clp_s::FilterClass::init;
+
+    auto init(
+            clp_s::SchemaReader* /*reader*/,
+            std::vector<clp_s::BaseColumnReader*> const& column_readers
+    ) -> void override {
+        m_column_ids.clear();
+        for (auto const* column_reader : column_readers) {
+            m_column_ids.push_back(column_reader->get_id());
+        }
+    }
+
+    auto filter(uint64_t /*cur_message*/) -> bool override { return false; }
+
+    [[nodiscard]] auto get_column_ids() const -> std::vector<int32_t> const& {
+        return m_column_ids;
+    }
+
+private:
+    // Variables
+    std::vector<int32_t> m_column_ids;
+};
+
+/**
  * Runs searches against clpp archives, asserting the decomposed queries fail with
  * `UnsupportedDecomposition` when this build doesn't support decomposition.
  * @param queries_and_results
@@ -266,12 +328,13 @@ auto open_archive_reader(std::filesystem::path const& archive_path)
     );
 }
 
-auto search_archive(
+[[nodiscard]] auto run_schema_match(
         std::shared_ptr<clp_s::search::ast::Expression> const& expr,
         bool ignore_case,
-        std::shared_ptr<clp_s::ArchiveReader> const& archive_reader,
-        std::vector<clp_s::VectorOutputHandler::QueryResult>& results
-) -> void {
+        std::shared_ptr<clp_s::ArchiveReader> const& archive_reader
+) -> std::
+        pair<std::shared_ptr<clp_s::search::SchemaMatch>,
+             std::shared_ptr<clp_s::search::ast::Expression>> {
     auto archive_expr{expr->copy()};
 
     clp_s::search::EvaluateRangeIndexFilters metadata_filter_pass{
@@ -289,6 +352,100 @@ auto search_archive(
     auto match_pass = std::make_shared<clp_s::search::SchemaMatch>(archive_reader, !ignore_case);
     archive_expr = match_pass->run(archive_expr);
     REQUIRE(nullptr != archive_expr);
+    return {std::move(match_pass), std::move(archive_expr)};
+}
+
+[[nodiscard]] auto collect_filters(std::shared_ptr<clp_s::search::ast::Expression> const& expr)
+        -> std::vector<std::shared_ptr<clp_s::search::ast::FilterExpr>> {
+    std::vector<std::shared_ptr<clp_s::search::ast::FilterExpr>> filters;
+    std::vector<std::shared_ptr<clp_s::search::ast::Expression>> pending{expr};
+    while (false == pending.empty()) {
+        auto const cur{pending.back()};
+        pending.pop_back();
+        if (auto filter{std::dynamic_pointer_cast<clp_s::search::ast::FilterExpr>(cur)};
+            nullptr != filter)
+        {
+            filters.push_back(std::move(filter));
+            continue;
+        }
+        for (auto it{cur->op_begin()}; cur->op_end() != it; ++it) {
+            if (auto sub_expr{std::dynamic_pointer_cast<clp_s::search::ast::Expression>(*it)};
+                nullptr != sub_expr)
+            {
+                pending.push_back(std::move(sub_expr));
+            }
+        }
+    }
+    return filters;
+}
+
+auto check_decomposed_leaf_bindings(std::string const& query) -> void {
+    CAPTURE(query);
+    auto const expr{standardize_query(parse_query(query))};
+    size_t num_positional_filters{0};
+    for (auto const& entry : std::filesystem::directory_iterator(cTestSearchArchiveDirectory)) {
+        auto const archive_reader{open_archive_reader(entry.path())};
+        auto const match_pass{run_schema_match(expr, false, archive_reader).first};
+        REQUIRE(false == archive_reader->read_metadata().has_error());
+        archive_reader->open_packed_streams();
+        auto const schema_tree{archive_reader->get_schema_tree()};
+        auto const& schemas{*archive_reader->get_schema_map()};
+        for (auto const& [schema_id, schema_expr] : match_pass->release_schema_expressions()) {
+            CAPTURE(schema_id);
+            std::set<clp_s::mpt_node_id_t> schema_node_ids;
+            schemas.at(schema_id).get_view().for_each_node_id(
+                    [&](clp_s::mpt_node_id_t const node_id) -> void {
+                        schema_node_ids.insert(node_id);
+                    }
+            );
+            for (auto const& node : schema_tree->get_nodes()) {
+                if (match_pass->schema_searches_against_column(schema_id, node.get_id())) {
+                    CAPTURE(node.get_id());
+                    CHECK(schema_node_ids.contains(node.get_id()));
+                }
+            }
+
+            auto& schema_reader{archive_reader->read_schema_table(schema_id, false, false)};
+            ColumnIdCollector column_id_collector;
+            schema_reader.initialize_filter(column_id_collector);
+            auto const& column_ids{column_id_collector.get_column_ids()};
+            for (auto const& filter : collect_filters(schema_expr)) {
+                auto const& column{*filter->get_column()};
+                auto const leaf_position{column.get_leaf_position()};
+                if (false == leaf_position.has_value()) {
+                    continue;
+                }
+                ++num_positional_filters;
+                auto const node_id{column.get_bound_node_id()};
+                auto const occurrence_idx{column.get_structurized_text_occurrence_idx()};
+                CAPTURE(node_id, leaf_position.value());
+                REQUIRE(occurrence_idx.has_value());
+                auto const range{schema_reader.get_structurized_text_column_range(
+                        schema_tree->find_matching_subtree_root_in_subtree(
+                                clp_s::constants::cRootNodeId,
+                                node_id,
+                                clp_s::NodeType::StructurizedText
+                        ),
+                        occurrence_idx.value()
+                )};
+                REQUIRE(range.has_value());
+                auto const column_idx{range->begin + leaf_position.value()};
+                REQUIRE(column_idx < range->end);
+                REQUIRE(column_idx < column_ids.size());
+                CHECK(node_id == column_ids.at(column_idx));
+            }
+        }
+    }
+    REQUIRE(0 < num_positional_filters);
+}
+
+auto search_archive(
+        std::shared_ptr<clp_s::search::ast::Expression> const& expr,
+        bool ignore_case,
+        std::shared_ptr<clp_s::ArchiveReader> const& archive_reader,
+        std::vector<clp_s::VectorOutputHandler::QueryResult>& results
+) -> void {
+    auto [match_pass, archive_expr]{run_schema_match(expr, ignore_case, archive_reader)};
 
     auto output_handler = std::make_unique<clp_s::VectorOutputHandler>(results);
     clp_s::search::Output output_pass(
@@ -1548,6 +1705,62 @@ TEST_CASE("clp-s-search-clpp-grouped-shapes", "[clp-s][search][clpp]") {
         }
     }
     REQUIRE(1 == archive_count);
+}
+
+/**
+ * A leaf rule's value can be stored with a different node type depending on its lexeme, so one
+ * log shape can map to schemas that store the same leaf position with different node types:
+ * FormattedFloat/DictionaryFloat for `latency`, Integer/UnstructurizedText (an out-of-range
+ * integer) for `count`. Within `pair`, the two `int_value` leaves share one Integer node and one
+ * UnstructurizedText node, at swapped positions in idx 4 and idx 5.
+ *
+ * Each decomposed leaf filter must only be bound to the schemas storing its node at its leaf
+ * position. A value matching neither type variant (`latency=2.5`, `count=7`) must not match, and
+ * its negation must match every record.
+ */
+TEST_CASE("clp-s-search-clpp-mixed-leaf-encodings", "[clp-s][search][clpp]") {
+    constexpr std::string_view cInputFile{"test_search_clpp_mixed_leaf_encodings.jsonl"};
+    std::vector<std::pair<std::string, std::vector<int64_t>>> const decomposed_queries_and_results{
+            {R"aa(msg: "request done latency=1.5 status ok")aa", {0}},
+            {R"aa(msg: "request done latency=1.00000000000000000001 status ok")aa", {1}},
+            {R"aa(msg: "request done latency=2.5 status ok")aa", {}},
+            {R"aa(NOT msg: "request done latency=1.5 status ok")aa", {1, 2, 3, 4, 5}},
+            {R"aa(NOT msg: "request done latency=2.5 status ok")aa", {0, 1, 2, 3, 4, 5}},
+            {R"aa(msg: "request done count=5 status ok")aa", {2}},
+            {R"aa(msg: "request done count=99999999999999999999 status ok")aa", {3}},
+            {R"aa(msg: "request done count=7 status ok")aa", {}},
+            {R"aa(NOT msg: "request done count=5 status ok")aa", {0, 1, 3, 4, 5}},
+            {R"aa(NOT msg: "request done count=99999999999999999999 status ok")aa",
+             {0, 1, 2, 4, 5}},
+            {R"aa(NOT msg: "request done count=7 status ok")aa", {0, 1, 2, 3, 4, 5}},
+            {R"aa(msg: "pair x=5 y=99999999999999999999")aa", {4}},
+            {R"aa(msg: "pair x=99999999999999999999 y=5")aa", {5}},
+            {R"aa(NOT msg: "pair x=5 y=99999999999999999999")aa", {0, 1, 2, 3, 5}},
+            {R"aa(msg.key_value: "x=5")aa", {4}},
+            {R"aa(msg.key_value: "y=5")aa", {5}},
+            {R"aa(NOT msg.key_value: "x=5")aa", {0, 1, 2, 3, 5}},
+    };
+    auto const single_file_archive = GENERATE(true, false);
+    TestOutputCleaner const test_cleanup{{std::string{cTestSearchArchiveDirectory}}};
+    compress_and_search_clpp(
+            get_test_input_local_path(cInputFile),
+            single_file_archive,
+            {},
+            decomposed_queries_and_results
+    );
+
+    auto const node_types{collect_node_types(cTestSearchArchiveDirectory)};
+    REQUIRE(node_types.contains(clp_s::NodeType::FormattedFloat));
+    REQUIRE(node_types.contains(clp_s::NodeType::DictionaryFloat));
+    REQUIRE(node_types.contains(clp_s::NodeType::Integer));
+    REQUIRE(node_types.contains(clp_s::NodeType::UnstructurizedText));
+
+    if (false == clpp::supports_decomposition()) {
+        return;
+    }
+    for (auto const& [query, _] : decomposed_queries_and_results) {
+        check_decomposed_leaf_bindings(query);
+    }
 }
 
 TEST_CASE("clp-s-search-formatted-float", "[clp-s][search]") {

@@ -20,8 +20,8 @@ use mongodb::options::ReplaceOneModel;
 use mongodb::options::SelectionCriteria;
 use spider_core::types::id::JobId;
 
+use crate::common::db_credentials_from_env;
 use crate::task::query::results_cache::parse_results_cache_uri;
-use crate::task::utils::db_credentials_from_env;
 
 /// Reduces successful archive buckets and publishes the completed histogram.
 ///
