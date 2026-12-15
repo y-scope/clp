@@ -20,7 +20,6 @@ const RESULT: SearchResult = {
     _id: "event",
     archive_id: "archive",
     dataset: "default",
-    filePath: "",
     log_event_idx: 0,
     message: "test event",
     orig_file_id: "",
