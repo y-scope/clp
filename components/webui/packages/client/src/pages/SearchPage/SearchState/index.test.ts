@@ -27,8 +27,10 @@ const RESULT: SearchResult = {
     orig_file_path: "",
     timestamp: 0,
 };
-const HITS_OUTPUT = {type: "hits" as const, results: [RESULT]};
-const TIMELINE_OUTPUT = {type: "timeline"} as const;
+const HITS_OUTPUT = {hits: {status: "done" as const, results: [RESULT]}};
+const TIMELINE_OUTPUT = {timeline: {status: "done" as const, results: [{timestamp: 0, count: 1}]}};
+const HITS_FAILED = {hits: {status: "failed"}} as const;
+const TIMELINE_FAILED = {timeline: {status: "failed"}} as const;
 
 beforeEach(() => {
     vi.clearAllMocks();
@@ -47,68 +49,79 @@ describe("native search output completion", () => {
             HITS_OUTPUT,
         ],
     ])("allows %s to complete first", (first, second) => {
-        const {completeNativeOutput} = useSearchStore.getState();
-        completeNativeOutput("1", first);
+        const {finishNativeStream} = useSearchStore.getState();
+        finishNativeStream("1", first);
         expect(useSearchStore.getState().searchUiState).toBe(SEARCH_UI_STATE.QUERYING);
-        completeNativeOutput("1", second);
+        finishNativeStream("1", second);
         expect(useSearchStore.getState()).toMatchObject({
-            hitsComplete: true,
+            ...HITS_OUTPUT,
+            ...TIMELINE_OUTPUT,
+            numSearchResultsTable: 1,
             searchUiState: SEARCH_UI_STATE.DONE,
-            timelineComplete: true,
         });
     });
 
     it.each([
-        SEARCH_UI_STATE.FAILED,
-        SEARCH_UI_STATE.CANCELLATION_REQUESTED,
-    ])("preserves terminal state %s when published hits arrive", (outcome) => {
-        const {completeNativeOutput, failNativeOutput} = useSearchStore.getState();
-        if (SEARCH_UI_STATE.FAILED === outcome) {
-            failNativeOutput("1");
-        } else {
-            useSearchStore.setState({searchUiState: outcome});
-        }
-        completeNativeOutput("1", HITS_OUTPUT);
+        [
+            HITS_FAILED,
+            TIMELINE_OUTPUT,
+        ],
+        [
+            TIMELINE_FAILED,
+            HITS_OUTPUT,
+        ],
+        [
+            TIMELINE_FAILED,
+            HITS_FAILED,
+        ],
+    ])("waits for the other stream after %s", (first, second) => {
+        const {finishNativeStream} = useSearchStore.getState();
+        finishNativeStream("1", first);
+        expect(useSearchStore.getState().searchUiState).toBe(SEARCH_UI_STATE.QUERYING);
+        finishNativeStream("1", second);
+        expect(useSearchStore.getState().searchUiState).toBe(SEARCH_UI_STATE.FAILED);
+    });
+
+    it("preserves a cancellation request when both streams finish", () => {
+        const {finishNativeStream, updateSearchUiState} = useSearchStore.getState();
+        updateSearchUiState(SEARCH_UI_STATE.CANCELLATION_REQUESTED);
+        finishNativeStream("1", HITS_OUTPUT);
+        finishNativeStream("1", TIMELINE_OUTPUT);
         expect(useSearchStore.getState()).toMatchObject({
-            hitsComplete: true,
-            searchResults: [RESULT],
-            searchUiState: outcome,
+            ...HITS_OUTPUT,
+            ...TIMELINE_OUTPUT,
+            searchUiState: SEARCH_UI_STATE.CANCELLATION_REQUESTED,
         });
     });
 });
 
 it("resets both outputs and ignores stale callbacks after resubmission", () => {
-    const {
-        completeNativeOutput,
-        failNativeOutput,
-        startNativeSearch,
-    } = useSearchStore.getState();
+    const {finishNativeStream, startNativeSearch, setNativeSearchJob} = useSearchStore.getState();
 
-    completeNativeOutput("1", HITS_OUTPUT);
-    completeNativeOutput("1", TIMELINE_OUTPUT);
+    finishNativeStream("1", HITS_OUTPUT);
+    finishNativeStream("1", TIMELINE_OUTPUT);
     startNativeSearch();
-    useSearchStore.getState().setNativeSearchJob("2", 1);
+    setNativeSearchJob("2", 1);
 
-    completeNativeOutput("1", HITS_OUTPUT);
-    completeNativeOutput("1", TIMELINE_OUTPUT);
-    failNativeOutput("1");
+    finishNativeStream("1", HITS_OUTPUT);
+    finishNativeStream("1", TIMELINE_OUTPUT);
+    finishNativeStream("1", HITS_FAILED);
     expect(useSearchStore.getState()).toMatchObject({
-        hitsComplete: false,
+        hits: null,
         numSearchResultsTable: 0,
-        searchResults: null,
         searchUiState: SEARCH_UI_STATE.QUERYING,
-        timelineComplete: false,
+        timeline: null,
     });
 });
 
 describe("native search export", () => {
     it("exports final rows while the timeline is still running", () => {
-        const {completeNativeOutput, handleSearchResultsExport} = useSearchStore.getState();
+        const {finishNativeStream, handleSearchResultsExport} = useSearchStore.getState();
 
         handleSearchResultsExport();
         expect(downloadTextFile).not.toHaveBeenCalled();
 
-        completeNativeOutput("1", HITS_OUTPUT);
+        finishNativeStream("1", HITS_OUTPUT);
         handleSearchResultsExport();
         expect(downloadTextFile).toHaveBeenCalledWith(
             ['{"timestamp":"1970-01-01T00:00:00.000Z","message":"test event"}\n'],
@@ -118,9 +131,27 @@ describe("native search export", () => {
         expect(useSearchStore.getState().searchUiState).toBe(SEARCH_UI_STATE.QUERYING);
     });
 
+    it.each([
+        [
+            HITS_OUTPUT,
+            TIMELINE_FAILED,
+        ],
+        [
+            TIMELINE_FAILED,
+            HITS_OUTPUT,
+        ],
+    ])("exports completed hits despite a timeline failure with %s first", (first, second) => {
+        const {finishNativeStream, handleSearchResultsExport} = useSearchStore.getState();
+        finishNativeStream("1", first);
+        finishNativeStream("1", second);
+        expect(useSearchStore.getState().searchUiState).toBe(SEARCH_UI_STATE.FAILED);
+        handleSearchResultsExport();
+        expect(downloadTextFile).toHaveBeenCalledOnce();
+    });
+
     it("does not export empty results", () => {
-        const {completeNativeOutput, handleSearchResultsExport} = useSearchStore.getState();
-        completeNativeOutput("1", {type: "hits", results: []});
+        const {finishNativeStream, handleSearchResultsExport} = useSearchStore.getState();
+        finishNativeStream("1", {hits: {status: "done", results: []}});
         handleSearchResultsExport();
         expect(downloadTextFile).not.toHaveBeenCalled();
     });

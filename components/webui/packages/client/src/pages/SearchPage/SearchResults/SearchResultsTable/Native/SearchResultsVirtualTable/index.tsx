@@ -24,7 +24,7 @@ const SearchResultsVirtualTable = ({tableHeight}: SearchResultsVirtualTableProps
 
     useEffect(() => {
         const state = useSearchStore.getState();
-        if (searchJobId === state.searchJobId && false === state.hitsComplete) {
+        if (searchJobId === state.searchJobId && null === state.hits) {
             state.updateNumSearchResultsTable(searchResults?.length ?? 0);
         }
     }, [

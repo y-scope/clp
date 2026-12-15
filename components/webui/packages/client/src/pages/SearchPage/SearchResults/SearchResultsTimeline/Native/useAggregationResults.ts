@@ -12,12 +12,14 @@ import useSearchStore from "../../../SearchState/index";
  */
 const useAggregationResults = (aggregationJobId: string | null) => {
     return useTimelineResults(apiClient, aggregationJobId, {
-        onDone: (jobId) => {
-            useSearchStore.getState().completeNativeOutput(jobId, {type: "timeline"});
+        onDone: (jobId, results) => {
+            useSearchStore.getState().finishNativeStream(jobId, {
+                timeline: {status: "done", results: results},
+            });
         },
         onError: (err, jobId) => {
             console.error("Failed to stream aggregation results:", err);
-            useSearchStore.getState().failNativeOutput(jobId);
+            useSearchStore.getState().finishNativeStream(jobId, {timeline: {status: "failed"}});
         },
     });
 };

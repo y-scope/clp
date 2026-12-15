@@ -30,7 +30,7 @@ describe("native search cancellation", () => {
         useSearchStore.setState(SEARCH_STATE_DEFAULT);
         const store = useSearchStore.getState();
         store.setNativeSearchJob("1", 1);
-        store.completeNativeOutput("1", {type: "hits", results: []});
+        store.finishNativeStream("1", {hits: {status: "done", results: []}});
     });
 
     it.each([
@@ -60,7 +60,7 @@ describe("native search cancellation", () => {
         await submission;
         expect(useSearchStore.getState()).toMatchObject({
             aggregationJobId: "2",
-            hitsComplete: false,
+            hits: null,
             searchJobId: "2",
             searchUiState: SEARCH_UI_STATE.QUERYING,
             submittedMaxNumResults: expected,

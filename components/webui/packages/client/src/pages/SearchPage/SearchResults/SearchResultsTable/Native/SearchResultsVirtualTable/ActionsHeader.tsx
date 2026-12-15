@@ -15,7 +15,7 @@ import useSearchStore from "../../../../SearchState/index";
 const ActionsHeader = () => {
     const handleSearchResultsExport = useSearchStore((state) => state.handleSearchResultsExport);
     const canExport = useSearchStore(
-        (state) => state.hitsComplete && 0 < (state.searchResults?.length ?? 0)
+        (state) => "done" === state.hits?.status && 0 < state.hits.results.length
     );
 
     return (

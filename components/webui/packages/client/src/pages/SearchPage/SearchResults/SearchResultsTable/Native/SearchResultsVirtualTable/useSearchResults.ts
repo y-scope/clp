@@ -38,11 +38,13 @@ type RawSearchResult =
 const useSearchResults = (searchJobId: string | null) => {
     return useQueryResults<SearchResult>(apiClient, searchJobId, {
         onDone: (jobId, results) => {
-            useSearchStore.getState().completeNativeOutput(jobId, {type: "hits", results: results});
+            useSearchStore.getState().finishNativeStream(jobId, {
+                hits: {status: "done", results: results},
+            });
         },
         onError: (err, jobId) => {
             console.error("Failed to stream search results:", err);
-            useSearchStore.getState().failNativeOutput(jobId);
+            useSearchStore.getState().finishNativeStream(jobId, {hits: {status: "failed"}});
         },
         parse: (data) => {
             const doc = JSON.parse(data) as RawSearchResult;
