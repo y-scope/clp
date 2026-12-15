@@ -111,26 +111,3 @@ def format_query_results(query_results: list[dict[str, Any]]) -> list[str]:
         formatted_log_events.append(f"timestamp: {timestamp_str}, message: {message}, link: {link}")
 
     return formatted_log_events
-
-
-def sort_by_timestamp(query_results: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """
-    Sorts the query results in-place by timestamp in descending order (latest to oldest).
-
-    Note:
-    - Timestamp is expected to be an integer representing the epoch timestamp in milliseconds,
-      stored under the `timestamp` key.
-    - If `timestamp` is missing or not an integer, it is treated as the oldest possible timestamp.
-
-    :param query_results: A list of dictionaries representing kv-pair log events.
-    :return: The input list sorted in-place.
-
-    """
-
-    def _key(log_entry: dict[str, Any]) -> int:
-        ts = log_entry.get("timestamp")
-        return ts if isinstance(ts, int) else -1
-
-    query_results.sort(key=_key, reverse=True)
-
-    return query_results

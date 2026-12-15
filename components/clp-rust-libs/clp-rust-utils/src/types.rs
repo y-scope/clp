@@ -391,7 +391,7 @@ mod tests {
     }
 
     #[test]
-    fn id_serializes_as_its_raw_value() -> anyhow::Result<()> {
+    fn id_round_trips_through_its_raw_value() -> anyhow::Result<()> {
         let u64_id = U64Id::new(1_234_567_890_123);
         let serialized = serde_json::to_string(&u64_id)?;
         assert_eq!(serialized, "1234567890123");

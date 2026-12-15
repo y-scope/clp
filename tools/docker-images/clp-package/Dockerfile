@@ -45,6 +45,7 @@ COPY --link --chown=${UID} ./build/rust-targets/release/archive-manager bin/
 COPY --link --chown=${UID} ./build/rust-targets/release/clp-search bin/
 COPY --link --chown=${UID} ./build/rust-targets/release/compression-coordinator bin/
 COPY --link --chown=${UID} ./build/rust-targets/release/dataset-manager bin/
+COPY --link --chown=${UID} ./build/rust-targets/release/db-table-creator bin/
 COPY --link --chown=${UID} ./build/rust-targets/release/log-ingestor bin/
 COPY --link --chown=${UID} ./build/rust-targets/release/query-coordinator bin/
 COPY --link --chown=${UID} ./build/webui/ var/www/webui/
