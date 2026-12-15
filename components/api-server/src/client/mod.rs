@@ -7,6 +7,7 @@ use std::sync::Arc;
 use clp_rust_utils::clp_config::package::config::Config;
 pub use query::QueryConfig;
 pub use query::QueryOutputConfig;
+pub use query::QueryResultsParams;
 pub use query::SearchResultStream;
 use query_result_listener::listener::ResultListener;
 

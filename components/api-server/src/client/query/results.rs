@@ -14,9 +14,28 @@ use futures::Stream;
 use futures::StreamExt;
 use pin_project_lite::pin_project;
 use serde::Deserialize;
+use utoipa::IntoParams;
 
 use crate::client::Client;
 use crate::error::ClientError;
+
+/// Query parameters for the query results endpoint.
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct QueryResultsParams {
+    /// When `true`, each SSE event contains the raw result document from the results cache
+    /// serialized as JSON (including metadata such as the timestamp and the original file path);
+    /// otherwise, each event contains only the log message. Only applies to query jobs whose
+    /// results are buffered in `MongoDB`.
+    #[serde(default)]
+    pub raw_docs: bool,
+
+    /// When `true`, results buffered in `MongoDB` are streamed sorted by timestamp descending;
+    /// otherwise, they're streamed in insertion order. Only applies to query jobs with results
+    /// buffered in `MongoDB`.
+    #[serde(default)]
+    pub sorted: bool,
+}
 
 impl Client {
     /// Asynchronously fetches the results of a completed query job.
@@ -45,8 +64,7 @@ impl Client {
     pub async fn fetch_results(
         &self,
         query_job_id: u64,
-        raw_docs: bool,
-        sorted: bool,
+        params: QueryResultsParams,
     ) -> Result<
         SearchResultStream<
             impl Stream<Item = Result<String, ClientError>> + use<>,
@@ -61,7 +79,7 @@ impl Client {
                 max_num_results, ..
             }) => {
                 self.wait_for_query_success(query_job_id).await?;
-                self.fetch_results_from_mongo(query_job_id, max_num_results, raw_docs, sorted)
+                self.fetch_results_from_mongo(query_job_id, max_num_results, params)
                     .await
                     .map(|inner| SearchResultStream::Mongo { inner })
             }
@@ -269,8 +287,7 @@ impl Client {
         &self,
         query_job_id: u64,
         max_num_results: Option<NonZeroU32>,
-        raw_docs: bool,
-        sorted: bool,
+        params: QueryResultsParams,
     ) -> Result<impl Stream<Item = Result<String, ClientError>> + use<>, ClientError> {
         let database = self
             .mongodb_client
@@ -281,7 +298,7 @@ impl Client {
         if let Some(limit) = max_num_results {
             find_options.limit = Some(i64::from(limit.get()));
         }
-        if sorted {
+        if params.sorted {
             find_options.sort = Some(search_document_sort());
         }
         let cursor = collection
@@ -293,7 +310,7 @@ impl Client {
             // yscope-linter: allow(errors-doc-opaque): the cursor item's `MongoDB` error is
             // documented in the items' `## Errors`
             let doc = res?;
-            if raw_docs {
+            if params.raw_docs {
                 return Ok(serde_json::to_string(&doc)?);
             }
             let Some(msg) = doc.get("message") else {
