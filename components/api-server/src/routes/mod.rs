@@ -83,7 +83,7 @@ pub fn from_app_state(state: AppState) -> Result<axum::Router, serde_json::Error
     let public_routes = public_routes
         .route(
             "/openapi.json",
-            get(|| async { (StatusCode::OK, api_json) }),
+            get(|_: Query<NoQueryParams>| async { (StatusCode::OK, api_json) }),
         )
         .layer(CorsLayer::new().allow_origin(Any));
     let (webui_routes, _) = webui::router().split_for_parts();
@@ -144,9 +144,14 @@ struct QueryResultsUri {
     query_results_uri: String,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NoQueryParams {}
+
 /// Query parameters for the query results endpoint.
 #[derive(Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
+#[serde(deny_unknown_fields)]
 struct QueryResultsParams {
     /// When `true`, each SSE event contains the raw result document from the results cache
     /// serialized as JSON (including metadata such as the timestamp and the original file path);
@@ -239,9 +244,13 @@ impl IntoResponse for HandlerError {
 #[utoipa::path(
     get,
     path = "/health",
-    responses((status = OK, body = String))
+    responses(
+        (status = OK, body = String),
+        (status = BAD_REQUEST, body = String, content_type = "text/plain",
+            description = "Unknown query parameter.")
+    )
 )]
-async fn health() -> String {
+async fn health(_: Query<NoQueryParams>) -> String {
     "API server is running".to_owned()
 }
 
@@ -271,7 +280,8 @@ async fn health() -> String {
             example = json!({"query_results_uri":"query_results/1"})
         ),
         (status = BAD_REQUEST, body = String, content_type = "text/plain",
-            description = "The request body is not valid JSON or could not be read."),
+            description = "The request contains an unknown query parameter, or the body is invalid \
+                JSON or could not be read."),
         (status = PAYLOAD_TOO_LARGE, body = String, content_type = "text/plain",
             description = "The request body exceeds the configured size limit."),
         (status = UNSUPPORTED_MEDIA_TYPE, body = String, content_type = "text/plain",
@@ -286,6 +296,7 @@ async fn health() -> String {
 )]
 async fn query(
     State(client): State<Client>,
+    _: Query<NoQueryParams>,
     Json(query_config): Json<QueryConfig>,
 ) -> Result<Json<QueryResultsUri>, HandlerError> {
     tracing::info!("Submitting query: {:?}", query_config);
@@ -348,7 +359,8 @@ async fn query(
                 event: end\ndata: {\"status\":\"Succeeded\",\"num_results_emitted\":1}\n\n"
         ),
         (status = BAD_REQUEST, body = String, content_type = "text/plain",
-            description = "The request body is not valid JSON or could not be read."),
+            description = "The request contains an unknown query parameter, or the body is invalid \
+                JSON or could not be read."),
         (status = PAYLOAD_TOO_LARGE, body = String, content_type = "text/plain",
             description = "The request body exceeds the configured size limit."),
         (status = UNSUPPORTED_MEDIA_TYPE, body = String, content_type = "text/plain",
@@ -365,6 +377,7 @@ async fn query(
 )]
 async fn stream_query(
     State(client): State<Client>,
+    _: Query<NoQueryParams>,
     Json(streaming_query_config): Json<StreamingQueryConfig>,
 ) -> Result<SseResponse<impl Stream<Item = Result<Bytes, serde_json::Error>> + use<>>, HandlerError>
 {
@@ -407,7 +420,8 @@ async fn stream_query(
             example = r#"data: {"timestamp": 1633036800, "message": "Example log message"}\n"#
         ),
         (status = BAD_REQUEST, body = String, content_type = "text/plain",
-            description = "The query job ID or query parameters are invalid."),
+            description = "The query job ID is invalid, or a query parameter is unknown or has an \
+                invalid value."),
         (
             status = NOT_FOUND,
             description = "No query job with the given ID was found."
@@ -471,13 +485,15 @@ async fn query_results(
             example = r#"data: {"timestamp": 1633036800000, "count": 42}\n"#
         ),
         (status = BAD_REQUEST, body = String, content_type = "text/plain",
-            description = "The query job ID is invalid or the job has no timeline configuration."),
+            description = "The query job ID is invalid, the request contains an unknown query \
+                parameter, or the job has no timeline configuration."),
         (status = NOT_FOUND, description = "No query job with the given ID was found."),
         (status = INTERNAL_SERVER_ERROR)
     )
 )]
 async fn query_timeline(
     State(client): State<Client>,
+    _: Query<NoQueryParams>,
     Path(query_job_id): Path<u64>,
 ) -> Result<Sse<impl Stream<Item = Result<Event, HandlerError>>>, HandlerError> {
     let buckets = client
@@ -508,12 +524,13 @@ async fn query_timeline(
             description = "The query job with the given ID has terminated without being cancelled."
         ),
         (status = BAD_REQUEST, body = String, content_type = "text/plain",
-            description = "The query job ID is invalid."),
+            description = "The query job ID is invalid or a query parameter is unknown."),
         (status = INTERNAL_SERVER_ERROR)
     )
 )]
 async fn cancel_query(
     State(client): State<Client>,
+    _: Query<NoQueryParams>,
     Path(query_job_id): Path<u64>,
 ) -> Result<StatusCode, HandlerError> {
     tracing::info!("Cancelling query job ID: {}", query_job_id);
@@ -553,6 +570,50 @@ mod tests {
     use tower::ServiceExt;
 
     use super::*;
+
+    #[tokio::test]
+    async fn routes_reject_unknown_query_parameters() -> anyhow::Result<()> {
+        let app = clp_s_app_with_lazy_clients().await;
+        for (method, uri) in [
+            (Method::GET, "/?sort=true"),
+            (Method::GET, "/health?sort=true"),
+            (Method::GET, "/openapi.json?sort=true"),
+            (Method::POST, "/query?sort=true"),
+            (Method::POST, "/query/stream?sort=true"),
+            (Method::GET, "/query_results/42?sort=true"),
+            (Method::GET, "/query_results/42/timeline?sort=true"),
+            (Method::DELETE, "/query/42?sort=true"),
+            (Method::POST, "/compression/jobs?sort=true"),
+            (Method::GET, "/metadata/datasets?sort=true"),
+            (
+                Method::GET,
+                "/metadata/time_range?datasets=default&sort=true",
+            ),
+            (Method::GET, "/metadata/space_savings?sort=true"),
+            (Method::GET, "/metadata/ingested_time_range?sort=true"),
+            (
+                Method::GET,
+                "/metadata/column_metadata/default/timestamp?sort=true",
+            ),
+            (Method::GET, "/metadata/compression_jobs?sort=true"),
+            (Method::GET, "/os/ls?path=/&sort=true"),
+            (Method::POST, "/stream_files/extract?sort=true"),
+        ] {
+            let response = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method(method)
+                        .uri(uri)
+                        .body(Body::empty())?,
+                )
+                .await?;
+            assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{uri}");
+            let body = get_body(response).await;
+            assert!(body.contains("`sort`"), "{uri}: {body}");
+        }
+        Ok(())
+    }
 
     #[test]
     fn timeline_errors_preserve_details_and_map_to_internal_server_error() {

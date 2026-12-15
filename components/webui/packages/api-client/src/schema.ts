@@ -622,12 +622,14 @@ export interface operations {
                     "application/json": components["schemas"]["CompressionJob"];
                 };
             };
-            /** @description The request body isn't valid JSON; the package's storage engine isn't clp-s or its logs input isn't on the filesystem; `paths` is empty; or a path resolves to outside the logs-input mount point through a symlink */
+            /** @description The request contains an unknown query parameter; the body isn't valid JSON; the package's storage engine isn't clp-s or its logs input isn't on the filesystem; `paths` is empty; or a path resolves to outside the logs-input mount point through a symlink */
             400: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "text/plain": string;
+                };
             };
             /** @description A path doesn't exist, or has a component that is too long */
             404: {
@@ -676,6 +678,15 @@ export interface operations {
                     "text/plain": string;
                 };
             };
+            /** @description Unknown query parameter. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
         };
     };
     timestamp_column_names: {
@@ -698,12 +709,14 @@ export interface operations {
                     "application/json": string[];
                 };
             };
-            /** @description Invalid dataset name */
+            /** @description Invalid dataset name, or unknown query parameter */
             400: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "text/plain": string;
+                };
             };
             /** @description Dataset not found or marked as deleted */
             404: {
@@ -737,6 +750,15 @@ export interface operations {
                     "application/json": components["schemas"]["CompressionMetadata"][];
                 };
             };
+            /** @description Unknown query parameter */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
             500: {
                 headers: {
                     [name: string]: unknown;
@@ -760,6 +782,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": string[];
+                };
+            };
+            /** @description Unknown query parameter */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
                 };
             };
             500: {
@@ -788,6 +819,15 @@ export interface operations {
                     "application/json": null | components["schemas"]["ArchiveTimestampRange"];
                 };
             };
+            /** @description Unknown query parameter */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
             500: {
                 headers: {
                     [name: string]: unknown;
@@ -811,6 +851,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SpaceSavings"];
+                };
+            };
+            /** @description Unknown query parameter */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
                 };
             };
             500: {
@@ -847,7 +896,9 @@ export interface operations {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "text/plain": string;
+                };
             };
             /** @description Dataset not found or marked as deleted */
             404: {
@@ -893,7 +944,9 @@ export interface operations {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "text/plain": string;
+                };
             };
             /** @description `path` doesn't exist, or has a component that is too long */
             404: {
@@ -957,7 +1010,7 @@ export interface operations {
                     "application/json": components["schemas"]["QueryResultsUri"];
                 };
             };
-            /** @description The request body is not valid JSON or could not be read. */
+            /** @description The request contains an unknown query parameter, or the body is invalid JSON or could not be read. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -1054,7 +1107,7 @@ export interface operations {
                     "text/event-stream": components["schemas"]["StreamingQueryEventData"];
                 };
             };
-            /** @description The request body is not valid JSON or could not be read. */
+            /** @description The request contains an unknown query parameter, or the body is invalid JSON or could not be read. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -1117,7 +1170,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description The query job ID is invalid. */
+            /** @description The query job ID is invalid or a query parameter is unknown. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -1183,7 +1236,7 @@ export interface operations {
                     "text/event-stream": string;
                 };
             };
-            /** @description The query job ID or query parameters are invalid. */
+            /** @description The query job ID is invalid, or a query parameter is unknown or has an invalid value. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -1235,7 +1288,7 @@ export interface operations {
                     "text/event-stream": components["schemas"]["TimelineBucket"];
                 };
             };
-            /** @description The query job ID is invalid or the job has no timeline configuration. */
+            /** @description The query job ID is invalid, the request contains an unknown query parameter, or the job has no timeline configuration. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -1280,12 +1333,14 @@ export interface operations {
                     "application/json": components["schemas"]["StreamFileMetadata"];
                 };
             };
-            /** @description The request body isn't valid JSON, the package's storage engine isn't clp-s, or `log_event_idx` exceeds `i64::MAX` */
+            /** @description The request contains an unknown query parameter, the body isn't valid JSON, the package's storage engine isn't clp-s, or `log_event_idx` exceeds `i64::MAX` */
             400: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "text/plain": string;
+                };
             };
             /** @description The extraction job succeeded, but none of the archive's stream files contains the log event */
             404: {

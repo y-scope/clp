@@ -55,6 +55,8 @@ struct ListParams {
         ),
         (
             status = BAD_REQUEST,
+            body = String,
+            content_type = "text/plain",
             description = "The query string is malformed (e.g., `path` is repeated); `path` is \
                 missing, doesn't start with `/`, has a `..` component, or contains a NUL \
                 character or a line break; the query has an unknown parameter; the package's \

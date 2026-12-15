@@ -1,12 +1,14 @@
 //! Routes that extract stream files for the `WebUI`'s log viewer.
 
 use axum::Json;
+use axum::extract::Query;
 use axum::extract::State;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 use crate::routes::AppState;
 use crate::routes::HandlerError;
+use crate::routes::NoQueryParams;
 use crate::routes::webui::log_unexpected_error;
 use crate::webui_client::StreamFileExtraction;
 use crate::webui_client::StreamFileMetadata;
@@ -36,8 +38,11 @@ pub(super) fn router() -> OpenApiRouter<AppState> {
         (status = OK, body = StreamFileMetadata),
         (
             status = BAD_REQUEST,
-            description = "The request body isn't valid JSON, the package's storage engine isn't \
-                clp-s, or `log_event_idx` exceeds `i64::MAX`"
+            body = String,
+            content_type = "text/plain",
+            description = "The request contains an unknown query parameter, the body isn't valid \
+                JSON, the package's storage engine isn't clp-s, or `log_event_idx` exceeds \
+                `i64::MAX`"
         ),
         (
             status = NOT_FOUND,
@@ -70,6 +75,7 @@ pub(super) fn router() -> OpenApiRouter<AppState> {
 )]
 async fn extract_stream_file(
     State(client): State<WebuiClient>,
+    _: Query<NoQueryParams>,
     Json(extraction): Json<StreamFileExtraction>,
 ) -> Result<Json<StreamFileMetadata>, HandlerError> {
     let metadata = client

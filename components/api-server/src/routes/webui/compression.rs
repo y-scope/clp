@@ -1,6 +1,7 @@
 //! Routes that submit compression jobs from the `WebUI`'s compression form.
 
 use axum::Json;
+use axum::extract::Query;
 use axum::extract::State;
 use axum::http::StatusCode;
 use utoipa_axum::router::OpenApiRouter;
@@ -8,6 +9,7 @@ use utoipa_axum::routes;
 
 use crate::routes::AppState;
 use crate::routes::HandlerError;
+use crate::routes::NoQueryParams;
 use crate::routes::webui::log_unexpected_error;
 use crate::webui_client::CompressionJob;
 use crate::webui_client::CompressionJobCreation;
@@ -36,9 +38,12 @@ pub(super) fn router() -> OpenApiRouter<AppState> {
         (status = CREATED, body = CompressionJob, description = "The submitted compression job"),
         (
             status = BAD_REQUEST,
-            description = "The request body isn't valid JSON; the package's storage engine isn't \
-                clp-s or its logs input isn't on the filesystem; `paths` is empty; or a path \
-                resolves to outside the logs-input mount point through a symlink"
+            body = String,
+            content_type = "text/plain",
+            description = "The request contains an unknown query parameter; the body isn't valid \
+                JSON; the package's storage engine isn't clp-s or its logs input isn't on the \
+                filesystem; `paths` is empty; or a path resolves to outside the logs-input mount \
+                point through a symlink"
         ),
         (
             status = NOT_FOUND,
@@ -65,6 +70,7 @@ pub(super) fn router() -> OpenApiRouter<AppState> {
 )]
 async fn submit_compression_job(
     State(client): State<WebuiClient>,
+    _: Query<NoQueryParams>,
     Json(creation): Json<CompressionJobCreation>,
 ) -> Result<(StatusCode, Json<CompressionJob>), HandlerError> {
     let job = client

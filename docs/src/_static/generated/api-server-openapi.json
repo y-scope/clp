@@ -26,6 +26,16 @@
                 }
               }
             }
+          },
+          "400": {
+            "description": "Unknown query parameter.",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           }
         }
       }
@@ -77,7 +87,7 @@
             }
           },
           "400": {
-            "description": "The request body is not valid JSON or could not be read.",
+            "description": "The request contains an unknown query parameter, or the body is invalid JSON or could not be read.",
             "content": {
               "text/plain": {
                 "schema": {
@@ -163,7 +173,7 @@
             }
           },
           "400": {
-            "description": "The request body is not valid JSON or could not be read.",
+            "description": "The request contains an unknown query parameter, or the body is invalid JSON or could not be read.",
             "content": {
               "text/plain": {
                 "schema": {
@@ -230,7 +240,7 @@
             "description": "The cancellation request was submitted successfully."
           },
           "400": {
-            "description": "The query job ID is invalid.",
+            "description": "The query job ID is invalid or a query parameter is unknown.",
             "content": {
               "text/plain": {
                 "schema": {
@@ -299,7 +309,7 @@
             }
           },
           "400": {
-            "description": "The query job ID or query parameters are invalid.",
+            "description": "The query job ID is invalid, or a query parameter is unknown or has an invalid value.",
             "content": {
               "text/plain": {
                 "schema": {
@@ -350,7 +360,7 @@
             }
           },
           "400": {
-            "description": "The query job ID is invalid or the job has no timeline configuration.",
+            "description": "The query job ID is invalid, the request contains an unknown query parameter, or the job has no timeline configuration.",
             "content": {
               "text/plain": {
                 "schema": {

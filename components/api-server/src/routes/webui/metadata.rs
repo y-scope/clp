@@ -18,6 +18,7 @@ use utoipa_axum::routes;
 
 use crate::routes::AppState;
 use crate::routes::HandlerError;
+use crate::routes::NoQueryParams;
 use crate::routes::webui::log_unexpected_error;
 use crate::webui_client::CompressionMetadata;
 use crate::webui_client::WebuiClient;
@@ -69,11 +70,14 @@ struct TimestampColumnNamesPath {
     description = "Gets the names of all live datasets.",
     responses(
         (status = OK, body = Vec<String>),
+        (status = BAD_REQUEST, body = String, content_type = "text/plain",
+            description = "Unknown query parameter"),
         (status = INTERNAL_SERVER_ERROR)
     )
 )]
 async fn datasets(
     State(client): State<WebuiClient>,
+    _: Query<NoQueryParams>,
 ) -> Result<Json<Vec<DatasetName>>, HandlerError> {
     let names = client
         .get_dataset_names()
@@ -94,7 +98,8 @@ async fn datasets(
             description = "The time range, or `null` when the datasets have no archives, including \
                 when no datasets are given."
         ),
-        (status = BAD_REQUEST, description = "Invalid dataset name, or unknown query parameter"),
+        (status = BAD_REQUEST, body = String, content_type = "text/plain",
+            description = "Invalid dataset name, or unknown query parameter"),
         (status = NOT_FOUND, description = "Dataset not found or marked as deleted"),
         (status = INTERNAL_SERVER_ERROR)
     )
@@ -117,11 +122,14 @@ async fn time_range(
         sizes) across all live datasets.",
     responses(
         (status = OK, body = SpaceSavings),
+        (status = BAD_REQUEST, body = String, content_type = "text/plain",
+            description = "Unknown query parameter"),
         (status = INTERNAL_SERVER_ERROR)
     )
 )]
 async fn space_savings(
     State(client): State<WebuiClient>,
+    _: Query<NoQueryParams>,
 ) -> Result<Json<SpaceSavings>, HandlerError> {
     let space_savings = client
         .get_space_savings()
@@ -140,11 +148,14 @@ async fn space_savings(
             body = Option<ArchiveTimestampRange>,
             description = "The time range, or `null` when no data has been ingested yet."
         ),
+        (status = BAD_REQUEST, body = String, content_type = "text/plain",
+            description = "Unknown query parameter"),
         (status = INTERNAL_SERVER_ERROR)
     )
 )]
 async fn ingested_time_range(
     State(client): State<WebuiClient>,
+    _: Query<NoQueryParams>,
 ) -> Result<Json<Option<ArchiveTimestampRange>>, HandlerError> {
     let ingested_time_range = client
         .get_ingested_time_range()
@@ -160,13 +171,15 @@ async fn ingested_time_range(
     params(TimestampColumnNamesPath),
     responses(
         (status = OK, body = Vec<String>),
-        (status = BAD_REQUEST, description = "Invalid dataset name"),
+        (status = BAD_REQUEST, body = String, content_type = "text/plain",
+            description = "Invalid dataset name, or unknown query parameter"),
         (status = NOT_FOUND, description = "Dataset not found or marked as deleted"),
         (status = INTERNAL_SERVER_ERROR)
     )
 )]
 async fn timestamp_column_names(
     State(client): State<WebuiClient>,
+    _: Query<NoQueryParams>,
     Path(TimestampColumnNamesPath { dataset_name }): Path<TimestampColumnNamesPath>,
 ) -> Result<Json<Vec<String>>, HandlerError> {
     let names = client
@@ -185,11 +198,14 @@ async fn timestamp_column_names(
         config, one of its sections, or one of its display fields has an unexpected type.",
     responses(
         (status = OK, body = Vec<CompressionMetadata>),
+        (status = BAD_REQUEST, body = String, content_type = "text/plain",
+            description = "Unknown query parameter"),
         (status = INTERNAL_SERVER_ERROR)
     )
 )]
 async fn compression_metadata(
     State(client): State<WebuiClient>,
+    _: Query<NoQueryParams>,
 ) -> Result<Json<Vec<CompressionMetadata>>, HandlerError> {
     let compression_metadata = client
         .get_compression_metadata()
