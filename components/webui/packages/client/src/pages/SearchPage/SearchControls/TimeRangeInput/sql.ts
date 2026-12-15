@@ -7,8 +7,8 @@ import {DEFAULT_TIME_RANGE} from "./utils";
 
 /**
  * Fetches the earliest and latest log entry timestamps ("all time" range)
- * from the configured storage engine (CLP or CLPS). Falls back to the default
- * time range when no archives have been ingested yet.
+ * across the selected datasets. Falls back to the default time range when no
+ * archives have been ingested yet.
  *
  * @param selectedDatasets
  * @return
@@ -29,8 +29,8 @@ const fetchAllTimeRange = async (selectedDatasets: string[]): Promise<[Dayjs, Da
     }
 
     return [
-        dayjs.utc(data.begin_timestamp),
-        dayjs.utc(data.end_timestamp),
+        dayjs.utc(data.begin_timestamp_millisecs),
+        dayjs.utc(data.end_timestamp_millisecs),
     ];
 };
 

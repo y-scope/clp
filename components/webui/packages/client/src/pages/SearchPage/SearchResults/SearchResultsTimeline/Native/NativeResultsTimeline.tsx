@@ -37,7 +37,6 @@ const NativeResultsTimeline = () => {
             updateTimeRange,
             updateTimeRangeOption,
             updateTimelineConfig,
-            updateQueriedDatasets,
         } = useSearchStore.getState();
 
         // Update range picker selection to match zoomed range.
@@ -55,7 +54,6 @@ const NativeResultsTimeline = () => {
 
             return;
         }
-        updateQueriedDatasets(selectedDatasets);
 
         handleQuerySubmit({
             datasets: selectedDatasets,

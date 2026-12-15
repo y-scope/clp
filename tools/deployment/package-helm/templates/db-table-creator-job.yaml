@@ -47,8 +47,6 @@ spec:
                 secretKeyRef:
                   name: {{ include "clp.fullname" . }}-database
                   key: "username"
-            - name: "PYTHONPATH"
-              value: "/opt/clp/lib/python3/site-packages"
           {{- include "clp.createResourceLimits" (dict
               "root" .
               "component" "dbTableCreator"
@@ -59,10 +57,8 @@ spec:
               subPath: "clp-config.yaml"
               readOnly: true
           command: [
-            "python3", "-u",
-            "-m", "clp_py_utils.create-db-tables",
-            "--config", "/etc/clp-config.yaml",
-            "--storage-engine", {{ .Values.clpConfig.package.storage_engine | quote }}
+            "/opt/clp/bin/db-table-creator",
+            "--config", "/etc/clp-config.yaml"
           ]
       volumes:
         - name: "config"

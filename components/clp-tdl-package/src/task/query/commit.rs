@@ -4,11 +4,12 @@ use std::time::Instant;
 
 use anyhow::Context;
 use clp_rust_utils::clp_config::package::config::SpiderTaskExecutorConfig;
-use clp_rust_utils::database::mysql::create_clp_db_mysql_pool;
+use clp_rust_utils::job_config::QUERY_JOBS_TABLE_NAME;
 use clp_rust_utils::job_config::QueryJobId;
 use clp_rust_utils::timeline;
 use clp_rust_utils::timeline::COMMIT_MARKER_ID;
 use clp_rust_utils::timeline::merge_archive_buckets;
+use const_format::formatcp;
 use futures::TryStreamExt;
 use mongodb::Client;
 use mongodb::Collection;
@@ -20,8 +21,8 @@ use mongodb::options::ReplaceOneModel;
 use mongodb::options::SelectionCriteria;
 use spider_core::types::id::JobId;
 
+use crate::common::clp_db_client;
 use crate::task::query::results_cache::parse_results_cache_uri;
-use crate::task::utils::db_credentials_from_env;
 
 /// Reduces successful archive buckets and publishes the completed histogram.
 ///
@@ -31,8 +32,7 @@ use crate::task::utils::db_credentials_from_env;
 ///
 /// ## Forwarded from calls
 ///
-/// * [`db_credentials_from_env`]'s errors.
-/// * [`create_clp_db_mysql_pool`]'s errors.
+/// * [`clp_db_client`]'s errors.
 /// * [`sqlx::query::QueryScalar::fetch_optional`]'s errors.
 /// * [`parse_results_cache_uri`]'s errors.
 /// * [`Client::with_options`]'s errors.
@@ -46,23 +46,21 @@ pub(super) async fn commit_timeline_results(
     spider_job_id: JobId,
     config: &SpiderTaskExecutorConfig,
 ) -> anyhow::Result<()> {
-    let pool = create_clp_db_mysql_pool(&config.database, &db_credentials_from_env()?, 1)
-        .await
-        .context("failed to create the CLP DB connection pool")?;
     // yscope-linter: allow(errors-doc-opaque): `.with_context(..)` is on the looked-up `Option`,
     // whose `None` is documented under `## Forwarded from values`
-    let query_job_id: QueryJobId =
-        sqlx::query_scalar("SELECT id FROM query_jobs WHERE spider_id = ?")
-            .bind(spider_job_id.get())
-            .fetch_optional(&pool)
-            .await
-            .context("failed to look up the CLP query job")?
-            .with_context(|| {
-                format!(
-                    "no CLP query job found for spider job {}",
-                    spider_job_id.get()
-                )
-            })?;
+    let query_job_id: QueryJobId = sqlx::query_scalar(formatcp!(
+        "SELECT `id` FROM `{QUERY_JOBS_TABLE_NAME}` WHERE `spider_id` = ?"
+    ))
+    .bind(spider_job_id.get())
+    .fetch_optional(clp_db_client().await?.pool())
+    .await
+    .context("failed to look up the CLP query job")?
+    .with_context(|| {
+        format!(
+            "no CLP query job found for spider job {}",
+            spider_job_id.get()
+        )
+    })?;
     let collection_name = timeline::collection_name(query_job_id);
     let started = Instant::now();
     tracing::info!(query_job_id, "Started timeline commit.");

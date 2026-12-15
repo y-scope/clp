@@ -101,7 +101,7 @@ pub fn create_compression_jobs_table_statement(
         "CREATE TABLE IF NOT EXISTS `{COMPRESSION_JOBS_TABLE_NAME}` (
             `id` INT NOT NULL AUTO_INCREMENT,
             `status` INT NOT NULL DEFAULT '{pending}',
-            `status_msg` VARCHAR(512) NOT NULL DEFAULT '',
+            `status_msg` TEXT NOT NULL DEFAULT (''),
             `creation_time` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
             `start_time` DATETIME(3) NULL DEFAULT NULL,
             `update_time` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP()

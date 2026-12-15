@@ -11,6 +11,7 @@
 #include <utility>
 #include <vector>
 
+#include <absl/container/flat_hash_set.h>
 #include <fmt/compile.h>
 #include <string_utils/string_utils.hpp>
 #include <utils/profiling/ScopedProfiler.hpp>
@@ -815,7 +816,7 @@ bool QueryRunner::evaluate_clp_string_filter(
 bool QueryRunner::evaluate_var_string_filter(
         FilterOperation op,
         std::vector<VariableStringColumnReader*> const& readers,
-        std::unordered_set<variable_dictionary_id_t> const* matching_vars
+        absl::flat_hash_set<variable_dictionary_id_t> const* matching_vars
 ) const {
     if (FilterOperation::EXISTS == op || FilterOperation::NEXISTS == op) {
         return true;
@@ -827,7 +828,7 @@ bool QueryRunner::evaluate_var_string_filter(
 
     for (VariableStringColumnReader* reader : readers) {
         auto const id = reader->get_variable_id(m_cur_message);
-        bool matched = matching_vars->count(id) > 0;
+        bool const matched{matching_vars->contains(id)};
 
         if ((FilterOperation::EQ == op) == matched) {
             return true;
@@ -1157,7 +1158,7 @@ auto QueryRunner::get_or_build_clp_query(std::string const& query_string) -> clp
 }
 
 auto QueryRunner::get_or_build_var_matches(std::string const& query_string)
-        -> std::unordered_set<variable_dictionary_id_t>* {
+        -> absl::flat_hash_set<variable_dictionary_id_t>* {
     auto const [it, inserted]{m_string_var_match_map.try_emplace(query_string)};
     auto& matching_vars{it->second};
     if (false == inserted) {

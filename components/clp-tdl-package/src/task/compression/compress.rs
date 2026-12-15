@@ -11,7 +11,9 @@ use std::process::Stdio;
 use std::sync::Arc;
 
 use anyhow::Context;
+use clp_rust_utils::archive::ArchiveTimestampRange;
 use clp_rust_utils::archive::ArchiveUuid;
+use clp_rust_utils::archive::NewArchive;
 use clp_rust_utils::aws::AWS_DEFAULT_REGION;
 use clp_rust_utils::clp_config::package::config::ArchiveOutput;
 use clp_rust_utils::clp_config::package::config::ArchiveOutputStorage;
@@ -19,16 +21,18 @@ use clp_rust_utils::clp_config::package::config::Database;
 use clp_rust_utils::clp_config::package::config::LOGS_INPUT_MOUNT_POINT;
 use clp_rust_utils::clp_config::package::config::SpiderTaskExecutorConfig;
 use clp_rust_utils::clp_config::package::config::StorageEngine;
+use clp_rust_utils::dataset::DatasetId;
 use clp_rust_utils::dataset::DatasetName;
 use clp_rust_utils::logs_input::LogsInputMountPoint;
 use clp_rust_utils::s3::generate_s3_url;
-use clp_rust_utils::task_io::compression::ArchiveMetadata;
 use clp_rust_utils::task_io::compression::ClpSCompressionOption;
+use clp_rust_utils::task_io::compression::CompressionDataset;
 use clp_rust_utils::task_io::compression::CompressionTaskOutput;
 use clp_rust_utils::task_io::compression::FsInputSource;
 use clp_rust_utils::task_io::compression::S3InputSource;
 use clp_rust_utils::types::non_empty_string::ExpectedNonEmpty;
 use non_empty_string::NonEmptyString;
+use serde::Deserialize;
 
 use crate::common::clp_home;
 use crate::common::runtime;
@@ -147,7 +151,7 @@ pub(super) fn compress<SourceType: Source>(
     ctx: &spider_tdl::TaskContext,
     config: &SpiderTaskExecutorConfig,
     clp_s_option: &ClpSCompressionOption,
-    dataset: DatasetName,
+    dataset: CompressionDataset,
     input_source: SourceType,
 ) -> anyhow::Result<CompressionTaskOutput> {
     if StorageEngine::ClpS != config.package.storage_engine {
@@ -174,7 +178,7 @@ pub(super) fn compress<SourceType: Source>(
 
     let dataset_dir = config
         .abs_archive_output_staging(clp_home)
-        .join(dataset.as_str());
+        .join(dataset.name.as_str());
     let archive_dir = dataset_dir.join(format!(
         ".compression-{}-{}-{}-{}",
         ctx.job_id(),
@@ -208,6 +212,7 @@ pub(super) fn compress<SourceType: Source>(
         &mut tmp_file_deleter,
     )?;
 
+    let dataset_id = dataset.id;
     let destination = match &config.archive_output.storage {
         ArchiveOutputStorage::Fs { .. } => Destination::Fs {
             directory: dataset_dir,
@@ -228,7 +233,7 @@ pub(super) fn compress<SourceType: Source>(
             destination,
             indexer_bin,
             database: config.database.clone(),
-            dataset: dataset.clone(),
+            dataset,
         },
     )?;
 
@@ -238,7 +243,10 @@ pub(super) fn compress<SourceType: Source>(
         task_instance_id = % ctx.task_instance_id(),
         "CLP compression task completed successfully.",
     );
-    Ok(CompressionTaskOutput { dataset, archives })
+    Ok(CompressionTaskOutput {
+        dataset_id,
+        archives,
+    })
 }
 
 /// How the original input list's entries are authenticated.
@@ -440,7 +448,7 @@ struct ArchiveFinisher {
     destination: Destination,
     indexer_bin: PathBuf,
     database: Database,
-    dataset: DatasetName,
+    dataset: CompressionDataset,
 }
 
 impl ArchiveFinisher {
@@ -453,12 +461,12 @@ impl ArchiveFinisher {
     /// * [`Destination::finish`]'s errors.
     async fn finish(self, local_path: PathBuf, archive_uuid: ArchiveUuid) -> anyhow::Result<()> {
         let index_path = local_path.clone();
-        let dataset = self.dataset.clone();
+        let dataset_id = self.dataset.id;
         let indexing_task = tokio::task::spawn_blocking(move || {
-            run_indexer(&self.indexer_bin, &self.database, &dataset, &index_path)
+            run_indexer(&self.indexer_bin, &self.database, dataset_id, &index_path)
         });
         self.destination
-            .finish(&local_path, archive_uuid, &self.dataset, indexing_task)
+            .finish(&local_path, archive_uuid, &self.dataset.name, indexing_task)
             .await
             .inspect_err(|e| {
                 tracing::error!(
@@ -469,6 +477,20 @@ impl ArchiveFinisher {
                 );
             })
     }
+}
+
+/// The stats that clp-s prints for an archive with `--print-archive-stats`.
+///
+/// NOTE: clp-s emits a superset of these fields per line; unknown fields are ignored.
+#[derive(Deserialize)]
+struct ArchiveStats {
+    // `clp-s --print-archive-stats` names the archive's UUID `id`.
+    #[serde(rename = "id")]
+    uuid: ArchiveUuid,
+    begin_timestamp: i64,
+    end_timestamp: i64,
+    size: u64,
+    uncompressed_size: u64,
 }
 
 /// Runs compression and waits for all archive indexing and publication to finish.
@@ -504,11 +526,11 @@ fn run_compression(
     clp_s_option: &ClpSCompressionOption,
     input: &ClpSInput,
     finisher: &ArchiveFinisher,
-) -> anyhow::Result<Vec<ArchiveMetadata>> {
+) -> anyhow::Result<Vec<NewArchive>> {
     const MAX_FINISHERS: usize = 4;
     let mut archives = Vec::new();
     let mut finishers = tokio::task::JoinSet::new();
-    let archive_callback = |archive: ArchiveMetadata| {
+    let archive_callback = |archive: NewArchive| {
         if finishers.len() >= MAX_FINISHERS {
             // yscope-linter: allow(errors-doc-opaque): the joined finisher's join error and errors
             runtime
@@ -715,7 +737,7 @@ fn run_clp_s(
     archive_dir: &Path,
     clp_s_option: &ClpSCompressionOption,
     input: &ClpSInput,
-    mut on_archive: impl FnMut(ArchiveMetadata) -> anyhow::Result<()>,
+    mut on_archive: impl FnMut(NewArchive) -> anyhow::Result<()>,
 ) -> anyhow::Result<()> {
     let credential_env = match input {
         ClpSInput::FilesFrom(input_list) => input_list.auth.credential_env(),
@@ -820,23 +842,29 @@ fn kill_clp_s_and_read_stderr(
     }
 }
 
-/// Parses a single clp-s `--print-archive-stats` stdout line into an [`ArchiveMetadata`].
-///
-/// NOTE: clp-s emits a superset of [`ArchiveMetadata`]'s fields per line; unknown fields are
-/// ignored.
+/// Parses a single clp-s `--print-archive-stats` stdout line into a [`NewArchive`].
 ///
 /// # Returns
 ///
-/// The parsed [`ArchiveMetadata`] on success.
+/// The parsed [`NewArchive`] on success.
 ///
 /// # Errors
 ///
 /// ## Forwarded from calls
 ///
 /// * [`serde_json::from_str`]'s errors.
-fn parse_archive_stats(line: &str) -> anyhow::Result<ArchiveMetadata> {
-    serde_json::from_str(line)
-        .with_context(|| format!("failed to parse clp-s archive stats: {line}"))
+/// * [`ArchiveTimestampRange::new`]'s errors.
+fn parse_archive_stats(line: &str) -> anyhow::Result<NewArchive> {
+    let stats: ArchiveStats = serde_json::from_str(line)
+        .with_context(|| format!("failed to parse clp-s archive stats: {line}"))?;
+    let timestamp_range = ArchiveTimestampRange::new(stats.begin_timestamp, stats.end_timestamp)
+        .with_context(|| format!("invalid timestamp range in clp-s archive stats: {line}"))?;
+    Ok(NewArchive {
+        uuid: stats.uuid,
+        timestamp_range,
+        num_uncompressed_bytes: stats.uncompressed_size,
+        num_compressed_bytes: stats.size,
+    })
 }
 
 /// Builds the log-converter command-line arguments for converting unstructured logs.
@@ -937,7 +965,7 @@ fn run_log_converter(
 /// The ordered `indexer` arguments.
 fn build_indexer_args(
     database: &Database,
-    dataset: &DatasetName,
+    dataset_id: DatasetId,
     archive_path: &Path,
 ) -> Vec<OsString> {
     vec![
@@ -952,7 +980,7 @@ fn build_indexer_args(
         OsString::from(&database.names.clp),
         OsString::from("--db-table-prefix"),
         OsString::from(&database.table_prefix),
-        OsString::from(dataset.as_str()),
+        OsString::from(dataset_id.to_string()),
         archive_path.as_os_str().to_os_string(),
     ]
 }
@@ -975,11 +1003,11 @@ fn build_indexer_args(
 fn run_indexer(
     indexer_bin: &Path,
     database: &Database,
-    dataset: &DatasetName,
+    dataset_id: DatasetId,
     archive_path: &Path,
 ) -> anyhow::Result<()> {
     let status = Command::new(indexer_bin)
-        .args(build_indexer_args(database, dataset, archive_path))
+        .args(build_indexer_args(database, dataset_id, archive_path))
         .status()
         .with_context(|| format!("failed to spawn indexer at {}", indexer_bin.display()))?;
     if !status.success() {
@@ -1004,16 +1032,20 @@ mod tests {
     use std::path::Path;
     use std::path::PathBuf;
 
+    use clp_rust_utils::archive::ArchiveTimestampRange;
+    use clp_rust_utils::archive::NewArchive;
     use clp_rust_utils::clp_config::AwsAuthentication;
     use clp_rust_utils::clp_config::package::config::FsIngestion;
     use clp_rust_utils::clp_config::package::config::LogsInput;
     use clp_rust_utils::clp_config::package::config::Package;
     use clp_rust_utils::clp_config::package::config::SpiderTaskExecutorConfig;
     use clp_rust_utils::clp_config::package::config::StorageEngine;
+    use clp_rust_utils::dataset::DatasetId;
     use clp_rust_utils::dataset::DatasetName;
     use clp_rust_utils::logs_input::LogsInputMountPoint;
     use clp_rust_utils::logs_input::LogsInputPath;
     use clp_rust_utils::task_io::compression::ClpSCompressionOption;
+    use clp_rust_utils::task_io::compression::CompressionDataset;
     use clp_rust_utils::task_io::compression::FsInputSource;
     use clp_rust_utils::task_io::compression::S3InputSource;
     use clp_rust_utils::types::non_empty_string::ExpectedNonEmpty;
@@ -1042,6 +1074,12 @@ mod tests {
         timestamp_key: None,
         unstructured: false,
     };
+
+    const ARCHIVE_STATS: &str = concat!(
+        r#"{"id":"018e90e5-8b2a-4a61-a2fc-cac799936caf","begin_timestamp":1000,"#,
+        r#""end_timestamp":2000,"uncompressed_size":4096,"size":512,"range_index":[],"#,
+        r#""is_split":false}"#,
+    );
 
     struct FsFixture {
         root: PathBuf,
@@ -1112,7 +1150,7 @@ mod tests {
             &task_context,
             &FsFixture::config(),
             &BASE_OPTION,
-            DatasetName::default(),
+            default_dataset(),
             source,
         )
         .expect_err("empty input must fail before runtime or output setup");
@@ -1372,7 +1410,7 @@ mod tests {
             &task_context,
             &FsFixture::config(),
             &BASE_OPTION,
-            DatasetName::default(),
+            default_dataset(),
             source,
         )
         .expect_err("empty input must fail before mount or output setup");
@@ -1479,7 +1517,7 @@ mod tests {
             &task_context,
             &config,
             &BASE_OPTION,
-            DatasetName::default(),
+            default_dataset(),
             FsInputSource { file_paths: vec![] },
         )
         .expect_err("unsupported engine must be rejected before input processing");
@@ -1572,7 +1610,7 @@ mod tests {
             },
             indexer_bin: PathBuf::from("/bin/false"),
             database: super::Database::default(),
-            dataset: DatasetName::default(),
+            dataset: default_dataset(),
         }
         .finish(staged_archive.clone(), archive_uuid)
         .await
@@ -1592,6 +1630,33 @@ mod tests {
     }
 
     #[test]
+    fn parse_archive_stats_converts_stats_into_new_archive() -> anyhow::Result<()> {
+        assert_eq!(
+            parse_archive_stats(ARCHIVE_STATS)?,
+            NewArchive {
+                uuid: "018e90e5-8b2a-4a61-a2fc-cac799936caf".parse()?,
+                timestamp_range: ArchiveTimestampRange::new(1000, 2000)?,
+                num_uncompressed_bytes: 4096,
+                num_compressed_bytes: 512,
+            }
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn parse_archive_stats_rejects_begin_after_end() -> anyhow::Result<()> {
+        let mut stats: serde_json::Value = serde_json::from_str(ARCHIVE_STATS)?;
+        stats["begin_timestamp"] = 2001.into();
+        let line = stats.to_string();
+        let error = parse_archive_stats(&line).expect_err("a begin after the end must fail");
+        assert_eq!(
+            error.to_string(),
+            format!("invalid timestamp range in clp-s archive stats: {line}")
+        );
+        Ok(())
+    }
+
+    #[test]
     fn build_indexer_args_uses_mysql_and_expected_order() {
         use clp_rust_utils::clp_config::package::config::ClpDbNames;
         use clp_rust_utils::clp_config::package::config::Database;
@@ -1606,11 +1671,7 @@ mod tests {
         };
 
         assert_eq!(
-            build_indexer_args(
-                &database,
-                &DatasetName::default(),
-                Path::new("/archives/abc")
-            ),
+            build_indexer_args(&database, DatasetId::new(3), Path::new("/archives/abc")),
             vec![
                 OsString::from("--db-type"),
                 OsString::from("mysql"),
@@ -1622,9 +1683,19 @@ mod tests {
                 OsString::from("clp-db"),
                 OsString::from("--db-table-prefix"),
                 OsString::from("clp_"),
-                OsString::from("default"),
+                OsString::from("3"),
                 OsString::from("/archives/abc"),
             ]
         );
+    }
+
+    /// # Returns
+    ///
+    /// The default dataset, with an arbitrary ID.
+    fn default_dataset() -> CompressionDataset {
+        CompressionDataset {
+            id: DatasetId::new(1),
+            name: DatasetName::default(),
+        }
     }
 }

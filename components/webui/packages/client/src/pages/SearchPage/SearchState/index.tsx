@@ -29,7 +29,6 @@ const SEARCH_STATE_DEFAULT = Object.freeze({
     numSearchResultsMetadata: 0,
     numSearchResultsTable: 0,
     numSearchResultsTimeline: 0,
-    queriedDatasets: [],
     queryIsCaseSensitive: false,
     queryString: "",
     searchJobId: null,
@@ -73,12 +72,6 @@ interface SearchState {
      * The number of timeline results.
      */
     numSearchResultsTimeline: number;
-
-    /**
-     * Datasets that were included in the most recently submitted query. Separate from
-     * `selectedDatasets` so that post-submission UI changes don't affect in-flight query state.
-     */
-    queriedDatasets: string[];
 
     /**
      * Whether the query is case sensitive.
@@ -151,7 +144,6 @@ interface SearchState {
     updateNumSearchResultsMetadata: (num: number) => void;
     updateNumSearchResultsTable: (num: number) => void;
     updateNumSearchResultsTimeline: (num: number) => void;
-    updateQueriedDatasets: (datasets: string[]) => void;
     updateQueryIsCaseSensitive: (newValue: boolean) => void;
     updateQueryString: (query: string) => void;
     updateSearchJobId: (id: string | null) => void;
@@ -239,9 +231,6 @@ const useSearchStore = create<SearchState>((set, get) => ({
     },
     updateNumSearchResultsTimeline: (num) => {
         set({numSearchResultsTimeline: num});
-    },
-    updateQueriedDatasets: (datasets) => {
-        set({queriedDatasets: datasets});
     },
     updateQueryIsCaseSensitive: (newValue) => {
         set({queryIsCaseSensitive: newValue});
