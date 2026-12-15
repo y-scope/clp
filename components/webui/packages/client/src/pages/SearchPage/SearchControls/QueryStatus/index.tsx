@@ -112,9 +112,9 @@ const QueryStatus = () => {
                 </>
             )}
             {(searchUiState === SEARCH_UI_STATE.DEFAULT ||
-                searchUiState === SEARCH_UI_STATE.CANCELLED) && (
+                searchUiState === SEARCH_UI_STATE.CANCELLATION_REQUESTED) && (
                 <>
-                    {searchUiState === SEARCH_UI_STATE.CANCELLED && (
+                    {searchUiState === SEARCH_UI_STATE.CANCELLATION_REQUESTED && (
                         <>
                             <Text strong={true}>Cancellation requested</Text>
                             <Text type={"secondary"}>

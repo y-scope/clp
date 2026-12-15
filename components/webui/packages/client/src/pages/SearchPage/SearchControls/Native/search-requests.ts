@@ -114,9 +114,9 @@ const handleQueryCancel = (jobId: number) => {
     cancelQuery(jobId)
         .then(() => {
             if (jobId.toString() === useSearchStore.getState().searchJobId) {
-                store.updateSearchUiState(SEARCH_UI_STATE.CANCELLED);
+                store.updateSearchUiState(SEARCH_UI_STATE.CANCELLATION_REQUESTED);
+                console.debug("Cancellation requested for search job:", jobId);
             }
-            console.debug("Query cancelled successfully");
         })
         .catch((err: unknown) => {
             console.error("Failed to cancel query:", err);

@@ -60,7 +60,7 @@ describe("native search output completion", () => {
 
     it.each([
         SEARCH_UI_STATE.FAILED,
-        SEARCH_UI_STATE.CANCELLED,
+        SEARCH_UI_STATE.CANCELLATION_REQUESTED,
     ])("preserves terminal state %s when published hits arrive", (outcome) => {
         const {completeNativeOutput, failNativeOutput} = useSearchStore.getState();
         if (SEARCH_UI_STATE.FAILED === outcome) {

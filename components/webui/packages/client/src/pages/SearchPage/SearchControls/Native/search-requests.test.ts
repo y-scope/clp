@@ -27,22 +27,27 @@ vi.mock("../../../../config", () => ({SETTINGS_STORAGE_ENGINE: "clp-s"}));
 describe("native search cancellation", () => {
     beforeEach(() => {
         vi.clearAllMocks();
-        vi.mocked(cancelQuery).mockImplementation(() => Promise.resolve());
-        vi.mocked(submitQuery).mockResolvedValue(2);
-        useSearchStore.setState({...SEARCH_STATE_DEFAULT, hitsComplete: true});
-        useSearchStore.getState().setNativeSearchJob("1", 1);
+        useSearchStore.setState(SEARCH_STATE_DEFAULT);
+        const store = useSearchStore.getState();
+        store.setNativeSearchJob("1", 1);
+        store.completeNativeOutput("1", {type: "hits", results: []});
     });
 
     it.each([
         {limit: {maxNumResults: 1}, expected: 1},
         {limit: {}, expected: SEARCH_STATE_DEFAULT.submittedMaxNumResults},
     ])("can cancel while the timeline runs and resubmit with $limit", async ({limit, expected}) => {
+        const cancellation = Promise.resolve();
+        vi.mocked(cancelQuery).mockReturnValueOnce(cancellation);
         handleQueryCancel(1);
         expect(cancelQuery).toHaveBeenCalledWith(1);
         expect(useSearchStore.getState().searchUiState).toBe(SEARCH_UI_STATE.QUERYING);
-        await Promise.resolve();
-        expect(useSearchStore.getState().searchUiState).toBe(SEARCH_UI_STATE.CANCELLED);
+        await cancellation;
+        expect(useSearchStore.getState().searchUiState)
+            .toBe(SEARCH_UI_STATE.CANCELLATION_REQUESTED);
 
+        const submission = Promise.resolve(2);
+        vi.mocked(submitQuery).mockReturnValueOnce(submission);
         handleQuerySubmit({
             datasets: ["default"],
             ignoreCase: false,
@@ -52,7 +57,7 @@ describe("native search cancellation", () => {
             timestampBegin: null,
             timestampEnd: null,
         });
-        await Promise.resolve();
+        await submission;
         expect(useSearchStore.getState()).toMatchObject({
             aggregationJobId: "2",
             hitsComplete: false,
@@ -63,9 +68,16 @@ describe("native search cancellation", () => {
     });
 
     it("ignores a cancellation response after another job becomes active", async () => {
+        let resolveCancellation!: () => void;
+        const cancellation = new Promise<void>((resolve) => {
+            resolveCancellation = resolve;
+        });
+
+        vi.mocked(cancelQuery).mockReturnValueOnce(cancellation);
         handleQueryCancel(1);
         useSearchStore.getState().setNativeSearchJob("2", 1);
-        await Promise.resolve();
+        resolveCancellation();
+        await cancellation;
         expect(useSearchStore.getState().searchUiState).toBe(SEARCH_UI_STATE.QUERYING);
     });
 });
