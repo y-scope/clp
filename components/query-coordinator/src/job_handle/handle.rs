@@ -5,7 +5,7 @@ use std::num::NonZeroU64;
 use std::num::NonZeroUsize;
 use std::time::Duration;
 
-use clp_rust_utils::clp_config::package::config::Database;
+use clp_db::ClpDbClient;
 use clp_rust_utils::job_config::QueryJobId;
 use clp_rust_utils::search_results::search_document_sort;
 use mongodb::IndexModel;
@@ -14,7 +14,6 @@ use spider_core::task::TaskGraph;
 use spider_core::types::id::JobId as SpiderJobId;
 use spider_core::types::id::ResourceGroupId;
 use spider_core::types::io::TaskGraphInput;
-use sqlx::MySqlPool;
 
 use super::lifecycle::JobLifecycle;
 use crate::Error;
@@ -45,14 +44,14 @@ impl<SubmitterType: SpiderJobSubmitter> JobHandle<SubmitterType> {
     /// A new [`JobHandle`].
     #[must_use]
     pub const fn new(
-        db_pool: MySqlPool,
+        clp_db: ClpDbClient,
         poll_interval: Duration,
         job_id: QueryJobId,
         submitter: SubmitterType,
         resource_group_id: ResourceGroupId,
     ) -> Self {
         Self {
-            lifecycle: JobLifecycle::new(db_pool, poll_interval, job_id),
+            lifecycle: JobLifecycle::new(clp_db, poll_interval, job_id),
             submitter,
             resource_group_id,
         }
@@ -108,8 +107,7 @@ pub struct ArchiveSelectionOptions {
 
 /// Resources and configuration for job planning.
 pub struct JobHandleContext {
-    pub db_pool: MySqlPool,
-    pub db_config: Database,
+    pub clp_db: ClpDbClient,
     pub results_cache: mongodb::Database,
     pub archive_selection_options: ArchiveSelectionOptions,
     pub top_n_initial_batch_size: NonZeroUsize,

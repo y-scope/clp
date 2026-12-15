@@ -14,7 +14,7 @@ use clp_rust_utils::task_io::query::SelectedArchive;
 use clp_rust_utils::task_io::query::top_n::HitBatchConfig;
 use clp_rust_utils::task_io::query::top_n::TopNSearch;
 
-use super::archive_selector::ArchiveSelector;
+use super::shared_table_archive_selector::ArchiveSelector;
 use super::task_graph::build_query_task_graph;
 use crate::Error;
 use crate::job_handle::JobHandleContext;
@@ -30,7 +30,9 @@ use crate::job_handle::JobPlan;
 ///
 /// ## Forwarded from calls
 ///
+/// * [`clp_db::ClpDbClient::begin`]'s errors.
 /// * [`ArchiveSelector::select`]'s errors.
+/// * [`clp_db::ClpDbTransaction::commit`]'s errors.
 /// * [`build_top_n_plan`]'s errors.
 /// * [`JobHandleContext::create_search_results_index`]'s errors.
 /// * [`build_query_task_graph`]'s errors.
@@ -41,25 +43,11 @@ pub async fn plan(
     job_creation_timestamp_millisecs: i64,
 ) -> Result<Option<JobPlan>, Error> {
     let archive_task_max_num_retry = context.spider_option.query_task_max_retry;
-    let selected_archives: Vec<SelectedArchive> = ArchiveSelector::new(
-        &context.db_pool,
-        &context.db_config,
-        &context.archive_selection_options,
-    )
-    .select(
-        &query_job_config.query,
-        job_creation_timestamp_millisecs,
-        archive_task_max_num_retry,
-    )
-    .await?
-    .into_iter()
-    .map(|(archive, policy)| SelectedArchive {
-        dataset: archive.dataset,
-        uuid: archive.uuid,
-        end_timestamp_millisecs: archive.end_timestamp,
-        timeout_policy: policy.timeout_policy,
-    })
-    .collect();
+    let mut tx = context.clp_db.begin().await?;
+    let selected_archives = ArchiveSelector::new(&mut tx, &context.archive_selection_options)
+        .select(&query_job_config.query, job_creation_timestamp_millisecs)
+        .await?;
+    tx.commit().await?;
 
     // A timeline still needs a commit task to publish an empty result.
     if selected_archives.is_empty() && !query_job_config.output.has_timeline() {
