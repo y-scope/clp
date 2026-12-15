@@ -10,11 +10,7 @@ from starlette.responses import PlainTextResponse
 from clp_mcp_server.clp_connector import ClpConnector
 from clp_mcp_server.server import constants
 from clp_mcp_server.server.session_manager import SessionManager
-from clp_mcp_server.server.utils import (
-    format_query_results,
-    parse_timestamp_range,
-    sort_by_timestamp,
-)
+from clp_mcp_server.server.utils import format_query_results, parse_timestamp_range
 
 
 def create_mcp_server(clp_config: ClpConfig) -> FastMCP:
@@ -57,8 +53,7 @@ def create_mcp_server(clp_config: ClpConfig) -> FastMCP:
         except (ValueError, RuntimeError, TimeoutError) as e:
             return {"Error": str(e)}
 
-        sorted_results = sort_by_timestamp(results)
-        formatted_results = format_query_results(sorted_results)
+        formatted_results = format_query_results(results)
         return session_manager.cache_query_result_and_get_first_page(session_id, formatted_results)
 
     @mcp.tool
