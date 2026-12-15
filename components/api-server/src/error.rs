@@ -4,7 +4,6 @@ use aws_sdk_s3::error::DisplayErrorContext;
 use aws_sdk_s3::error::SdkError;
 use aws_sdk_s3::primitives::ByteStreamError;
 use clp_rust_utils::archive::ArchiveUuid;
-use clp_rust_utils::dataset::DatasetName;
 use clp_rust_utils::job_config::QueryJobStatus;
 use clp_rust_utils::logs_input::LogsInputError;
 use num_enum::TryFromPrimitive;
@@ -15,6 +14,9 @@ use thiserror::Error;
 pub enum ClientError {
     #[error("`sqlx::Error`: {0}")]
     Sql(#[from] sqlx::Error),
+
+    #[error("`clp_db::Error`: {0}")]
+    ClpDb(#[from] clp_db::Error),
 
     #[error("`mongodb::error::Error`: {0}")]
     Mongo(#[from] mongodb::error::Error),
@@ -69,9 +71,6 @@ pub enum ClientError {
         archive_id: ArchiveUuid,
         log_event_idx: u64,
     },
-
-    #[error("Dataset not found: {0}")]
-    DatasetNotFound(DatasetName),
 
     #[error(transparent)]
     LogsInput(#[from] LogsInputError),
