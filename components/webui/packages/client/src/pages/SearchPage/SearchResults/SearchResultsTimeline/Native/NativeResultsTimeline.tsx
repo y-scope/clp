@@ -29,7 +29,13 @@ const NativeResultsTimeline = () => {
     const maxNumResults = useSearchStore((state) => state.maxNumResults);
     const aggregationJobId = useSearchStore((state) => state.aggregationJobId);
 
-    const aggregationResults = useAggregationResults(aggregationJobId);
+    const timeline = useSearchStore((state) => state.timeline);
+    const partialBuckets = useAggregationResults(null === timeline ?
+        aggregationJobId :
+        null);
+    const aggregationResults = "done" === timeline?.status ?
+        timeline.results :
+        partialBuckets;
 
     const handleTimelineZoom = useCallback((newTimeRange: [Dayjs, Dayjs]) => {
         const newTimelineConfig: TimelineConfig = computeTimelineConfig(newTimeRange);

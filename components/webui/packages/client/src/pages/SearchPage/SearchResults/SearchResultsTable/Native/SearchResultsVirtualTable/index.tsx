@@ -20,7 +20,13 @@ interface SearchResultsVirtualTableProps {
  */
 const SearchResultsVirtualTable = ({tableHeight}: SearchResultsVirtualTableProps) => {
     const searchJobId = useSearchStore((state) => state.searchJobId);
-    const searchResults = useSearchResults(searchJobId);
+    const hits = useSearchStore((state) => state.hits);
+    const partialResults = useSearchResults(null === hits ?
+        searchJobId :
+        null);
+    const searchResults = "done" === hits?.status ?
+        hits.results :
+        partialResults;
 
     useEffect(() => {
         const state = useSearchStore.getState();
