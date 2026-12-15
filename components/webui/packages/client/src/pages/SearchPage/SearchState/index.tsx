@@ -138,6 +138,7 @@ interface SearchState {
      */
     handleSearchResultsExport: () => void;
 
+    setNativeSearchJob: (jobId: string, maxNumResults: number) => void;
     startNativeSearch: () => void;
     updateAggregationJobId: (id: string | null) => void;
     updateMaxNumResults: (max: number) => void;
@@ -149,7 +150,6 @@ interface SearchState {
     updateSearchJobId: (id: string | null) => void;
     updateSearchUiState: (state: SEARCH_UI_STATE) => void;
     updateSelectedDatasets: (datasets: string[]) => void;
-    updateSubmittedMaxNumResults: (max: number) => void;
     updateTimeRange: (range: [Dayjs, Dayjs]) => void;
     updateTimeRangeOption: (option: TIME_RANGE_OPTION) => void;
     updateTimelineConfig: (config: TimelineConfig) => void;
@@ -204,6 +204,14 @@ const useSearchStore = create<SearchState>((set, get) => ({
             console.error(e);
         }
     },
+    setNativeSearchJob: (jobId, maxNumResults) => {
+        set({
+            aggregationJobId: jobId,
+            searchJobId: jobId,
+            searchUiState: SEARCH_UI_STATE.QUERYING,
+            submittedMaxNumResults: maxNumResults,
+        });
+    },
     startNativeSearch: () => {
         set({
             aggregationJobId: SEARCH_STATE_DEFAULT.aggregationJobId,
@@ -246,9 +254,6 @@ const useSearchStore = create<SearchState>((set, get) => ({
     },
     updateSelectedDatasets: (datasets) => {
         set({selectedDatasets: datasets});
-    },
-    updateSubmittedMaxNumResults: (max) => {
-        set({submittedMaxNumResults: max});
     },
     updateTimeRange: (range) => {
         set({timeRange: range});

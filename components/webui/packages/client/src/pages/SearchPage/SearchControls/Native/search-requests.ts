@@ -82,13 +82,10 @@ const handleQuerySubmit = (payload: QueryJobCreation) => {
 
     submitQuery(buildQueryConfig(payload))
         .then((jobId) => {
-            useSearchStore.setState({
-                aggregationJobId: jobId.toString(),
-                searchJobId: jobId.toString(),
-                searchUiState: SEARCH_UI_STATE.QUERYING,
-                submittedMaxNumResults:
-                    payload.maxNumResults ?? SEARCH_STATE_DEFAULT.submittedMaxNumResults,
-            });
+            store.setNativeSearchJob(
+                jobId.toString(),
+                payload.maxNumResults ?? SEARCH_STATE_DEFAULT.submittedMaxNumResults
+            );
             console.debug("Search and timeline job created:", jobId);
         })
         .catch((err: unknown) => {

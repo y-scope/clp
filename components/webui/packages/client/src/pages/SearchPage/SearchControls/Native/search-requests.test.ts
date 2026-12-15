@@ -29,16 +29,14 @@ describe("native search cancellation", () => {
         vi.clearAllMocks();
         vi.mocked(cancelQuery).mockImplementation(() => Promise.resolve());
         vi.mocked(submitQuery).mockResolvedValue(2);
-        useSearchStore.setState({
-            ...SEARCH_STATE_DEFAULT,
-            aggregationJobId: "1",
-            hitsComplete: true,
-            searchJobId: "1",
-            searchUiState: SEARCH_UI_STATE.QUERYING,
-        });
+        useSearchStore.setState({...SEARCH_STATE_DEFAULT, hitsComplete: true});
+        useSearchStore.getState().setNativeSearchJob("1", 1);
     });
 
-    it("can cancel while the timeline is running and submit a new query", async () => {
+    it.each([
+        {limit: {maxNumResults: 1}, expected: 1},
+        {limit: {}, expected: SEARCH_STATE_DEFAULT.submittedMaxNumResults},
+    ])("can cancel while the timeline runs and resubmit with $limit", async ({limit, expected}) => {
         handleQueryCancel(1);
         expect(cancelQuery).toHaveBeenCalledWith(1);
         expect(useSearchStore.getState().searchUiState).toBe(SEARCH_UI_STATE.QUERYING);
@@ -48,7 +46,7 @@ describe("native search cancellation", () => {
         handleQuerySubmit({
             datasets: ["default"],
             ignoreCase: false,
-            maxNumResults: 1,
+            ...limit,
             queryString: "*",
             timeRangeBucketSizeMillis: 1,
             timestampBegin: null,
@@ -60,16 +58,13 @@ describe("native search cancellation", () => {
             hitsComplete: false,
             searchJobId: "2",
             searchUiState: SEARCH_UI_STATE.QUERYING,
+            submittedMaxNumResults: expected,
         });
     });
 
     it("ignores a cancellation response after another job becomes active", async () => {
         handleQueryCancel(1);
-        useSearchStore.setState({
-            aggregationJobId: "2",
-            searchJobId: "2",
-            searchUiState: SEARCH_UI_STATE.QUERYING,
-        });
+        useSearchStore.getState().setNativeSearchJob("2", 1);
         await Promise.resolve();
         expect(useSearchStore.getState().searchUiState).toBe(SEARCH_UI_STATE.QUERYING);
     });

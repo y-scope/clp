@@ -32,12 +32,8 @@ const TIMELINE_OUTPUT = {type: "timeline"} as const;
 
 beforeEach(() => {
     vi.clearAllMocks();
-    useSearchStore.setState({
-        ...SEARCH_STATE_DEFAULT,
-        aggregationJobId: "1",
-        searchJobId: "1",
-        searchUiState: SEARCH_UI_STATE.QUERYING,
-    });
+    useSearchStore.setState(SEARCH_STATE_DEFAULT);
+    useSearchStore.getState().setNativeSearchJob("1", 1);
 });
 
 describe("native search output completion", () => {
@@ -91,11 +87,7 @@ it("resets both outputs and ignores stale callbacks after resubmission", () => {
     completeNativeOutput("1", HITS_OUTPUT);
     completeNativeOutput("1", TIMELINE_OUTPUT);
     startNativeSearch();
-    useSearchStore.setState({
-        aggregationJobId: "2",
-        searchJobId: "2",
-        searchUiState: SEARCH_UI_STATE.QUERYING,
-    });
+    useSearchStore.getState().setNativeSearchJob("2", 1);
 
     completeNativeOutput("1", HITS_OUTPUT);
     completeNativeOutput("1", TIMELINE_OUTPUT);
