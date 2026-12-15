@@ -6,7 +6,11 @@ import {
 
 import {EventSourceParserStream} from "eventsource-parser/stream";
 
-import type {ApiClient} from "./index.js";
+import {
+    type ApiClient,
+    type components,
+    getProblemDetail,
+} from "./index.js";
 
 
 /**
@@ -44,7 +48,7 @@ interface UseQueryResultStreamOptions<T> {
         apiClient: ApiClient,
         jobId: string,
         signal: AbortSignal
-    ) => Promise<Response>;
+    ) => Promise<{response: Response; error?: components["schemas"]["Problem"]}>;
 }
 
 /**
@@ -103,16 +107,16 @@ const useQueryResultStream = <T>(
         };
 
         const streamResults = async (): Promise<void> => {
-            const response = await optionsRef.current.fetchResponse(
+            const {error, response} = await optionsRef.current.fetchResponse(
                 apiClient,
                 jobId,
                 abortController.signal
             );
 
             if (false === response.ok || null === response.body) {
-                throw new Error(
-                    `Failed to fetch results for query job ${jobId}: HTTP ${response.status}`
-                );
+                const detail = getProblemDetail(response, error) ?? `HTTP ${response.status}`;
+
+                throw new Error(`Failed to fetch results for query job ${jobId}: ${detail}`);
             }
 
             const reader = response.body

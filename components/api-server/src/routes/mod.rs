@@ -1,19 +1,20 @@
+mod query;
 mod webui;
 
-use axum::Json;
 use axum::body::Bytes;
 use axum::extract::FromRef;
-use axum::extract::Path;
-use axum::extract::Query;
 use axum::extract::State;
 use axum::http::StatusCode;
-use axum::response::IntoResponse;
 use axum::response::Sse;
 use axum::response::sse::Event;
 use axum::response::sse::KeepAlive;
 use axum::routing::get;
 use clp_rust_utils::api_server::streaming_query::StreamingQueryConfig;
 use clp_rust_utils::api_server::streaming_query::StreamingQueryEventData;
+use clp_rust_utils::http::Json;
+use clp_rust_utils::http::JsonBodyErrors;
+use clp_rust_utils::http::Path;
+use clp_rust_utils::http::Problem;
 use clp_rust_utils::job_config::QueryJobConfig;
 use clp_rust_utils::logs_input::LogsInputError;
 use clp_rust_utils::timeline::Bucket;
@@ -21,7 +22,6 @@ use futures::Stream;
 use futures::StreamExt;
 use serde::Deserialize;
 use serde::Serialize;
-use thiserror::Error;
 use tower_http::cors::Any;
 use tower_http::cors::CorsLayer;
 use utoipa::IntoParams;
@@ -30,6 +30,7 @@ use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
+use self::query::Query;
 use crate::client::Client;
 use crate::client::ClientError;
 use crate::client::QueryConfig;
@@ -87,7 +88,10 @@ pub fn from_app_state(state: AppState) -> Result<axum::Router, serde_json::Error
         )
         .layer(CorsLayer::new().allow_origin(Any));
     let (webui_routes, _) = webui::router().split_for_parts();
-    Ok(public_routes.merge(webui_routes).with_state(state))
+    Ok(
+        clp_rust_utils::http::with_error_fallbacks(public_routes.merge(webui_routes))
+            .with_state(state),
+    )
 }
 
 // `utoipa::OpenApi` triggers `clippy::needless_for_each`
@@ -144,7 +148,8 @@ struct QueryResultsUri {
     query_results_uri: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 #[serde(deny_unknown_fields)]
 struct NoQueryParams {}
 
@@ -167,42 +172,27 @@ struct QueryResultsParams {
     sorted: bool,
 }
 
-/// Generic errors for request handlers.
-#[derive(Error, Debug)]
-enum HandlerError {
-    #[error("Internal server error")]
-    InternalServer,
-    #[error("Not found")]
-    NotFound,
-    #[error("Conflict")]
-    Conflict,
-    #[error("Bad request: {0}")]
-    BadRequest(String),
-    #[error("Gateway timeout: {0}")]
-    GatewayTimeout(String),
-}
-
-impl From<axum::Error> for HandlerError {
-    fn from(_: axum::Error) -> Self {
-        Self::InternalServer
-    }
-}
-
-impl From<ClientError> for HandlerError {
+impl From<ClientError> for Problem {
     fn from(err: ClientError) -> Self {
         match err {
+            ClientError::ClpDb(
+                db_error @ (clp_db::Error::DatasetNotFound | clp_db::Error::DatasetDeleted),
+            ) => Self::new(StatusCode::NOT_FOUND, db_error.to_string()),
             ClientError::QueryJobNotFound(_)
-            | ClientError::ClpDb(clp_db::Error::DatasetNotFound | clp_db::Error::DatasetDeleted)
             | ClientError::LogEventNotFound { .. }
-            | ClientError::LogsInput(LogsInputError::NotFound(_)) => Self::NotFound,
+            | ClientError::LogsInput(LogsInputError::NotFound(_)) => {
+                Self::new(StatusCode::NOT_FOUND, err.to_string())
+            }
             ClientError::QueryJobAlreadyTerminated(_) | ClientError::QueryResultsNotStored(_) => {
-                Self::Conflict
+                Self::new(StatusCode::CONFLICT, err.to_string())
             }
             ClientError::InvalidInput(_)
             | ClientError::LogsInput(LogsInputError::OutsideMountPoint(_)) => {
-                Self::BadRequest(format!("{err}"))
+                Self::new(StatusCode::BAD_REQUEST, err.to_string())
             }
-            ClientError::StreamExtractionTimeout(_) => Self::GatewayTimeout(format!("{err}")),
+            ClientError::StreamExtractionTimeout(_) => {
+                Self::new(StatusCode::GATEWAY_TIMEOUT, err.to_string())
+            }
             ClientError::Sql(_)
             | ClientError::ClpDb(_)
             | ClientError::Mongo(_)
@@ -223,20 +213,7 @@ impl From<ClientError> for HandlerError {
                 | LogsInputError::Unresolvable { .. },
             )
             | ClientError::CompressionJobIdOutOfRange(_)
-            | ClientError::Telemetry(_) => Self::InternalServer,
-        }
-    }
-}
-
-/// Converts [`HandlerError`] into an HTTP response.
-impl IntoResponse for HandlerError {
-    fn into_response(self) -> axum::response::Response {
-        match self {
-            Self::NotFound => StatusCode::NOT_FOUND.into_response(),
-            Self::Conflict => StatusCode::CONFLICT.into_response(),
-            Self::InternalServer => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
-            Self::BadRequest(msg) => (StatusCode::BAD_REQUEST, msg).into_response(),
-            Self::GatewayTimeout(msg) => (StatusCode::GATEWAY_TIMEOUT, msg).into_response(),
+            | ClientError::Telemetry(_) => Self::internal_server_error(),
         }
     }
 }
@@ -246,7 +223,7 @@ impl IntoResponse for HandlerError {
     path = "/health",
     responses(
         (status = OK, body = String),
-        (status = BAD_REQUEST, body = String, content_type = "text/plain",
+        (status = BAD_REQUEST, body = Problem, content_type = Problem::CONTENT_TYPE,
             description = "Unknown query parameter.")
     )
 )]
@@ -279,26 +256,23 @@ async fn health(_: Query<NoQueryParams>) -> String {
             description = "The URI to fetch the results of the submitted query.",
             example = json!({"query_results_uri":"query_results/1"})
         ),
-        (status = BAD_REQUEST, body = String, content_type = "text/plain",
+        (status = BAD_REQUEST, body = Problem, content_type = Problem::CONTENT_TYPE,
             description = "The request contains an unknown query parameter, or the body is invalid \
                 JSON or could not be read."),
-        (status = PAYLOAD_TOO_LARGE, body = String, content_type = "text/plain",
-            description = "The request body exceeds the configured size limit."),
-        (status = UNSUPPORTED_MEDIA_TYPE, body = String, content_type = "text/plain",
-            description = "The Content-Type header is missing or is not a JSON media type."),
-        (status = UNPROCESSABLE_ENTITY, body = String, content_type = "text/plain",
+        JsonBodyErrors,
+        (status = UNPROCESSABLE_ENTITY, body = Problem, content_type = Problem::CONTENT_TYPE,
             description = "The JSON body has missing or unknown fields, or fields with invalid \
                 types or values (e.g., an empty `query.datasets` or `query.query_string`, a \
                 `query.time_range` whose begin timestamp exceeds its end timestamp, or a \
                 non-positive `output.max_num_results`)."),
-        (status = INTERNAL_SERVER_ERROR)
+        (status = INTERNAL_SERVER_ERROR, body = Problem, content_type = Problem::CONTENT_TYPE)
     )
 )]
 async fn query(
     State(client): State<Client>,
     _: Query<NoQueryParams>,
     Json(query_config): Json<QueryConfig>,
-) -> Result<Json<QueryResultsUri>, HandlerError> {
+) -> Result<Json<QueryResultsUri>, Problem> {
     tracing::info!("Submitting query: {:?}", query_config);
     let query_job_config = QueryJobConfig::from(query_config);
     let query_job_id = match client.submit_query(query_job_config).await {
@@ -358,19 +332,16 @@ async fn query(
                 \"timestamp_millisecs\":1633036800000,\"message\":\"Example log message\"}\n\n\
                 event: end\ndata: {\"status\":\"Succeeded\",\"num_results_emitted\":1}\n\n"
         ),
-        (status = BAD_REQUEST, body = String, content_type = "text/plain",
+        (status = BAD_REQUEST, body = Problem, content_type = Problem::CONTENT_TYPE,
             description = "The request contains an unknown query parameter, or the body is invalid \
                 JSON or could not be read."),
-        (status = PAYLOAD_TOO_LARGE, body = String, content_type = "text/plain",
-            description = "The request body exceeds the configured size limit."),
-        (status = UNSUPPORTED_MEDIA_TYPE, body = String, content_type = "text/plain",
-            description = "The Content-Type header is missing or is not a JSON media type."),
-        (status = UNPROCESSABLE_ENTITY, body = String, content_type = "text/plain",
+        JsonBodyErrors,
+        (status = UNPROCESSABLE_ENTITY, body = Problem, content_type = Problem::CONTENT_TYPE,
             description = "The JSON body has missing or unknown fields (including `output`, which \
                 only `POST /query` takes), or fields with invalid types or values (e.g., an empty \
                 `query.datasets` or `query.query_string`, or a `query.time_range` whose begin \
                 timestamp exceeds its end timestamp)."),
-        (status = INTERNAL_SERVER_ERROR,
+        (status = INTERNAL_SERVER_ERROR, body = Problem, content_type = Problem::CONTENT_TYPE,
             description = "The query's session couldn't be opened, or its job couldn't be \
                 submitted.")
     )
@@ -379,8 +350,7 @@ async fn stream_query(
     State(client): State<Client>,
     _: Query<NoQueryParams>,
     Json(streaming_query_config): Json<StreamingQueryConfig>,
-) -> Result<SseResponse<impl Stream<Item = Result<Bytes, serde_json::Error>> + use<>>, HandlerError>
-{
+) -> Result<SseResponse<impl Stream<Item = Result<Bytes, serde_json::Error>> + use<>>, Problem> {
     tracing::info!(
         query = ? streaming_query_config.query,
         "Submitting a streaming query."
@@ -399,7 +369,7 @@ async fn stream_query(
     });
     let event_stream = submission.await.map_err(|error| {
         tracing::error!(error = % error, "The task submitting a streaming query failed.");
-        HandlerError::InternalServer
+        Problem::internal_server_error()
     })??;
     Ok(SseResponse::new(event_stream))
 }
@@ -419,26 +389,26 @@ async fn stream_query(
                 single line of the query result in JSON format.",
             example = r#"data: {"timestamp": 1633036800, "message": "Example log message"}\n"#
         ),
-        (status = BAD_REQUEST, body = String, content_type = "text/plain",
+        (status = BAD_REQUEST, body = Problem, content_type = Problem::CONTENT_TYPE,
             description = "The query job ID is invalid, or a query parameter is unknown or has an \
                 invalid value."),
         (
-            status = NOT_FOUND,
+            status = NOT_FOUND, body = Problem, content_type = Problem::CONTENT_TYPE,
             description = "No query job with the given ID was found."
         ),
         (
-            status = CONFLICT,
+            status = CONFLICT, body = Problem, content_type = Problem::CONTENT_TYPE,
             description = "The query job streamed its results to a network listener, so they \
                 aren't stored."
         ),
-        (status = INTERNAL_SERVER_ERROR)
+        (status = INTERNAL_SERVER_ERROR, body = Problem, content_type = Problem::CONTENT_TYPE)
     )
 )]
 async fn query_results(
     State(client): State<Client>,
     Path(query_job_id): Path<u64>,
     Query(params): Query<QueryResultsParams>,
-) -> Result<Sse<impl Stream<Item = Result<Event, HandlerError>>>, HandlerError> {
+) -> Result<Sse<impl Stream<Item = Result<Event, ClientError>>>, Problem> {
     tracing::info!("Fetching results for query job ID: {}", query_job_id);
     let results_stream = match client
         .fetch_results(query_job_id, params.raw_docs, params.sorted)
@@ -465,7 +435,7 @@ async fn query_results(
         let trimmed_message = message.trim();
         if trimmed_message.lines().count() != 1 {
             tracing::error!("Received malformed log line:\n{}", trimmed_message);
-            return Err(HandlerError::InternalServer);
+            return Err(ClientError::MalformedData);
         }
         Ok(Event::default().data(trimmed_message))
     });
@@ -484,18 +454,19 @@ async fn query_results(
             description = "Each event contains one timeline bucket in JSON format.",
             example = r#"data: {"timestamp": 1633036800000, "count": 42}\n"#
         ),
-        (status = BAD_REQUEST, body = String, content_type = "text/plain",
+        (status = BAD_REQUEST, body = Problem, content_type = Problem::CONTENT_TYPE,
             description = "The query job ID is invalid, the request contains an unknown query \
                 parameter, or the job has no timeline configuration."),
-        (status = NOT_FOUND, description = "No query job with the given ID was found."),
-        (status = INTERNAL_SERVER_ERROR)
+        (status = NOT_FOUND, body = Problem, content_type = Problem::CONTENT_TYPE,
+            description = "No query job with the given ID was found."),
+        (status = INTERNAL_SERVER_ERROR, body = Problem, content_type = Problem::CONTENT_TYPE)
     )
 )]
 async fn query_timeline(
     State(client): State<Client>,
     _: Query<NoQueryParams>,
     Path(query_job_id): Path<u64>,
-) -> Result<Sse<impl Stream<Item = Result<Event, HandlerError>>>, HandlerError> {
+) -> Result<Sse<impl Stream<Item = Result<Event, axum::BoxError>>>, Problem> {
     let buckets = client
         .fetch_timeline(query_job_id)
         .await
@@ -516,23 +487,23 @@ async fn query_timeline(
             description = "The cancellation request was submitted successfully."
         ),
         (
-            status = NOT_FOUND,
+            status = NOT_FOUND, body = Problem, content_type = Problem::CONTENT_TYPE,
             description = "No query job with the given ID was found."
         ),
         (
-            status = CONFLICT,
+            status = CONFLICT, body = Problem, content_type = Problem::CONTENT_TYPE,
             description = "The query job with the given ID has terminated without being cancelled."
         ),
-        (status = BAD_REQUEST, body = String, content_type = "text/plain",
+        (status = BAD_REQUEST, body = Problem, content_type = Problem::CONTENT_TYPE,
             description = "The query job ID is invalid or a query parameter is unknown."),
-        (status = INTERNAL_SERVER_ERROR)
+        (status = INTERNAL_SERVER_ERROR, body = Problem, content_type = Problem::CONTENT_TYPE)
     )
 )]
 async fn cancel_query(
     State(client): State<Client>,
     _: Query<NoQueryParams>,
     Path(query_job_id): Path<u64>,
-) -> Result<StatusCode, HandlerError> {
+) -> Result<StatusCode, Problem> {
     tracing::info!("Cancelling query job ID: {}", query_job_id);
     match client.cancel_query_job(query_job_id).await {
         Ok(()) => {
@@ -561,6 +532,7 @@ mod tests {
     use axum::http::header::ACCESS_CONTROL_ALLOW_ORIGIN;
     use axum::http::header::CONTENT_TYPE;
     use axum::http::header::ORIGIN;
+    use axum::response::IntoResponse;
     use clp_rust_utils::clp_config::package::config::Config;
     use clp_rust_utils::clp_config::package::config::Package;
     use clp_rust_utils::clp_config::package::config::StorageEngine;
@@ -587,7 +559,7 @@ mod tests {
             (Method::GET, "/metadata/datasets?sort=true"),
             (
                 Method::GET,
-                "/metadata/time_range?datasets=default&sort=true",
+                "/metadata/time_range?datasets=default&s%6Frt=true",
             ),
             (Method::GET, "/metadata/space_savings?sort=true"),
             (Method::GET, "/metadata/ingested_time_range?sort=true"),
@@ -609,8 +581,11 @@ mod tests {
                 )
                 .await?;
             assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{uri}");
-            let body = get_body(response).await;
-            assert!(body.contains("`sort`"), "{uri}: {body}");
+            let problem = get_problem(response).await;
+            assert_eq!(problem.parameter.as_deref(), Some("sort"), "{uri}");
+            assert_eq!(problem.title, "Unknown query parameter", "{uri}");
+            assert!(problem.problem_type.ends_with("#unknown-query-parameter"));
+            assert!(problem.detail.contains("`sort`"), "{uri}");
         }
         Ok(())
     }
@@ -629,7 +604,7 @@ mod tests {
         );
         for error in [error, ClientError::TimelineNotCommitted(42)] {
             assert_eq!(
-                HandlerError::from(error).into_response().status(),
+                Problem::from(error).into_response().status(),
                 StatusCode::INTERNAL_SERVER_ERROR
             );
         }
@@ -657,14 +632,11 @@ mod tests {
             .await?;
 
         assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
-        assert_eq!(
-            response.headers()["content-type"],
-            "text/plain; charset=utf-8"
-        );
-        let response_body = get_body(response).await;
+        let problem = get_problem(response).await;
+        let detail = problem.detail;
         assert!(
-            response_body.contains("output.type: unknown variant `network`"),
-            "{response_body}"
+            detail.contains("output.type: unknown variant `network`"),
+            "{detail}"
         );
         Ok(())
     }
@@ -713,14 +685,19 @@ mod tests {
         .expect("the OpenAPI document should serialize")
     }
 
-    async fn get_body(response: axum::response::Response) -> String {
+    async fn get_problem(response: axum::response::Response) -> Problem {
+        assert_eq!(response.headers()[CONTENT_TYPE], "application/problem+json");
+        let status = response.status();
+
         let bytes = response
             .into_body()
             .collect()
             .await
             .expect("failed to read body")
             .to_bytes();
-        String::from_utf8(bytes.to_vec()).expect("body is not utf-8")
+        let problem: Problem = serde_json::from_slice(&bytes).expect("expected problem details");
+        assert_eq!(problem.status, status);
+        problem
     }
 
     #[tokio::test]
@@ -770,19 +747,19 @@ mod tests {
             )
             .await?;
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-        let body = get_body(response).await;
+        let problem = get_problem(response).await;
         let parse_error = "bad-name"
             .parse::<DatasetName>()
             .expect_err("name should be an invalid dataset name");
         assert!(
-            body.contains(&parse_error.to_string()),
-            "unexpected body: {body}"
+            problem.detail.contains(&parse_error.to_string()),
+            "unexpected problem: {problem:?}"
         );
         Ok(())
     }
 
-    #[test]
-    fn client_errors_map_to_their_statuses() -> anyhow::Result<()> {
+    #[tokio::test]
+    async fn client_errors_map_to_their_statuses() -> anyhow::Result<()> {
         use clp_rust_utils::types::SessionToken;
         use query_result_listener::SessionError;
 
@@ -856,11 +833,12 @@ mod tests {
             ),
         ] {
             let description = format!("{error:?}");
-            assert_eq!(
-                HandlerError::from(error).into_response().status(),
-                expected_status,
-                "error: {description}"
-            );
+            let response = Problem::from(error).into_response();
+            assert_eq!(response.status(), expected_status, "error: {description}");
+            let problem = get_problem(response).await;
+            if expected_status == StatusCode::INTERNAL_SERVER_ERROR {
+                assert_eq!(problem.detail, "An internal server error occurred.");
+            }
         }
         Ok(())
     }
@@ -891,17 +869,17 @@ mod tests {
     async fn logs_input_path_outside_mount_point_maps_to_bad_request_with_its_message() {
         let error = LogsInputError::OutsideMountPoint(PathBuf::from("/outside-link"));
         let expected = error.to_string();
-        let response = HandlerError::from(ClientError::LogsInput(error)).into_response();
+        let response = Problem::from(ClientError::LogsInput(error)).into_response();
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-        assert_eq!(get_body(response).await, expected);
+        assert_eq!(get_problem(response).await.detail, expected);
     }
 
     #[tokio::test]
     async fn stream_extraction_timeout_maps_to_gateway_timeout_with_its_message() {
         let error = ClientError::StreamExtractionTimeout(1800);
         let expected = error.to_string();
-        let response = HandlerError::from(error).into_response();
+        let response = Problem::from(error).into_response();
         assert_eq!(response.status(), StatusCode::GATEWAY_TIMEOUT);
-        assert_eq!(get_body(response).await, expected);
+        assert_eq!(get_problem(response).await.detail, expected);
     }
 }

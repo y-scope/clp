@@ -29,16 +29,14 @@ const useTimelineResults = (
     options: UseTimelineResultsOptions
 ): TimelineBucket[] | null => useQueryResultStream(apiClient, jobId, {
     ...options,
-    fetchResponse: async (client, id, signal) => {
+    fetchResponse: (client, id, signal) => {
         // eslint-disable-next-line new-cap
-        const {response} = await client.GET("/query_results/{query_job_id}/timeline", {
+        return client.GET("/query_results/{query_job_id}/timeline", {
             headers: {Accept: "text/event-stream"},
             params: {path: {query_job_id: Number(id)}},
             parseAs: "stream",
             signal: signal,
         });
-
-        return response;
     },
     parse: (data) => JSON.parse(data) as TimelineBucket,
 });

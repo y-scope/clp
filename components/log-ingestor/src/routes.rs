@@ -1,11 +1,13 @@
 #![allow(clippy::needless_for_each)]
 
-use axum::Json;
 use axum::Router;
-use axum::extract::Path;
 use axum::extract::State;
-use axum::response::IntoResponse;
+use axum::http::StatusCode;
 use axum::routing::get;
+use clp_rust_utils::http::Json;
+use clp_rust_utils::http::JsonBodyErrors;
+use clp_rust_utils::http::Path;
+use clp_rust_utils::http::Problem;
 use clp_rust_utils::job_config::ingestion::s3::S3IngestionJobConfig;
 use clp_rust_utils::job_config::ingestion::s3::S3ScannerConfig;
 use clp_rust_utils::job_config::ingestion::s3::SqsListenerConfig;
@@ -66,43 +68,23 @@ pub fn create_router() -> Result<Router<IngestionJobManagerState>, serde_json::E
     let router = router
         .route(
             "/openapi.json",
-            get(|| async { (axum::http::StatusCode::OK, api_json) }),
+            get(|| async { (StatusCode::OK, api_json) }),
         )
         .layer(CorsLayer::new().allow_origin(Any));
-    Ok(router)
+    Ok(clp_rust_utils::http::with_error_fallbacks(router))
 }
 
-#[derive(thiserror::Error, Debug)]
-enum Error {
-    #[error("{0}")]
-    IngestionJobManagerError(#[from] IngestionJobManagerError),
-}
-
-impl IntoResponse for Error {
-    fn into_response(self) -> axum::response::Response {
-        let (status_code, error_message) = match &self {
-            Self::IngestionJobManagerError(e) => match e {
-                IngestionJobManagerError::InternalError(_) => (
-                    axum::http::StatusCode::INTERNAL_SERVER_ERROR,
-                    "Internal server error".to_string(),
-                ),
-                IngestionJobManagerError::JobNotFound(_) => {
-                    (axum::http::StatusCode::NOT_FOUND, self.to_string())
-                }
-                IngestionJobManagerError::PrefixConflict(_) => {
-                    (axum::http::StatusCode::CONFLICT, self.to_string())
-                }
-                IngestionJobManagerError::CustomEndpointUrlNotSupported(_)
-                | IngestionJobManagerError::InvalidConfig(_)
-                | IngestionJobManagerError::MissingRegionCode => {
-                    (axum::http::StatusCode::BAD_REQUEST, self.to_string())
-                }
-            },
+impl From<IngestionJobManagerError> for Problem {
+    fn from(error: IngestionJobManagerError) -> Self {
+        let status = match error {
+            IngestionJobManagerError::InternalError(_) => return Self::internal_server_error(),
+            IngestionJobManagerError::JobNotFound(_) => StatusCode::NOT_FOUND,
+            IngestionJobManagerError::PrefixConflict(_) => StatusCode::CONFLICT,
+            IngestionJobManagerError::CustomEndpointUrlNotSupported(_)
+            | IngestionJobManagerError::InvalidConfig(_)
+            | IngestionJobManagerError::MissingRegionCode => StatusCode::BAD_REQUEST,
         };
-        let body = ErrorResponse {
-            error: error_message,
-        };
-        (status_code, Json(body)).into_response()
+        Self::new(status, error.to_string())
     }
 }
 
@@ -119,12 +101,6 @@ struct TerminateResponse {
 
     /// Terminal status of the job.
     terminal_status: TerminalStatus,
-}
-
-#[derive(Clone, Serialize, ToSchema)]
-struct ErrorResponse {
-    /// The error message.
-    error: String,
 }
 
 #[utoipa::path(
@@ -152,37 +128,36 @@ async fn health() -> &'static str {
         2. Immutability: Objects under the specified prefix are immutable. Once an object is \
         created, it is not modified or overwritten.",
     responses(
+        JsonBodyErrors,
+        (status = UNPROCESSABLE_ENTITY, body = Problem, content_type = Problem::CONTENT_TYPE,
+            description = "The JSON body doesn't match the job configuration."),
         (status = OK, body = CreationResponse, description = "The ID of the created job."),
         (
-            status = CONFLICT,
-            body = ErrorResponse,
+            status = CONFLICT, body = Problem, content_type = Problem::CONTENT_TYPE,
             description = "A prefix conflict was detected. For the same bucket and dataset, only \
                 one running ingestion job instance may monitor a given S3 prefix or any of its \
                 ancestor or descendant prefixes."
         ),
         (
-            status = INTERNAL_SERVER_ERROR,
-            body = ErrorResponse,
+            status = INTERNAL_SERVER_ERROR, body = Problem, content_type = Problem::CONTENT_TYPE,
             description = "Internal server failure."
         ),
         (
-            status = BAD_REQUEST,
-            body = ErrorResponse,
-            description = "A region code is not provided when using the default AWS S3 endpoint."
+            status = BAD_REQUEST, body = Problem, content_type = Problem::CONTENT_TYPE,
+            description = "The request body is not valid JSON or could not be read."
         )
     )
 )]
 async fn create_s3_scanner_job(
     State(ingestion_job_manager_state): State<IngestionJobManagerState>,
     Json(config): Json<S3ScannerConfig>,
-) -> Result<Json<CreationResponse>, Error> {
+) -> Result<Json<CreationResponse>, Problem> {
     tracing::info!(config = ? config, "Create S3 scanner ingestion job.");
     let job_id = ingestion_job_manager_state
         .register_and_create_s3_ingestion_job(S3IngestionJobConfig::S3Scanner(config))
         .await
-        .map_err(|err| {
+        .inspect_err(|err| {
             tracing::error!(err = ? err, "Failed to create S3 scanner ingestion job.");
-            Error::IngestionJobManagerError(err)
         })?;
     tracing::info!(job_id = ? job_id, "Created S3 scanner ingestion job.");
     Ok(Json(CreationResponse { id: job_id }))
@@ -202,38 +177,36 @@ async fn create_s3_scanner_job(
         irrelevant to this ingestion job (for example, messages referring to objects outside the \
         configured bucket or key prefix).",
     responses(
+        JsonBodyErrors,
+        (status = UNPROCESSABLE_ENTITY, body = Problem, content_type = Problem::CONTENT_TYPE,
+            description = "The JSON body doesn't match the job configuration."),
         (status = OK, body = CreationResponse, description = "The ID of the created job."),
         (
-            status = CONFLICT,
-            body = ErrorResponse,
+            status = CONFLICT, body = Problem, content_type = Problem::CONTENT_TYPE,
             description = "A prefix conflict was detected. For the same bucket and dataset, only \
                 one running ingestion job instance may monitor a given S3 prefix or any of its \
                 ancestor or descendant prefixes."
         ),
         (
-            status = INTERNAL_SERVER_ERROR,
-            body = ErrorResponse,
+            status = INTERNAL_SERVER_ERROR, body = Problem, content_type = Problem::CONTENT_TYPE,
             description = "Internal server failure."
         ),
         (
-            status = BAD_REQUEST,
-            body = ErrorResponse,
-            description = "Custom endpoint URLs are not supported for SQS listener jobs, or the \
-                specified number of concurrent listener tasks is invalid."
+            status = BAD_REQUEST, body = Problem, content_type = Problem::CONTENT_TYPE,
+            description = "Invalid JSON, listener task count, or SQS wait time."
         )
     )
 )]
 async fn create_sqs_listener_job(
     State(ingestion_job_manager_state): State<IngestionJobManagerState>,
     Json(config): Json<SqsListenerConfig>,
-) -> Result<Json<CreationResponse>, Error> {
+) -> Result<Json<CreationResponse>, Problem> {
     tracing::info!(config = ? config, "Create SQS listener ingestion job.");
     let job_id = ingestion_job_manager_state
         .register_and_create_s3_ingestion_job(S3IngestionJobConfig::SqsListener(config))
         .await
-        .map_err(|err| {
+        .inspect_err(|err| {
             tracing::error!(err = ? err, "Failed to create SQS listener ingestion job.");
-            Error::IngestionJobManagerError(err)
         })?;
     tracing::info!(job_id = ? job_id, "Created SQS listener ingestion job.");
     Ok(Json(CreationResponse { id: job_id }))
@@ -256,14 +229,14 @@ async fn create_sqs_listener_job(
     ),
     responses(
         (status = OK, body = TerminateResponse),
+        (status = BAD_REQUEST, body = Problem, content_type = Problem::CONTENT_TYPE,
+            description = "Invalid job ID."),
         (
-            status = NOT_FOUND,
-            body = ErrorResponse,
+            status = NOT_FOUND, body = Problem, content_type = Problem::CONTENT_TYPE,
             description = "The specified job ID does not correspond to an ingestion job."
         ),
         (
-            status = INTERNAL_SERVER_ERROR,
-            body = ErrorResponse,
+            status = INTERNAL_SERVER_ERROR, body = Problem, content_type = Problem::CONTENT_TYPE,
             description = "Internal server failure."
         )
     )
@@ -271,14 +244,13 @@ async fn create_sqs_listener_job(
 async fn terminate_ingestion_job(
     State(ingestion_job_manager_state): State<IngestionJobManagerState>,
     Path(job_id): Path<IngestionJobId>,
-) -> Result<Json<TerminateResponse>, Error> {
+) -> Result<Json<TerminateResponse>, Problem> {
     tracing::info!(job_id = ? job_id, "Stop and delete ingestion job.");
     let terminal_status = ingestion_job_manager_state
         .shutdown_and_remove_job_instance(job_id)
         .await
-        .map_err(|err| {
+        .inspect_err(|err| {
             tracing::error!(err = ? err, "Failed to stop and delete ingestion job.");
-            Error::IngestionJobManagerError(err)
         })?;
     tracing::info!(job_id = ? job_id, "The ingestion job has been deleted.");
     Ok(Json(TerminateResponse {

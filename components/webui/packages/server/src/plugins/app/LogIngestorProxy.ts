@@ -35,26 +35,6 @@ const REQUEST_TIMEOUT_MS = 10_000;
 type ProxyHandler = NonNullable<FastifyHttpProxyOptions["handler"]>;
 
 /**
- * Reads user-input errors from either native JSON errors or Axum's text rejections.
- *
- * @param body
- * @return The ingestor's user-facing error message.
- */
-const getInputError = (body: string): string => {
-    try {
-        const parsed: unknown = JSON.parse(body);
-        if (null !== parsed && "object" === typeof parsed && "error" in parsed &&
-            "string" === typeof parsed.error) {
-            return parsed.error;
-        }
-    } catch {
-        // Axum may return plain text when request deserialization fails.
-    }
-
-    return body;
-};
-
-/**
  * Logs transport/response errors without exposing upstream details to the browser.
  *
  * @param reply
@@ -83,16 +63,21 @@ const sendValidatedResponse = async (
     if (reply.sent) {
         return;
     }
+    const result: unknown = JSON.parse(body);
+
     if (constants.HTTP_STATUS_BAD_REQUEST <= status &&
         constants.HTTP_STATUS_INTERNAL_SERVER_ERROR > status) {
-        reply.code(status).send({message: getInputError(body)});
+        if (null === result || "object" !== typeof result || false === ("detail" in result) ||
+            "string" !== typeof result.detail) {
+            throw new Error("Invalid scanner creation problem");
+        }
+        reply.code(status).send({message: result.detail});
 
         return;
     }
     if (constants.HTTP_STATUS_OK !== status) {
         throw new Error(`Unexpected scanner creation status: ${String(status)}`);
     }
-    const result: unknown = JSON.parse(body);
     if (false === Value.Check(S3ScannerJobSchema, result)) {
         throw new Error("Invalid scanner creation response");
     }

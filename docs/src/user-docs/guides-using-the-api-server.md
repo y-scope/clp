@@ -17,6 +17,29 @@ using [Swagger UI][swagger-ui].
 set `output` to `{"type": "results_cache"}` so that results are buffered in `MongoDB` instead.
 :::
 
+## HTTP errors
+
+The API server and log ingestor return [RFC 9457 problem details](https://www.rfc-editor.org/rfc/rfc9457)
+with the media type `application/problem+json`. Use the HTTP status and `type` to identify the
+problem. The `detail` field explains the error to the caller. A type of `about:blank` means the
+HTTP status describes the kind of error. Once an event stream starts, errors follow the stream's
+event format.
+
+### Unknown query parameter
+
+The API server rejects unrecognized query parameters with HTTP 400. For example,
+`GET /query_results/42?sort=true` returns the following problem. Use `sorted` to request sorting.
+
+```json
+{
+  "type": "https://docs.yscope.com/clp/main/user-docs/guides-using-the-api-server#unknown-query-parameter",
+  "title": "Unknown query parameter",
+  "status": 400,
+  "detail": "Unknown query parameter `sort`. Expected one of: raw_docs, sorted.",
+  "parameter": "sort"
+}
+```
+
 ## Example: Submitting search queries and receiving results
 
 The API server exposes endpoints to submit search queries, and returns search results as a

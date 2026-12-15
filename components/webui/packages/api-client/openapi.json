@@ -40,24 +40,62 @@
           "400": {
             "description": "The request contains an unknown query parameter; the body isn't valid JSON; the package's storage engine isn't clp-s or its logs input isn't on the filesystem; `paths` is empty; or a path resolves to outside the logs-input mount point through a symlink",
             "content": {
-              "text/plain": {
+              "application/problem+json": {
                 "schema": {
-                  "type": "string"
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }
           },
           "404": {
-            "description": "A path doesn't exist, or has a component that is too long"
+            "description": "A path doesn't exist, or has a component that is too long",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body exceeds the configured size limit.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           },
           "415": {
-            "description": "The request's `Content-Type` isn't `application/json`"
+            "description": "The Content-Type header is missing or is not a JSON media type.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           },
           "422": {
-            "description": "The request body doesn't match the schema, including when a field has the wrong JSON type, `paths` is missing, a path doesn't start with `/`, has a `..` component, or contains a NUL character or a line break, `dataset` isn't a valid dataset name, `timestamp_key` is empty, or the body has an unknown field"
+            "description": "The request body doesn't match the schema, including when a field has the wrong JSON type, `paths` is missing, a path doesn't start with `/`, has a `..` component, or contains a NUL character or a line break, `dataset` isn't a valid dataset name, `timestamp_key` is empty, or the body has an unknown field",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           },
           "500": {
-            "description": "The logs-input mount point can't be resolved, a path can't be resolved (e.g., it's a symlink loop, or due to a permission error), the database request failed, or the inserted job's ID is out of range"
+            "description": "The logs-input mount point can't be resolved, a path can't be resolved (e.g., it's a symlink loop, or due to a permission error), the database request failed, or the inserted job's ID is out of range",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         }
       }
@@ -80,9 +118,9 @@
           "400": {
             "description": "Unknown query parameter.",
             "content": {
-              "text/plain": {
+              "application/problem+json": {
                 "schema": {
-                  "type": "string"
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }
@@ -122,18 +160,32 @@
           "400": {
             "description": "Invalid dataset name, or unknown query parameter",
             "content": {
-              "text/plain": {
+              "application/problem+json": {
                 "schema": {
-                  "type": "string"
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }
           },
           "404": {
-            "description": "Dataset not found or marked as deleted"
+            "description": "Dataset not found or marked as deleted",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           },
           "500": {
-            "description": ""
+            "description": "",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         }
       }
@@ -159,15 +211,22 @@
           "400": {
             "description": "Unknown query parameter",
             "content": {
-              "text/plain": {
+              "application/problem+json": {
                 "schema": {
-                  "type": "string"
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }
           },
           "500": {
-            "description": ""
+            "description": "",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         }
       }
@@ -193,15 +252,22 @@
           "400": {
             "description": "Unknown query parameter",
             "content": {
-              "text/plain": {
+              "application/problem+json": {
                 "schema": {
-                  "type": "string"
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }
           },
           "500": {
-            "description": ""
+            "description": "",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         }
       }
@@ -231,15 +297,22 @@
           "400": {
             "description": "Unknown query parameter",
             "content": {
-              "text/plain": {
+              "application/problem+json": {
                 "schema": {
-                  "type": "string"
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }
           },
           "500": {
-            "description": ""
+            "description": "",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         }
       }
@@ -262,15 +335,22 @@
           "400": {
             "description": "Unknown query parameter",
             "content": {
-              "text/plain": {
+              "application/problem+json": {
                 "schema": {
-                  "type": "string"
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }
           },
           "500": {
-            "description": ""
+            "description": "",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         }
       }
@@ -311,18 +391,32 @@
           "400": {
             "description": "Invalid dataset name, or unknown query parameter",
             "content": {
-              "text/plain": {
+              "application/problem+json": {
                 "schema": {
-                  "type": "string"
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }
           },
           "404": {
-            "description": "Dataset not found or marked as deleted"
+            "description": "Dataset not found or marked as deleted",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           },
           "500": {
-            "description": ""
+            "description": "",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         }
       }
@@ -359,18 +453,32 @@
           "400": {
             "description": "The query string is malformed (e.g., `path` is repeated); `path` is missing, doesn't start with `/`, has a `..` component, or contains a NUL character or a line break; the query has an unknown parameter; the package's storage engine isn't clp-s or its logs input isn't on the filesystem; or `path` resolves to outside the logs-input mount point through a symlink",
             "content": {
-              "text/plain": {
+              "application/problem+json": {
                 "schema": {
-                  "type": "string"
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }
           },
           "404": {
-            "description": "`path` doesn't exist, or has a component that is too long"
+            "description": "`path` doesn't exist, or has a component that is too long",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           },
           "500": {
-            "description": "The logs-input mount point can't be resolved, or `path` can't be resolved or read (e.g., it's a symlink loop, or due to a permission error)"
+            "description": "The logs-input mount point can't be resolved, or `path` can't be resolved or read (e.g., it's a symlink loop, or due to a permission error)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         }
       }
@@ -424,9 +532,9 @@
           "400": {
             "description": "The request contains an unknown query parameter, or the body is invalid JSON or could not be read.",
             "content": {
-              "text/plain": {
+              "application/problem+json": {
                 "schema": {
-                  "type": "string"
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }
@@ -434,9 +542,9 @@
           "413": {
             "description": "The request body exceeds the configured size limit.",
             "content": {
-              "text/plain": {
+              "application/problem+json": {
                 "schema": {
-                  "type": "string"
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }
@@ -444,9 +552,9 @@
           "415": {
             "description": "The Content-Type header is missing or is not a JSON media type.",
             "content": {
-              "text/plain": {
+              "application/problem+json": {
                 "schema": {
-                  "type": "string"
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }
@@ -454,15 +562,22 @@
           "422": {
             "description": "The JSON body has missing or unknown fields, or fields with invalid types or values (e.g., an empty `query.datasets` or `query.query_string`, a `query.time_range` whose begin timestamp exceeds its end timestamp, or a non-positive `output.max_num_results`).",
             "content": {
-              "text/plain": {
+              "application/problem+json": {
                 "schema": {
-                  "type": "string"
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }
           },
           "500": {
-            "description": ""
+            "description": "",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         }
       }
@@ -510,9 +625,9 @@
           "400": {
             "description": "The request contains an unknown query parameter, or the body is invalid JSON or could not be read.",
             "content": {
-              "text/plain": {
+              "application/problem+json": {
                 "schema": {
-                  "type": "string"
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }
@@ -520,9 +635,9 @@
           "413": {
             "description": "The request body exceeds the configured size limit.",
             "content": {
-              "text/plain": {
+              "application/problem+json": {
                 "schema": {
-                  "type": "string"
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }
@@ -530,9 +645,9 @@
           "415": {
             "description": "The Content-Type header is missing or is not a JSON media type.",
             "content": {
-              "text/plain": {
+              "application/problem+json": {
                 "schema": {
-                  "type": "string"
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }
@@ -540,15 +655,22 @@
           "422": {
             "description": "The JSON body has missing or unknown fields (including `output`, which only `POST /query` takes), or fields with invalid types or values (e.g., an empty `query.datasets` or `query.query_string`, or a `query.time_range` whose begin timestamp exceeds its end timestamp).",
             "content": {
-              "text/plain": {
+              "application/problem+json": {
                 "schema": {
-                  "type": "string"
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }
           },
           "500": {
-            "description": "The query's session couldn't be opened, or its job couldn't be submitted."
+            "description": "The query's session couldn't be opened, or its job couldn't be submitted.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         }
       }
@@ -577,21 +699,42 @@
           "400": {
             "description": "The query job ID is invalid or a query parameter is unknown.",
             "content": {
-              "text/plain": {
+              "application/problem+json": {
                 "schema": {
-                  "type": "string"
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }
           },
           "404": {
-            "description": "No query job with the given ID was found."
+            "description": "No query job with the given ID was found.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           },
           "409": {
-            "description": "The query job with the given ID has terminated without being cancelled."
+            "description": "The query job with the given ID has terminated without being cancelled.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           },
           "500": {
-            "description": ""
+            "description": "",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         }
       }
@@ -646,21 +789,42 @@
           "400": {
             "description": "The query job ID is invalid, or a query parameter is unknown or has an invalid value.",
             "content": {
-              "text/plain": {
+              "application/problem+json": {
                 "schema": {
-                  "type": "string"
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }
           },
           "404": {
-            "description": "No query job with the given ID was found."
+            "description": "No query job with the given ID was found.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           },
           "409": {
-            "description": "The query job streamed its results to a network listener, so they aren't stored."
+            "description": "The query job streamed its results to a network listener, so they aren't stored.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           },
           "500": {
-            "description": ""
+            "description": "",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         }
       }
@@ -697,18 +861,32 @@
           "400": {
             "description": "The query job ID is invalid, the request contains an unknown query parameter, or the job has no timeline configuration.",
             "content": {
-              "text/plain": {
+              "application/problem+json": {
                 "schema": {
-                  "type": "string"
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }
           },
           "404": {
-            "description": "No query job with the given ID was found."
+            "description": "No query job with the given ID was found.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           },
           "500": {
-            "description": ""
+            "description": "",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         }
       }
@@ -741,27 +919,72 @@
           "400": {
             "description": "The request contains an unknown query parameter, the body isn't valid JSON, the package's storage engine isn't clp-s, or `log_event_idx` exceeds `i64::MAX`",
             "content": {
-              "text/plain": {
+              "application/problem+json": {
                 "schema": {
-                  "type": "string"
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }
           },
           "404": {
-            "description": "The extraction job succeeded, but none of the archive's stream files contains the log event"
+            "description": "The extraction job succeeded, but none of the archive's stream files contains the log event",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body exceeds the configured size limit.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           },
           "415": {
-            "description": "The request's `Content-Type` isn't `application/json`"
+            "description": "The Content-Type header is missing or is not a JSON media type.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           },
           "422": {
-            "description": "The request body doesn't match the schema, including when a field has the wrong JSON type, `archive_id` isn't a UUID, `log_event_idx` is negative, `dataset` isn't a valid dataset name, or the body has an unknown field (e.g., `extract_job_type`)"
+            "description": "The request body doesn't match the schema, including when a field has the wrong JSON type, `archive_id` isn't a UUID, `log_event_idx` is negative, `dataset` isn't a valid dataset name, or the body has an unknown field (e.g., `extract_job_type`)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           },
           "500": {
-            "description": "The extraction job failed, was killed, was cancelled, or disappeared from the query jobs table before it finished; or a database, results-cache, or S3 request failed"
+            "description": "The extraction job failed, was killed, was cancelled, or disappeared from the query jobs table before it finished; or a database, results-cache, or S3 request failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           },
           "504": {
-            "description": "The extraction job didn't finish within `api_server.stream_file_extraction_timeout_secs`"
+            "description": "The extraction job didn't finish within `api_server.stream_file_extraction_timeout_secs`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         }
       }
@@ -1082,6 +1305,36 @@
           "parent_path": {
             "type": "string",
             "description": "The logs-input path of the directory that contains the entry."
+          }
+        }
+      },
+      "Problem": {
+        "type": "object",
+        "description": "An RFC 9457 problem. Clients should use `type` and `status` to identify the problem and display\n`detail` to the user.",
+        "required": [
+          "type",
+          "title",
+          "status",
+          "detail"
+        ],
+        "properties": {
+          "detail": {
+            "type": "string"
+          },
+          "parameter": {
+            "type": "string",
+            "description": "The unrecognized query parameter, when applicable."
+          },
+          "status": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "title": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
           }
         }
       },
