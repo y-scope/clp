@@ -5,10 +5,10 @@
 #include <memory>
 #include <optional>
 #include <unordered_map>
-#include <unordered_set>
 #include <utility>
 #include <vector>
 
+#include <absl/container/flat_hash_set.h>
 #include <ystdlib/containers/Array.hpp>
 
 #include <clp/Query.hpp>
@@ -39,7 +39,7 @@ public:
     using TimestampReaderMap = std::unordered_map<int32_t, TimestampColumnReader*>;
     using ClpQueryMap = std::unordered_map<ast::Expression*, clp::Query*>;
     using VarMatchMap = std::
-            unordered_map<ast::Expression*, std::unordered_set<variable_dictionary_id_t> const*>;
+            unordered_map<ast::Expression*, absl::flat_hash_set<variable_dictionary_id_t> const*>;
 
     /**
      * Column readers pinned to a leaf placeholder position, keyed by the filter expression. A
