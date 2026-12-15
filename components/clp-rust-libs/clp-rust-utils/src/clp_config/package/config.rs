@@ -236,14 +236,6 @@ impl Database {
 
     /// # Returns
     ///
-    /// The files table name (`<prefix><dataset>_files`).
-    #[must_use]
-    pub fn files_table_name(&self, dataset: &DatasetName) -> String {
-        format!("{}{dataset}_files", self.table_prefix)
-    }
-
-    /// # Returns
-    ///
     /// The names of the shared clp-s metadata tables, using this config's table prefix.
     #[must_use]
     pub fn metadata_tables(&self) -> MetadataTables {
@@ -253,23 +245,6 @@ impl Database {
             long_span_archives: format!("{}long_span_archives", self.table_prefix),
             column_metadata: format!("{}column_metadata", self.table_prefix),
         }
-    }
-
-    /// # Returns
-    ///
-    /// The archives table name without a dataset (`<prefix>archives`), used by the CLP storage
-    /// engine.
-    #[must_use]
-    pub fn unscoped_archives_table_name(&self) -> String {
-        format!("{}archives", self.table_prefix)
-    }
-
-    /// # Returns
-    ///
-    /// The files table name without a dataset (`<prefix>files`), used by the CLP storage engine.
-    #[must_use]
-    pub fn unscoped_files_table_name(&self) -> String {
-        format!("{}files", self.table_prefix)
     }
 }
 

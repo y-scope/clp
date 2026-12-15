@@ -16,8 +16,6 @@ use crate::types::SessionToken;
 
 pub const QUERY_JOBS_TABLE_NAME: &str = "query_jobs";
 
-pub const QUERY_TASKS_TABLE_NAME: &str = "query_tasks";
-
 pub type QueryJobId = i32;
 
 /// The query configuration carried by [`super::JobConfig::Query`] in the query jobs table.
