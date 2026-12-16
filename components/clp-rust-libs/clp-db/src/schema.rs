@@ -57,7 +57,8 @@ pub fn create_archives_table_statement(tables: &MetadataTables) -> String {
 /// # Returns
 ///
 /// The statement that creates the long-span archives table, named as in `tables`, if it doesn't
-/// exist yet.
+/// exist yet. The table has every column of the archives table, since queries read long-span
+/// archives from it alone.
 pub fn create_long_span_archives_table_statement(tables: &MetadataTables) -> String {
     let long_span_archives = tables.long_span_archives();
     format!(
