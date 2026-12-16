@@ -216,7 +216,10 @@ impl QueryJobStatus {
     /// longer change.
     #[must_use]
     pub const fn is_terminal(self) -> bool {
-        matches!(self, Self::Succeeded | Self::Failed | Self::Cancelled)
+        match self {
+            Self::Succeeded | Self::Failed | Self::Cancelled => true,
+            Self::Pending | Self::Running | Self::CancelRequested | Self::Cancelling => false,
+        }
     }
 }
 
