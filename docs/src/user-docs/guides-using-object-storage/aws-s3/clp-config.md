@@ -175,8 +175,8 @@ Provide your AWS config file contents via `--set-file`:
 
 ```bash
 helm install <release> clp/clp \
-  --set-file global.awsConfig.credentials=$HOME/.aws/credentials \
-  --set-file global.awsConfig.config=$HOME/.aws/config
+  --set-file clpConfig.aws_config.credentials=$HOME/.aws/credentials \
+  --set-file clpConfig.aws_config.config=$HOME/.aws/config
 ```
 
 See [Installing the Helm chart][k8s-install-helm-chart] for details.
