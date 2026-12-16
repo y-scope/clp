@@ -155,9 +155,9 @@ struct QueryResultsParams {
     #[serde(default)]
     raw_docs: bool,
 
-    /// When `true`, results buffered in `MongoDB` are streamed sorted by timestamp descending;
-    /// otherwise, they're streamed in insertion order. Only applies to query jobs with results
-    /// buffered in `MongoDB`.
+    /// Only applies to results buffered in `MongoDB`. When `true`, the server sorts results by
+    /// descending timestamp and then ascending event ID before applying the result limit. When
+    /// `false`, the result order is unspecified.
     #[serde(default)]
     sorted: bool,
 }

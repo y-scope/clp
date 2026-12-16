@@ -269,7 +269,7 @@
           {
             "name": "sorted",
             "in": "query",
-            "description": "When `true`, results buffered in `MongoDB` are streamed sorted by timestamp descending;\notherwise, they're streamed in insertion order. Only applies to query jobs with results\nbuffered in `MongoDB`.",
+            "description": "Only applies to results buffered in `MongoDB`. When `true`, the server sorts results by\ndescending timestamp and then ascending event ID before applying the result limit. When\n`false`, the result order is unspecified.",
             "required": false,
             "schema": {
               "type": "boolean"
