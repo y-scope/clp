@@ -43,23 +43,17 @@ const QueryInput = () => {
             searchUiState === SEARCH_UI_STATE.FAILED
         ) {
             stop();
+            if (document.activeElement === document.body) {
+                inputRef.current?.focus();
+            }
         }
     }, [searchUiState,
         start,
         stop]);
 
-    useEffect(() => {
-        if (
-            searchUiState === SEARCH_UI_STATE.DEFAULT ||
-            searchUiState === SEARCH_UI_STATE.DONE ||
-            searchUiState === SEARCH_UI_STATE.FAILED
-        ) {
-            inputRef.current?.focus();
-        }
-    }, [searchUiState]);
-
     return (
         <QueryBox
+            autoFocus={true}
             isCaseSensitive={queryIsCaseSensitive}
             placeholder={"Enter your query"}
             progress={pseudoProgress}
