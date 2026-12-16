@@ -1,10 +1,10 @@
 //! The metadata statistics: [`MetadataStatistics`].
 
 use async_trait::async_trait;
+use clp_rust_utils::archive::ArchiveTimestampRange;
 use clp_rust_utils::dataset::DatasetId;
 
 use crate::error::Error;
-use crate::types::ArchiveTimestampRange;
 use crate::types::ColumnType;
 use crate::types::SpaceSavings;
 

@@ -3,6 +3,7 @@
 use std::future::Future;
 use std::time::Duration;
 
+use clp_db::ClpDbClient;
 use clp_rust_utils::job_config::QUERY_JOBS_TABLE_NAME;
 use clp_rust_utils::job_config::QueryJobId;
 use clp_rust_utils::job_config::QueryJobStatus;
@@ -10,7 +11,6 @@ use const_format::formatcp;
 use spider_core::types::id::JobId as SpiderJobId;
 use spider_core::types::id::ResourceGroupId;
 use sqlx::MySql;
-use sqlx::MySqlPool;
 use sqlx::Transaction;
 
 use super::JobPlan;
@@ -20,7 +20,7 @@ use crate::spider_job_submitter::SpiderJobSubmitter;
 
 /// Drives one job to completion and persists its state.
 pub(super) struct JobLifecycle {
-    db_pool: MySqlPool,
+    clp_db: ClpDbClient,
     poll_interval: Duration,
     job_id: QueryJobId,
 }
@@ -32,12 +32,12 @@ impl JobLifecycle {
     ///
     /// A newly created [`JobLifecycle`].
     pub(super) const fn new(
-        db_pool: MySqlPool,
+        clp_db: ClpDbClient,
         poll_interval: Duration,
         job_id: QueryJobId,
     ) -> Self {
         Self {
-            db_pool,
+            clp_db,
             poll_interval,
             job_id,
         }
@@ -120,8 +120,6 @@ impl JobLifecycle {
 
     /// Registers a task graph with Spider and persists the job's running state.
     ///
-    /// Persists the graph's regular task count, excluding separate termination tasks.
-    ///
     /// If persisting the running state fails, makes a best-effort request to cancel the Spider job.
     ///
     /// # Type Parameters
@@ -138,16 +136,12 @@ impl JobLifecycle {
     ///
     /// * [`SpiderJobSubmitter::submit_job`]'s errors.
     /// * [`Self::start`]'s errors.
-    /// * [`i32::try_from`]'s errors, as [`Error::TooManyTasks`], if the number of regular tasks in
-    ///   the graph exceeds [`i32::MAX`].
     async fn submit<SubmitterType: SpiderJobSubmitter>(
         &self,
         submitter: &SubmitterType,
         resource_group_id: ResourceGroupId,
         job_plan: JobPlan,
     ) -> Result<SpiderJobId, Error> {
-        let num_tasks = job_plan.graph.get_num_tasks();
-        let num_tasks = i32::try_from(num_tasks).map_err(|_| Error::TooManyTasks(num_tasks))?;
         let spider_job_id = submitter
             .submit_job(resource_group_id, &job_plan.graph, &job_plan.input)
             .await?;
@@ -155,11 +149,10 @@ impl JobLifecycle {
         tracing::info!(
             job_id = % self.job_id,
             spider_job_id = % spider_job_id,
-            num_tasks,
             "Submitted job to Spider.",
         );
 
-        if let Err(start_error) = self.start(spider_job_id, num_tasks).await {
+        if let Err(start_error) = self.start(spider_job_id).await {
             if let Err(error) = submitter.cancel_job(spider_job_id).await {
                 tracing::warn!(
                     job_id = % self.job_id,
@@ -254,11 +247,11 @@ impl JobLifecycle {
     ///
     /// ## Forwarded from calls
     ///
-    /// * [`sqlx::Pool::begin`]'s errors.
+    /// * [`ClpDbClient::begin`]'s errors.
     /// * [`Self::lock_and_get_status`]'s errors.
     /// * [`resolve_terminal_transition`]'s errors.
     /// * [`sqlx::query::Query::execute`]'s errors.
-    /// * [`sqlx::Transaction::commit`]'s errors.
+    /// * [`clp_db::ClpDbTransaction::commit`]'s errors.
     async fn terminate(&self, outcome: JobOutcome) -> Result<(), Error> {
         const UPDATE_QUERY: &str = formatcp!(
             "UPDATE `{QUERY_JOBS_TABLE_NAME}` SET `status` = ?, `status_msg` = ?, `duration` = \
@@ -266,8 +259,8 @@ impl JobLifecycle {
              = ?"
         );
 
-        let mut tx = self.db_pool.begin().await?;
-        let current_status = self.lock_and_get_status(&mut tx).await?;
+        let mut tx = self.clp_db.begin().await?;
+        let current_status = self.lock_and_get_status(tx.sqlx_transaction()).await?;
         let transition = resolve_terminal_transition(outcome, current_status)?;
 
         match &transition {
@@ -292,15 +285,15 @@ impl JobLifecycle {
             .bind(transition.status())
             .bind(transition.into_message())
             .bind(self.job_id)
-            .execute(&mut *tx)
+            .execute(&mut **tx.sqlx_transaction())
             .await?;
         tx.commit().await?;
 
         Ok(())
     }
 
-    /// Records the Spider job ID, regular task count, and start time, and moves the job from
-    /// [`QueryJobStatus::Pending`] to [`QueryJobStatus::Running`] under a row lock.
+    /// Records the Spider job ID and start time, and moves the job from [`QueryJobStatus::Pending`]
+    /// to [`QueryJobStatus::Running`] under a row lock.
     ///
     /// Sets `dispatch_time` if the coordinator hasn't recorded it yet, so the dispatch marker is
     /// persisted before Spider starts the job.
@@ -315,19 +308,19 @@ impl JobLifecycle {
     ///
     /// ## Forwarded from calls
     ///
-    /// * [`sqlx::Pool::begin`]'s errors.
+    /// * [`ClpDbClient::begin`]'s errors.
     /// * [`Self::lock_and_get_status`]'s errors.
     /// * [`sqlx::query::Query::execute`]'s errors.
-    /// * [`sqlx::Transaction::commit`]'s errors.
-    async fn start(&self, spider_job_id: SpiderJobId, num_tasks: i32) -> Result<(), Error> {
+    /// * [`clp_db::ClpDbTransaction::commit`]'s errors.
+    async fn start(&self, spider_job_id: SpiderJobId) -> Result<(), Error> {
         const UPDATE_QUERY: &str = formatcp!(
-            "UPDATE `{QUERY_JOBS_TABLE_NAME}` SET `spider_id` = ?, `status` = ?, `num_tasks` = ?, \
-             `start_time` = CURRENT_TIMESTAMP(3), `dispatch_time` = COALESCE(`dispatch_time`, \
+            "UPDATE `{QUERY_JOBS_TABLE_NAME}` SET `spider_id` = ?, `status` = ?, `start_time` = \
+             CURRENT_TIMESTAMP(3), `dispatch_time` = COALESCE(`dispatch_time`, \
              CURRENT_TIMESTAMP()) WHERE `id` = ?"
         );
 
-        let mut tx = self.db_pool.begin().await?;
-        match self.lock_and_get_status(&mut tx).await? {
+        let mut tx = self.clp_db.begin().await?;
+        match self.lock_and_get_status(tx.sqlx_transaction()).await? {
             QueryJobStatus::Pending => {}
             QueryJobStatus::CancelRequested => return Err(Error::JobCancelled),
             from => {
@@ -341,9 +334,8 @@ impl JobLifecycle {
         sqlx::query(UPDATE_QUERY)
             .bind(spider_job_id.get())
             .bind(QueryJobStatus::Running)
-            .bind(num_tasks)
             .bind(self.job_id)
-            .execute(&mut *tx)
+            .execute(&mut **tx.sqlx_transaction())
             .await?;
         tx.commit().await?;
 
@@ -578,8 +570,7 @@ mod tests {
 
         use crate::job_handle::JobPlan;
 
-        let lifecycle = create_lifecycle();
-        lifecycle.db_pool.close().await;
+        let lifecycle = create_lifecycle_over_closed_pool().await;
         let mut graph = TaskGraph::new(None, None).expect("create a task graph");
         graph
             .insert_task(TaskDescriptor {
@@ -616,8 +607,7 @@ mod tests {
     /// Verifies that a plan without work skips registration and goes straight to termination.
     #[tokio::test]
     async fn run_with_no_plan_skips_spider_registration() {
-        let lifecycle = create_lifecycle();
-        lifecycle.db_pool.close().await;
+        let lifecycle = create_lifecycle_over_closed_pool().await;
 
         let error = lifecycle
             .run(
@@ -628,7 +618,10 @@ mod tests {
             .await
             .expect_err("terminating without registering a Spider job should use the closed pool");
         assert!(
-            matches!(error, Error::Sqlx(sqlx::Error::PoolClosed)),
+            matches!(
+                error,
+                Error::ClpDb(clp_db::Error::Sqlx(sqlx::Error::PoolClosed))
+            ),
             "{error:?}"
         );
     }
@@ -638,8 +631,7 @@ mod tests {
     async fn run_finalizes_planning_failure() {
         use tracing::instrument::WithSubscriber;
 
-        let lifecycle = create_lifecycle();
-        lifecycle.db_pool.close().await;
+        let lifecycle = create_lifecycle_over_closed_pool().await;
         let error_count = Arc::new(AtomicUsize::new(0));
         let error = lifecycle
             .run(
@@ -667,8 +659,7 @@ mod tests {
     async fn finalize_on_error_skips_database_for_missing_or_terminal_job() {
         use tracing::instrument::WithSubscriber;
 
-        let lifecycle = create_lifecycle();
-        lifecycle.db_pool.close().await;
+        let lifecycle = create_lifecycle_over_closed_pool().await;
         for (error, expected_error_count) in [
             (Error::JobMetadataCorrupted(JOB_ID), 1),
             (
@@ -803,13 +794,21 @@ mod tests {
     ///
     /// # Returns
     ///
-    /// A [`JobLifecycle`] backed by a lazy database pool.
-    fn create_lifecycle() -> JobLifecycle {
+    /// A [`JobLifecycle`] backed by a closed database pool, so every database access fails.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the fixture's database URL is invalid.
+    async fn create_lifecycle_over_closed_pool() -> JobLifecycle {
+        use clp_db::ClpDbClient;
+        use clp_rust_utils::clp_config::package::config::Database;
         use sqlx::MySqlPool;
 
+        let pool = MySqlPool::connect_lazy("mysql://localhost/clp-db")
+            .expect("the fixture database URL is valid");
+        pool.close().await;
         JobLifecycle::new(
-            MySqlPool::connect_lazy("mysql://localhost/clp-db")
-                .expect("the fixture database URL is valid"),
+            ClpDbClient::new(pool, &Database::default()),
             Duration::from_secs(1),
             JOB_ID,
         )

@@ -4,6 +4,7 @@ use std::ops::ControlFlow;
 use std::time::Duration;
 
 use aws_sdk_s3::presigning::PresigningConfig;
+use clp_rust_utils::archive::ArchiveUuid;
 use clp_rust_utils::aws::AWS_DEFAULT_REGION;
 use clp_rust_utils::clp_config::package::config::ApiServer;
 use clp_rust_utils::clp_config::package::config::StorageEngine;
@@ -13,7 +14,6 @@ use clp_rust_utils::dataset::DatasetName;
 use clp_rust_utils::job_config::ExtractJobConfig;
 use clp_rust_utils::job_config::JobConfig;
 use clp_rust_utils::job_config::QueryJobStatus;
-use clp_rust_utils::types::ArchiveUuid;
 use mongodb::bson::doc;
 use non_empty_string::NonEmptyString;
 use serde::Deserialize;

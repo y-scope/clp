@@ -343,6 +343,7 @@ dependencies = [
     { name = "msgpack" },
     { name = "paginate" },
     { name = "pymongo" },
+    { name = "pymysql" },
 ]
 
 [package.dev-dependencies]
@@ -366,6 +367,7 @@ requires-dist = [
     { name = "msgpack", specifier = ">=1.1.2" },
     { name = "paginate", specifier = ">=0.5.7" },
     { name = "pymongo", specifier = ">=4.16.0" },
+    { name = "pymysql", specifier = ">=1.1.2,<1.2.1" },
 ]
 
 [package.metadata.requires-dev]

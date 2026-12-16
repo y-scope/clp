@@ -4,8 +4,8 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use clap::Parser;
+use clp_db::ClpDbClient;
 use clp_rust_utils::clp_config::package::{self};
-use clp_rust_utils::database::mysql::create_clp_db_mysql_pool;
 use clp_rust_utils::serde::yaml;
 use query_coordinator::coordination::Coordinator;
 use tokio_util::sync::CancellationToken;
@@ -29,7 +29,9 @@ async fn main() -> anyhow::Result<()> {
         tracing::error!(error = % e, "Failed to load the configuration file.");
     })?;
 
-    let database_credentials = read_database_credentials()?;
+    let database_credentials = package::credentials::Database::from_env().inspect_err(|e| {
+        tracing::error!(error = % e, "Failed to read the database credentials.");
+    })?;
 
     let coordinator_config = config.query_coordinator.ok_or_else(|| {
         tracing::error!("Query coordinator configuration is missing.");
@@ -41,20 +43,20 @@ async fn main() -> anyhow::Result<()> {
         anyhow::anyhow!("spider configuration is missing")
     })?;
 
-    let db_pool = create_clp_db_mysql_pool(
+    let clp_db = ClpDbClient::connect(
         &config.database,
         &database_credentials,
-        coordinator_config.database_connection_pool_size.get(),
+        coordinator_config.database_connection_pool_size,
     )
     .await
-    .inspect_err(|e| tracing::error!(error = % e, "Failed to create the database pool."))?;
+    .inspect_err(|e| tracing::error!(error = % e, "Failed to connect to the CLP database."))?;
 
     let (coordinator, cancellation_token) = Coordinator::new(
         &coordinator_config,
         &spider_config,
         &config.archive_output,
-        db_pool,
-        config.database,
+        &config.results_cache,
+        clp_db,
     )
     .await
     .inspect_err(|e| tracing::error!(error = % e, "Failed to create the query coordinator."))?;
@@ -65,39 +67,6 @@ async fn main() -> anyhow::Result<()> {
         Duration::from_secs(coordinator_config.termination_timeout_secs.get()),
     )
     .await
-}
-
-/// Reads the CLP database credentials from the `CLP_DB_USER` and `CLP_DB_PASS` environment
-/// variables.
-///
-/// # Returns
-///
-/// The database credentials on success.
-///
-/// # Errors
-///
-/// ## Forwarded from calls
-///
-/// * [`std::env::var`]'s errors.
-fn read_database_credentials() -> anyhow::Result<package::credentials::Database> {
-    Ok(package::credentials::Database {
-        password: secrecy::SecretString::new(
-            std::env::var("CLP_DB_PASS")
-                .inspect_err(|e| {
-                    tracing::error!(
-                        error = % e,
-                        "Failed to read the database password from `CLP_DB_PASS`."
-                    );
-                })?
-                .into_boxed_str(),
-        ),
-        user: std::env::var("CLP_DB_USER").inspect_err(|e| {
-            tracing::error!(
-                error = % e,
-                "Failed to read the database user from `CLP_DB_USER`."
-            );
-        })?,
-    })
 }
 
 /// Runs the coordinator until it returns or a shutdown signal arrives, then requests a graceful

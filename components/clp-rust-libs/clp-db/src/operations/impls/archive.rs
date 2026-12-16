@@ -5,7 +5,10 @@ use std::collections::HashSet;
 
 use async_trait::async_trait;
 use clp_rust_utils::archive::ArchiveId;
+use clp_rust_utils::archive::ArchiveTimestampRange;
 use clp_rust_utils::archive::ArchiveUuid;
+use clp_rust_utils::archive::InvalidArchiveTimestampRangeError;
+use clp_rust_utils::archive::NewArchive;
 use clp_rust_utils::clp_config::package::config::MetadataTables;
 use clp_rust_utils::dataset::DatasetId;
 use clp_rust_utils::job_config::CompressionJobId;
@@ -25,10 +28,7 @@ use crate::operations::ArchiveManagement;
 use crate::operations::MAX_BATCH_SIZE;
 use crate::operations::MAX_SPAN_MILLISECS;
 use crate::types::ArchiveForView;
-use crate::types::ArchiveTimestampRange;
 use crate::types::ArchiveToQuery;
-use crate::types::InvalidArchiveTimestampRangeError;
-use crate::types::NewArchive;
 
 #[async_trait]
 impl<HandleType: ClpDbHandle> ArchiveLookup for HandleType {
@@ -253,7 +253,7 @@ impl ArchiveManagement for ClpDbTransaction<'_> {
         let insert_prefix = format!(
             "INSERT INTO `{}` (`dataset_id`, `uuid`, `begin_timestamp_millisecs`, \
              `end_timestamp_millisecs`, `num_uncompressed_bytes`, `num_compressed_bytes`, \
-             `creation_timestamp_millisecs`, `compression_job_id`) ",
+             `num_log_events`, `creation_timestamp_millisecs`, `compression_job_id`) ",
             tables.archives()
         );
         let build_insert_query = |batch: &[&NewArchive]| {
@@ -266,6 +266,7 @@ impl ArchiveManagement for ClpDbTransaction<'_> {
                     .push_bind(archive.timestamp_range.end_timestamp_millisecs())
                     .push_bind(archive.num_uncompressed_bytes)
                     .push_bind(archive.num_compressed_bytes)
+                    .push_bind(archive.num_log_events)
                     .push_bind(creation_timestamp_millisecs)
                     .push_bind(compression_job_id);
             });
@@ -645,7 +646,7 @@ async fn insert_long_span_archives(
 ) -> Result<(), Error> {
     let insert_prefix = format!(
         "INSERT INTO `{}` (`dataset_id`, `begin_timestamp_millisecs`, `end_timestamp_millisecs`, \
-         `archive_id`, `uuid`, `num_uncompressed_bytes`) ",
+         `archive_id`, `uuid`, `num_uncompressed_bytes`, `num_log_events`) ",
         tables.long_span_archives()
     );
     for batch in long_span_archives_with_ids.chunks(MAX_BATCH_SIZE) {
@@ -657,7 +658,8 @@ async fn insert_long_span_archives(
                 .push_bind(archive.timestamp_range.end_timestamp_millisecs())
                 .push_bind(*archive_id)
                 .push_bind(archive.uuid)
-                .push_bind(archive.num_uncompressed_bytes);
+                .push_bind(archive.num_uncompressed_bytes)
+                .push_bind(archive.num_log_events);
         });
         query_builder.build().execute(&mut *connection).await?;
     }
@@ -709,7 +711,9 @@ const fn is_long_span(span_millisecs: u64) -> bool {
 #[cfg(test)]
 mod tests {
     use clp_rust_utils::archive::ArchiveId;
+    use clp_rust_utils::archive::ArchiveTimestampRange;
     use clp_rust_utils::archive::ArchiveUuid;
+    use clp_rust_utils::archive::NewArchive;
     use clp_rust_utils::dataset::DatasetId;
 
     use super::ArchiveForViewRow;
@@ -723,15 +727,14 @@ mod tests {
     use crate::error::Error;
     use crate::operations::MAX_SPAN_MILLISECS;
     use crate::types::ArchiveForView;
-    use crate::types::ArchiveTimestampRange;
     use crate::types::ArchiveToQuery;
-    use crate::types::NewArchive;
 
     const BASE_ARCHIVE: NewArchive = NewArchive {
         uuid: ArchiveUuid::from_bytes([0xa; 16]),
         timestamp_range: ArchiveTimestampRange::WITHOUT_TIMESTAMPS,
         num_uncompressed_bytes: 0,
         num_compressed_bytes: 0,
+        num_log_events: 0,
     };
 
     const BASE_ARCHIVE_TO_QUERY: ArchiveToQueryRow = ArchiveToQueryRow {

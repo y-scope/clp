@@ -8,10 +8,10 @@ use std::path::PathBuf;
 use non_empty_string::NonEmptyString;
 use serde::Deserialize;
 
+use crate::archive::ArchiveUuid;
 use crate::clp_config::AwsAuthentication;
 use crate::clp_config::S3Config;
 use crate::dataset::DatasetName;
-use crate::types::ArchiveUuid;
 use crate::types::non_empty_string::ExpectedNonEmpty;
 
 /// Mirror of `clp_py_utils.clp_config.CLP_METADATA_TABLE_PREFIX`. Must be kept in sync.
@@ -125,30 +125,6 @@ impl SpiderTaskExecutorConfig {
         };
         make_config_path_absolute(clp_home, directory)
     }
-
-    /// Derives the archive storage directory for a dataset.
-    ///
-    /// # Returns
-    ///
-    /// The filesystem directory resolved against `clp_home`, or the S3 key prefix, joined with
-    /// `dataset`.
-    #[must_use]
-    pub fn dataset_archive_storage_directory(
-        &self,
-        clp_home: &Path,
-        dataset: &DatasetName,
-    ) -> String {
-        match &self.archive_output.storage {
-            ArchiveOutputStorage::Fs { .. } => self
-                .abs_archive_output_staging(clp_home)
-                .join(dataset.as_str())
-                .to_string_lossy()
-                .into_owned(),
-            ArchiveOutputStorage::S3 { .. } => self
-                .archive_output
-                .dataset_archive_storage_directory(dataset),
-        }
-    }
 }
 
 impl Default for SpiderTaskExecutorConfig {
@@ -212,38 +188,6 @@ pub struct Database {
 impl Database {
     /// # Returns
     ///
-    /// The archives table name (`<prefix><dataset>_archives`).
-    #[must_use]
-    pub fn archives_table_name(&self, dataset: &DatasetName) -> String {
-        format!("{}{dataset}_archives", self.table_prefix)
-    }
-
-    /// # Returns
-    ///
-    /// The column-metadata table name (`<prefix><dataset>_column_metadata`).
-    #[must_use]
-    pub fn column_metadata_table_name(&self, dataset: &DatasetName) -> String {
-        format!("{}{dataset}_column_metadata", self.table_prefix)
-    }
-
-    /// # Returns
-    ///
-    /// The datasets table name `<prefix>datasets`.
-    #[must_use]
-    pub fn datasets_table_name(&self) -> String {
-        format!("{}datasets", self.table_prefix)
-    }
-
-    /// # Returns
-    ///
-    /// The files table name (`<prefix><dataset>_files`).
-    #[must_use]
-    pub fn files_table_name(&self, dataset: &DatasetName) -> String {
-        format!("{}{dataset}_files", self.table_prefix)
-    }
-
-    /// # Returns
-    ///
     /// The names of the shared clp-s metadata tables, using this config's table prefix.
     #[must_use]
     pub fn metadata_tables(&self) -> MetadataTables {
@@ -253,23 +197,6 @@ impl Database {
             long_span_archives: format!("{}long_span_archives", self.table_prefix),
             column_metadata: format!("{}column_metadata", self.table_prefix),
         }
-    }
-
-    /// # Returns
-    ///
-    /// The archives table name without a dataset (`<prefix>archives`), used by the CLP storage
-    /// engine.
-    #[must_use]
-    pub fn unscoped_archives_table_name(&self) -> String {
-        format!("{}archives", self.table_prefix)
-    }
-
-    /// # Returns
-    ///
-    /// The files table name without a dataset (`<prefix>files`), used by the CLP storage engine.
-    #[must_use]
-    pub fn unscoped_files_table_name(&self) -> String {
-        format!("{}files", self.table_prefix)
     }
 }
 
@@ -696,6 +623,7 @@ pub struct QueryCoordinator {
     pub query_task_max_retry: u32,
     pub result_polling_interval_millisecs: NonZeroU64,
     pub termination_timeout_secs: NonZeroU64,
+    pub top_n_initial_batch_size: NonZeroUsize,
 }
 
 impl Default for QueryCoordinator {
@@ -713,6 +641,8 @@ impl Default for QueryCoordinator {
                 .expect("default result polling interval should not be zero"),
             termination_timeout_secs: NonZeroU64::new(30)
                 .expect("default termination timeout should not be zero"),
+            top_n_initial_batch_size: NonZeroUsize::new(4)
+                .expect("default top-N initial batch size should not be zero"),
         }
     }
 }
@@ -962,9 +892,9 @@ mod tests {
     fn dataset_archive_object_key_joins_prefix_dataset_and_id() {
         use non_empty_string::NonEmptyString;
 
+        use crate::archive::ArchiveUuid;
         use crate::clp_config::AwsAuthentication;
         use crate::clp_config::S3Config;
-        use crate::types::ArchiveUuid;
         use crate::types::non_empty_string::ExpectedNonEmpty;
 
         const ARCHIVE_UUID: &str = "018e90e5-8b2a-4a61-a2fc-cac799936caf";
@@ -1128,55 +1058,6 @@ mod tests {
         assert_eq!(
             config.abs_stream_output_staging(Path::new("/opt/clp")),
             Path::new("/abs/staged-streams")
-        );
-    }
-
-    #[test]
-    fn executor_dataset_archive_storage_directory_resolves_relative_fs_path() {
-        let config = SpiderTaskExecutorConfig {
-            archive_output: ArchiveOutput {
-                storage: ArchiveOutputStorage::Fs {
-                    directory: "var/data/archives".to_owned(),
-                },
-                ..ArchiveOutput::default()
-            },
-            ..SpiderTaskExecutorConfig::default()
-        };
-        let dataset = DatasetName::try_from("logs".to_owned()).expect("valid dataset name");
-
-        assert_eq!(
-            config.dataset_archive_storage_directory(Path::new("/opt/clp"), &dataset),
-            "/opt/clp/var/data/archives/logs"
-        );
-    }
-
-    #[test]
-    fn executor_dataset_archive_storage_directory_preserves_absolute_fs_path() {
-        let config = SpiderTaskExecutorConfig {
-            archive_output: ArchiveOutput {
-                storage: ArchiveOutputStorage::Fs {
-                    directory: "/var/data/archives".to_owned(),
-                },
-                ..ArchiveOutput::default()
-            },
-            ..SpiderTaskExecutorConfig::default()
-        };
-        let dataset = DatasetName::try_from("logs".to_owned()).expect("valid dataset name");
-
-        assert_eq!(
-            config.dataset_archive_storage_directory(Path::new("/opt/clp"), &dataset),
-            "/var/data/archives/logs"
-        );
-    }
-
-    #[test]
-    fn executor_dataset_archive_storage_directory_preserves_s3_prefix() {
-        let config = s3_config_with_staging_directory("var/staged-archives");
-        let dataset = DatasetName::try_from("logs".to_owned()).expect("valid dataset name");
-
-        assert_eq!(
-            config.dataset_archive_storage_directory(Path::new("/opt/clp"), &dataset),
-            "prefix/logs"
         );
     }
 
