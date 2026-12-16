@@ -5,6 +5,7 @@
 #include <stdexcept>
 #include <utility>
 #include <vector>
+#include <span>
 
 #include <fmt/format.h>
 
@@ -114,6 +115,14 @@ auto Projection::resolve_columns(SchemaTree const& tree) -> void {
             );
         }
     }
+}
+
+auto Projection::get_matched_nodes(size_t column_idx) const -> std::span<mpt_node_id_t const> {
+    if (m_columns.size() <= column_idx) {
+        throw OperationFailed(ErrorCodeBadParam, __FILENAME__, __LINE__);
+    }
+
+    return m_columns.at(column_idx).m_matched_nodes;
 }
 
 auto Projection::resolve_column(SchemaTree const& tree, ast::ColumnDescriptor& column)

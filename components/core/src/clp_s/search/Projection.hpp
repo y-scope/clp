@@ -5,6 +5,7 @@
 #include <memory>
 #include <utility>
 #include <vector>
+#include <span>
 
 #include <absl/container/flat_hash_map.h>
 #include <absl/container/flat_hash_set.h>
@@ -163,6 +164,16 @@ public:
     }
 
     [[nodiscard]] auto get_mode() const -> Mode { return m_projection_mode; }
+
+    /**
+     * Gets the matched nodes corresponding to a given target column, indexed by the order
+     * columns were added to this projection by add_column.
+     *
+     * @param column_idx
+     * @return The matched nodes for the target column.
+     * @throws OperationFailed if `column_idx` is out of bounds.
+     */
+    [[nodiscard]] auto get_matched_nodes(size_t column_idx) const -> std::span<mpt_node_id_t const>;
 
 private:
     // Types
