@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -10,6 +11,7 @@
 #include <string_view>
 #include <tuple>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include <catch2/catch_message.hpp>
@@ -18,10 +20,12 @@
 #include <nlohmann/json.hpp>
 
 #include <clp_s/ArchiveReader.hpp>
+#include <clp_s/Defs.hpp>
 #include <clp_s/ErrorCode.hpp>
 #include <clp_s/InputConfig.hpp>
 #include <clp_s/JsonConstructor.hpp>
 #include <clp_s/OutputHandlerImpl.hpp>
+#include <clp_s/SchemaReader.hpp>
 #include <clp_s/search/ast/ConvertToExists.hpp>
 #include <clp_s/search/ast/NarrowTypes.hpp>
 #include <clp_s/search/ast/OrOfAndForm.hpp>
@@ -366,4 +370,66 @@ TEST_CASE("clp-s-column-frames-search-decompresses-only-needed-columns", "[clp-s
     auto const match_metrics{run_query(archive_paths.front(), R"aa(value: 1000)aa", results)};
     REQUIRE((1 == results.size()));
     REQUIRE((total_columns == match_metrics.num_columns_decompressed));
+}
+
+TEST_CASE("clp-s-column-frames-load-columns-by-node-id", "[clp-s][column-frames]") {
+    TestOutputCleaner const test_cleanup{{std::string{cArchiveDirectory}}};
+    // Without log order, the message/value table is the only multi-record separate-column table.
+    std::ignore = compress_fixture(1, false);
+    auto const archive_paths{get_archive_paths(std::string{cArchiveDirectory})};
+    REQUIRE((1 == archive_paths.size()));
+
+    clp_s::ArchiveReader archive_reader{
+            clp_s::Path{
+                    .source = clp_s::InputSource::Filesystem,
+                    .path = archive_paths.front().string()
+            },
+            clp_s::ArchiveReader::Options{}
+    };
+    REQUIRE_FALSE(archive_reader.read_metadata().has_error());
+    archive_reader.open_packed_streams();
+
+    auto const schema_tree{archive_reader.get_schema_tree()};
+    auto const get_node_id = [&](std::string_view key) -> clp_s::mpt_node_id_t {
+        auto const& nodes{schema_tree->get_nodes()};
+        auto const it{std::ranges::find_if(nodes, [&](auto const& node) -> bool {
+            return key == node.get_key_name();
+        })};
+        REQUIRE((nodes.end() != it));
+        return it->get_id();
+    };
+    auto const value_node_id{get_node_id("value")};
+    auto const only_node_id{get_node_id("only")};
+
+    clp_s::SchemaReader* reader{nullptr};
+    for (auto const schema_id : archive_reader.get_schema_ids()) {
+        auto& candidate{archive_reader.read_schema_table(schema_id, false, true)};
+        if (nullptr != candidate.get_unloaded_ordered_column(value_node_id)) {
+            reader = &candidate;
+            break;
+        }
+    }
+    REQUIRE((nullptr != reader));
+    REQUIRE((nullptr == reader->get_unloaded_ordered_column(only_node_id)));
+    REQUIRE((0 == reader->get_num_columns_decompressed()));
+
+    // Node IDs without a column in this table are ignored.
+    reader->ensure_columns_loaded(std::array{only_node_id});
+    REQUIRE((0 == reader->get_num_columns_decompressed()));
+
+    // Only the requested column is decompressed, and requesting it again is a no-op.
+    reader->ensure_columns_loaded(std::array{value_node_id});
+    REQUIRE((1 == reader->get_num_columns_decompressed()));
+    auto* const value_reader{reader->get_unloaded_ordered_column(value_node_id)};
+    REQUIRE((1000 == std::get<int64_t>(value_reader->extract_value(0))));
+    reader->ensure_columns_loaded(std::array{value_node_id});
+    REQUIRE((1 == reader->get_num_columns_decompressed()));
+
+    // Initializing the serializer loads the remaining column it reads.
+    reader->initialize_serializer();
+    REQUIRE((2 == reader->get_num_columns_decompressed()));
+    REQUIRE(
+            (nlohmann::json::parse(R"({"message": "message value 0", "value": 1000})")
+             == nlohmann::json::parse(reader->generate_json_string(0)))
+    );
 }

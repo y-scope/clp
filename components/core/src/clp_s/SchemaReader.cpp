@@ -172,6 +172,13 @@ auto SchemaReader::load_lazy(
     m_num_bytes_decompressed = 0;
 }
 
+auto SchemaReader::get_unloaded_ordered_column(mpt_node_id_t node_id) const -> BaseColumnReader* {
+    if (auto const it{m_column_map.find(node_id)}; m_column_map.end() != it) {
+        return it->second;
+    }
+    return nullptr;
+}
+
 auto SchemaReader::ensure_column_loaded(size_t idx) -> void {
     if (false == m_is_lazy || m_columns_loaded.at(idx)) {
         return;
@@ -207,6 +214,17 @@ auto SchemaReader::ensure_column_loaded(size_t idx) -> void {
         m_num_bytes_decompressed += frame.inflated_size;
     }
     m_columns_loaded.at(idx) = true;
+}
+
+auto SchemaReader::ensure_columns_loaded(std::span<mpt_node_id_t const> node_ids) -> void {
+    if (false == m_is_lazy) {
+        return;
+    }
+    for (auto const& handle : m_column_handles) {
+        if (node_ids.end() != std::ranges::find(node_ids, handle.node_id)) {
+            ensure_column_loaded(handle.idx);
+        }
+    }
 }
 
 auto SchemaReader::ensure_metadata_columns_loaded() -> void {

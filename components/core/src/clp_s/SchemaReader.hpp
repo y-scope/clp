@@ -351,11 +351,36 @@ public:
     }
 
     /**
+     * Gets the reader of an ordered column without loading its data. The returned reader's data
+     * must not be read until it has been loaded (e.g., with `ensure_columns_loaded`).
+     *
+     * @param node_id
+     * @return The column reader for `node_id`, or nullptr if this table has no ordered column for
+     * `node_id`.
+     */
+    [[nodiscard]] auto get_unloaded_ordered_column(mpt_node_id_t node_id) const
+            -> BaseColumnReader*;
+
+    /**
      * Ensures a column's data is loaded, decompressing its frame on the lazy path.
      * @param idx The column reader's index in schema column order.
      * @throws OperationFailed if decompressing or decoding the column fails.
      */
     auto ensure_column_loaded(size_t idx) -> void;
+
+    /**
+     * Ensures the data of every column whose node ID is in `node_ids` is loaded, decompressing
+     * frames on the lazy path. A node ID with several columns in this table (e.g., a node repeated
+     * within an unordered object) has all of them loaded. Node IDs with no column in this table are
+     * ignored.
+     *
+     * Each column reader is checked against every node ID in `node_ids` with a linear scan, so
+     * `node_ids` is expected to be small.
+     *
+     * @param node_ids
+     * @throws Forwards `ensure_column_loaded`'s exceptions.
+     */
+    auto ensure_columns_loaded(std::span<mpt_node_id_t const> node_ids) -> void;
 
     /**
      * @return The number of separate-column frames decompressed so far.
@@ -375,6 +400,15 @@ public:
      * @return the number of messages in the schema
      */
     uint64_t get_num_messages() const { return m_num_messages; }
+
+    /**
+     * Generates a JSON string from the encoded columns. Requires `initialize_serializer` to have
+     * been called, which also loads every column the serializer reads.
+     *
+     * @param message_index The index of the message to generate the JSON string for.
+     * @return The generated JSON string.
+     */
+    [[nodiscard]] auto generate_json_string(uint64_t message_index) -> std::string;
 
     /**
      * Gets the next message
@@ -511,14 +545,6 @@ private:
     };
 
     // Methods
-    /**
-     * Generates a JSON string from the encoded columns. Requires `initialize_serializer` to have
-     * been called, and every column the serializer reads to have been loaded.
-     * @param message_index The index of the message to generate the JSON string for.
-     * @return The generated JSON string
-     */
-    [[nodiscard]] auto generate_json_string(uint64_t message_index) -> std::string;
-
     /**
      * Ensures the timestamp and log-event-idx columns are loaded. Subsequent calls are no-ops.
      * @throws Forwards `ensure_column_loaded`'s exceptions.
