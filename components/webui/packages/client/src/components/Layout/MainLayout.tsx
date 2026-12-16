@@ -103,8 +103,10 @@ const MainLayout = () => {
                 >
                     <Button
                         aria-label={"Support"}
+                        block={true}
                         className={styles["supportButton"] || ""}
                         icon={<CustomerServiceOutlined/>}
+                        size={"large"}
                         type={"text"}
                         title={collapsed ?
                             "Support" :

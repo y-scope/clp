@@ -17,18 +17,6 @@
 }
 
 .mainLayout .supportButton {
-  --button-height: 40px;
-  --button-margin: 4px;
-
   position: sticky;
-  top: calc(100dvh - var(--ant-layout-trigger-height) - var(--button-height) - var(--button-margin));
-  width: calc(100% - 2 * var(--button-margin));
-  height: var(--button-height);
-  margin: var(--button-margin);
-}
-
-.supportButton:not(:global(.ant-btn-icon-only)) {
-  justify-content: flex-start;
-  gap: 10px;
-  padding-inline-start: 23px;
+  top: calc(100dvh - var(--ant-layout-trigger-height) - var(--ant-control-height-lg));
 }
