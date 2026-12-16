@@ -19,8 +19,13 @@ from clp_py_utils.clp_config import (
 from clp_py_utils.core import resolve_host_path_in_container
 
 from clp_package_utils.general import (
+    DockerMount,
+    DockerMountType,
     dump_container_config,
+    generate_container_config,
     generate_container_name,
+    generate_container_start_cmd,
+    generate_docker_compose_container_config,
     get_clp_home,
     get_container_config_filename,
     load_config_file,
@@ -33,12 +38,16 @@ HELP_FLAGS: Final[frozenset[str]] = frozenset({"-h", "--help"})
 logger = logging.getLogger(__name__)
 
 
-def run_rust_package_cli(binary_name: str, argv: list[str]) -> int:
+def run_rust_package_cli(
+    binary_name: str, argv: list[str], *, mount_archive_output_dir: bool = False
+) -> int:
     """
     Runs the given Rust package CLI with the package's config and the CLP database credentials.
 
     :param binary_name: The name of the CLI's binary in the package's `bin` directory.
     :param argv: The wrapper's command-line arguments, including the program name.
+    :param mount_archive_output_dir: Whether to run the CLI in a new package container with the
+        archive output directory mounted at the path the package's services use.
     :return: The CLI's exit code, or -1 if the wrapper failed before running the CLI with a config.
     """
     bin_path = RUST_PACKAGE_CLI_BIN_DIR / binary_name
@@ -80,6 +89,8 @@ def run_rust_package_cli(binary_name: str, argv: list[str]) -> int:
         )
         return -1
 
+    if mount_archive_output_dir:
+        return _run_in_new_container(binary_name, clp_config, clp_home, cli_args)
     return _run_in_current_container(binary_name, clp_config, cli_args)
 
 
@@ -120,6 +131,67 @@ def _run_in_current_container(binary_name: str, clp_config: ClpConfig, cli_args:
     # fmt: on
     try:
         proc = subprocess.run(cmd, env=env_vars, check=False)
+    finally:
+        # Remove generated files
+        resolved_generated_config_path_on_host.unlink()
+
+    return proc.returncode
+
+
+def _run_in_new_container(
+    binary_name: str, clp_config: ClpConfig, clp_home: Path, cli_args: list[str]
+) -> int:
+    """
+    Runs the given Rust package CLI in a new package container with a dumped copy of the container's
+    version of `clp_config`, the logs directory mounted, and the archive output directory mounted
+    at the path the package's services use.
+
+    :param binary_name:
+    :param clp_config:
+    :param clp_home:
+    :param cli_args: The arguments to forward to the CLI.
+    :return: The CLI's exit code, or -1 if the container config couldn't be written.
+    """
+    container_name = generate_container_name(binary_name)
+    container_clp_config, mounts = generate_container_config(clp_config, clp_home)
+    try:
+        generated_config_path_on_container, generated_config_path_on_host = dump_container_config(
+            container_clp_config, clp_config, get_container_config_filename(container_name)
+        )
+    except Exception:
+        logger.exception("Failed to write the container config.")
+        return -1
+    resolved_generated_config_path_on_host = resolve_host_path_in_container(
+        generated_config_path_on_host
+    )
+
+    necessary_mounts = [
+        mounts.logs_dir,
+        DockerMount(
+            DockerMountType.BIND,
+            clp_config.archive_output.get_directory(),
+            generate_docker_compose_container_config(clp_config).archive_output.get_directory(),
+        ),
+    ]
+    credentials = clp_config.database.credentials[ClpDbUserType.CLP]
+    extra_env_vars = {
+        CLP_DB_PASS_ENV_VAR_NAME: credentials.password,
+        CLP_DB_USER_ENV_VAR_NAME: credentials.username,
+    }
+    container_start_cmd = generate_container_start_cmd(
+        container_name, necessary_mounts, clp_config.container_image_ref, extra_env_vars
+    )
+
+    # fmt: off
+    cmd = [
+        *container_start_cmd,
+        str(RUST_PACKAGE_CLI_BIN_DIR / binary_name),
+        "--config", str(generated_config_path_on_container),
+        *cli_args,
+    ]
+    # fmt: on
+    try:
+        proc = subprocess.run(cmd, check=False)
     finally:
         # Remove generated files
         resolved_generated_config_path_on_host.unlink()
