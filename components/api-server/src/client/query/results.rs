@@ -233,8 +233,8 @@ impl Client {
     /// When `raw_docs` is `true`, each search document is serialized to JSON whole; otherwise the
     /// document's "message" field is extracted. Only search event documents are returned.
     ///
-    /// When `sorted` is `true`, `MongoDB` sorts documents by descending `timestamp` and then
-    /// ascending `_id` before applying the limit. Otherwise, the order is unspecified.
+    /// When `sorted` is `true`, documents are returned sorted by `timestamp` descending (then `_id`
+    /// ascending) before applying the limit. Otherwise, the order is unspecified.
     ///
     /// # Returns
     ///

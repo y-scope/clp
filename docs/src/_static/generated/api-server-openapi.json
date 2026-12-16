@@ -269,7 +269,7 @@
           {
             "name": "sorted",
             "in": "query",
-            "description": "Only applies to results buffered in `MongoDB`. When `true`, the server sorts results by\ndescending timestamp and then ascending event ID before applying the result limit. When\n`false`, the result order is unspecified.",
+            "description": "When `true`, the server sorts results by timestamp descending (then event ID ascending)\nbefore applying the result limit. When `false`, the order is unspecified. Only applies to\nquery jobs with `output.type` set to `results_cache`.",
             "required": false,
             "schema": {
               "type": "boolean"

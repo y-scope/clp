@@ -1159,9 +1159,9 @@ export interface operations {
                  */
                 raw_docs?: boolean;
                 /**
-                 * @description Only applies to results buffered in `MongoDB`. When `true`, the server sorts results by
-                 *     descending timestamp and then ascending event ID before applying the result limit. When
-                 *     `false`, the result order is unspecified.
+                 * @description When `true`, the server sorts results by timestamp descending (then event ID ascending)
+                 *     before applying the result limit. When `false`, the order is unspecified. Only applies to
+                 *     query jobs with `output.type` set to `results_cache`.
                  */
                 sorted?: boolean;
             };
