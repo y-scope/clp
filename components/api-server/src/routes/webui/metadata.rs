@@ -19,7 +19,9 @@ use utoipa_axum::routes;
 use crate::routes::AppState;
 use crate::routes::HandlerError;
 use crate::routes::webui::log_unexpected_error;
+use crate::webui_client::CompressionBatchPage;
 use crate::webui_client::CompressionMetadata;
+use crate::webui_client::IngestionMetadata;
 use crate::webui_client::WebuiClient;
 
 /// Factory function.
@@ -35,6 +37,8 @@ pub(super) fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(ingested_time_range))
         .routes(routes!(timestamp_column_names))
         .routes(routes!(compression_metadata))
+        .routes(routes!(ingestion_metadata))
+        .routes(routes!(compression_batches))
 }
 
 /// Query parameters for the time range endpoint.
@@ -61,6 +65,13 @@ struct TimestampColumnNamesPath {
     /// The name of the dataset whose timestamp column names to get.
     #[param(value_type = String)]
     dataset_name: DatasetName,
+}
+
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+struct CompressionBatchParams {
+    /// Return only compression jobs with IDs lower than this one.
+    before_id: Option<i32>,
 }
 
 #[utoipa::path(
@@ -174,6 +185,48 @@ async fn timestamp_column_names(
         .await
         .inspect_err(|err| log_unexpected_error("timestamp_column_names", err))?;
     Ok(Json(names))
+}
+
+#[utoipa::path(
+    get,
+    path = "/metadata/ingestion_jobs",
+    description = "Lists ingestion jobs with buffered files and failed compression batch counts.",
+    responses(
+        (status = OK, body = Vec<IngestionMetadata>),
+        (status = INTERNAL_SERVER_ERROR)
+    )
+)]
+async fn ingestion_metadata(
+    State(client): State<WebuiClient>,
+) -> Result<Json<Vec<IngestionMetadata>>, HandlerError> {
+    let jobs = client
+        .get_ingestion_metadata()
+        .await
+        .inspect_err(|err| log_unexpected_error("ingestion_metadata", err))?;
+    Ok(Json(jobs))
+}
+
+#[utoipa::path(
+    get,
+    path = "/metadata/ingestion_jobs/{job_id}/compression_jobs",
+    description = "Lists one ingestion job's compression jobs, newest first.",
+    params(("job_id" = u64, Path, description = "Ingestion job ID"), CompressionBatchParams),
+    responses(
+        (status = OK, body = CompressionBatchPage),
+        (status = BAD_REQUEST, description = "Invalid job ID"),
+        (status = INTERNAL_SERVER_ERROR)
+    )
+)]
+async fn compression_batches(
+    State(client): State<WebuiClient>,
+    Path(job_id): Path<u64>,
+    Query(params): Query<CompressionBatchParams>,
+) -> Result<Json<CompressionBatchPage>, HandlerError> {
+    let page = client
+        .get_compression_batches(job_id, params.before_id)
+        .await
+        .inspect_err(|err| log_unexpected_error("compression_batches", err))?;
+    Ok(Json(page))
 }
 
 #[utoipa::path(

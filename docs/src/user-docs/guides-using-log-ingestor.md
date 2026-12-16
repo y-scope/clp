@@ -44,9 +44,10 @@ jobs, and check `log-ingestor`'s health.
 For a `clp-json` deployment configured with S3 logs input and a log ingestor, open the Web UI's
 **Ingest** page and use **Create S3 Scanner**. Enter the bucket, AWS region, and a nonempty literal
 key prefix, then choose the dataset and log format. AWS access comes from the deployment, including
-IRSA when configured; the form does not accept credentials. Creation returns a scanner ID, but
-scanner jobs are not yet displayed in the Jobs table. With the default buffer settings, compression
-can start up to five minutes after the scanner discovers an object.
+IRSA when configured; the form does not accept credentials. Find the returned ID in **Ingestion Jobs**.
+Expand the scanner to see its compression jobs, newest first. A running scanner can have failed
+compression jobs. With the default buffer settings, files can wait up to five minutes before the
+scanner submits them for compression.
 
 You can explore all available endpoints and their schemas at the
 [Swagger UI `log-ingestor` page][swagger-ui-all].

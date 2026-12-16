@@ -6,6 +6,7 @@ import type {
     CompressionMetadata,
     CompressionMetadataDisplayConfig,
 } from "../../../api/compress-metadata";
+import type {CompressionBatch} from "../../../api/ingest";
 import {SETTINGS_STORAGE_ENGINE} from "../../../config";
 import {JobData} from "../Jobs/typings";
 import {formatSizeInBytes} from "./units";
@@ -73,28 +74,21 @@ const extractDataFromIoConfig = (clpIoConfig: CompressionMetadataDisplayConfig):
 };
 
 /**
- * Convert a compression job API item to JobData
+ * Uses elapsed time for jobs still running.
  *
  * @param props
- * @param props._id
  * @param props.compressed_size
  * @param props.duration
- * @param props.clp_config
  * @param props.start_time
- * @param props.status
  * @param props.uncompressed_size
- * @return
+ * @return Display sizes and throughput for a compression job.
  */
-const mapCompressionJobResponseToTableData = ({
-    _id: id,
+const formatCompressionStats = ({
     compressed_size: compressedSize,
     duration,
-    clp_config: clpIoConfig,
     start_time: startTime,
-    status,
     uncompressed_size: uncompressedSize,
-}: CompressionMetadata): JobData => {
-    const {dataset, paths} = extractDataFromIoConfig(clpIoConfig);
+}: Pick<CompressionBatch, "compressed_size" | "duration" | "start_time" | "uncompressed_size">) => {
     let uncompressedSizeText = "";
     let compressedSizeText = "";
     let speedText = "";
@@ -127,13 +121,25 @@ const mapCompressionJobResponseToTableData = ({
     return {
         compressedSize: compressedSizeText,
         dataIngested: uncompressedSizeText,
-        dataset: dataset,
-        jobId: String(id),
-        key: String(id),
-        paths: paths,
         speed: speedText,
-        status: status,
     };
 };
 
-export {mapCompressionJobResponseToTableData};
+/**
+ * Converts compression metadata to a table row.
+ *
+ * @param job
+ * @return The compression job table row.
+ */
+const mapCompressionJobResponseToTableData = (job: CompressionMetadata): JobData => ({
+    ...extractDataFromIoConfig(job.clp_config),
+    ...formatCompressionStats(job),
+    jobId: String(job._id),
+    key: String(job._id),
+    status: job.status,
+    statusMessage: job.status_msg,
+});
+
+export {
+    formatCompressionStats, mapCompressionJobResponseToTableData,
+};

@@ -105,6 +105,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/metadata/ingestion_jobs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Lists ingestion jobs with buffered files and failed compression batch counts. */
+        get: operations["ingestion_metadata"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/metadata/ingestion_jobs/{job_id}/compression_jobs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Lists one ingestion job's compression jobs, newest first. */
+        get: operations["compression_batches"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/metadata/space_savings": {
         parameters: {
             query?: never;
@@ -279,6 +313,27 @@ export interface components {
             /** Format: int64 */
             end_timestamp_millisecs: number;
         };
+        /** @description One compression job submitted by an ingestion job. */
+        CompressionBatch: {
+            /** Format: int64 */
+            compressed_size: number;
+            /** Format: float */
+            duration?: number | null;
+            /** Format: int32 */
+            id: number;
+            /** Format: date-time */
+            start_time?: string | null;
+            /** Format: int32 */
+            status: number;
+            status_msg: string;
+            /** Format: int64 */
+            uncompressed_size: number;
+        };
+        /** @description A page of compression jobs, newest first. */
+        CompressionBatchPage: {
+            has_more: boolean;
+            jobs: components["schemas"]["CompressionBatch"][];
+        };
         /** @description Response body of the compression-job submission endpoint. */
         CompressionJob: {
             /**
@@ -432,6 +487,35 @@ export interface components {
             name: string;
             /** @description The logs-input path of the directory that contains the entry. */
             parent_path: string;
+        };
+        /** @description Display fields of the stored S3 ingestion config. */
+        IngestionDisplayConfig: {
+            S3Scanner: components["schemas"]["IngestionSource"];
+        } | {
+            SqsListener: components["schemas"]["IngestionSource"];
+        };
+        /** @description An ingestion job and the state of the files and compression jobs it has produced. */
+        IngestionMetadata: {
+            config: components["schemas"]["IngestionDisplayConfig"];
+            has_compression_jobs: boolean;
+            /** Format: int64 */
+            id: number;
+            /** Format: int64 */
+            num_failed_batches: number;
+            /** Format: int64 */
+            num_files_buffered: number;
+            /** Format: int64 */
+            num_files_compressed: number;
+            /** Format: date-time */
+            oldest_buffered_ts?: string | null;
+            status: string;
+            status_msg?: string | null;
+        };
+        /** @description The source fields displayed for an ingestion job. */
+        IngestionSource: {
+            bucket_name: string;
+            dataset: string;
+            key_prefix: string;
         };
         /** @description Defines the request configuration for submitting a query job. */
         QueryConfig: {
@@ -787,6 +871,69 @@ export interface operations {
                 content: {
                     "application/json": null | components["schemas"]["ArchiveTimestampRange"];
                 };
+            };
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ingestion_metadata: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IngestionMetadata"][];
+                };
+            };
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    compression_batches: {
+        parameters: {
+            query?: {
+                /** @description Return only compression jobs with IDs lower than this one. */
+                before_id?: number;
+            };
+            header?: never;
+            path: {
+                /** @description Ingestion job ID */
+                job_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompressionBatchPage"];
+                };
+            };
+            /** @description Invalid job ID */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             500: {
                 headers: {

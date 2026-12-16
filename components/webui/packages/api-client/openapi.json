@@ -190,6 +190,77 @@
         }
       }
     },
+    "/metadata/ingestion_jobs": {
+      "get": {
+        "description": "Lists ingestion jobs with buffered files and failed compression batch counts.",
+        "operationId": "ingestion_metadata",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/IngestionMetadata"
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/metadata/ingestion_jobs/{job_id}/compression_jobs": {
+      "get": {
+        "description": "Lists one ingestion job's compression jobs, newest first.",
+        "operationId": "compression_batches",
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "description": "Ingestion job ID",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "before_id",
+            "in": "query",
+            "description": "Return only compression jobs with IDs lower than this one.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompressionBatchPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid job ID"
+          },
+          "500": {
+            "description": ""
+          }
+        }
+      }
+    },
     "/metadata/space_savings": {
       "get": {
         "description": "Gets aggregated space-savings statistics (total uncompressed and compressed sizes) across all live datasets.",
@@ -729,6 +800,71 @@
           }
         }
       },
+      "CompressionBatch": {
+        "type": "object",
+        "description": "One compression job submitted by an ingestion job.",
+        "required": [
+          "id",
+          "status",
+          "status_msg",
+          "uncompressed_size",
+          "compressed_size"
+        ],
+        "properties": {
+          "compressed_size": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "duration": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "float"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "start_time": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "status": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "status_msg": {
+            "type": "string"
+          },
+          "uncompressed_size": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "CompressionBatchPage": {
+        "type": "object",
+        "description": "A page of compression jobs, newest first.",
+        "required": [
+          "jobs",
+          "has_more"
+        ],
+        "properties": {
+          "has_more": {
+            "type": "boolean"
+          },
+          "jobs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CompressionBatch"
+            }
+          }
+        }
+      },
       "CompressionJob": {
         "type": "object",
         "description": "Response body of the compression-job submission endpoint.",
@@ -997,6 +1133,108 @@
           "parent_path": {
             "type": "string",
             "description": "The logs-input path of the directory that contains the entry."
+          }
+        }
+      },
+      "IngestionDisplayConfig": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "S3Scanner"
+            ],
+            "properties": {
+              "S3Scanner": {
+                "$ref": "#/components/schemas/IngestionSource"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "SqsListener"
+            ],
+            "properties": {
+              "SqsListener": {
+                "$ref": "#/components/schemas/IngestionSource"
+              }
+            }
+          }
+        ],
+        "description": "Display fields of the stored S3 ingestion config."
+      },
+      "IngestionMetadata": {
+        "type": "object",
+        "description": "An ingestion job and the state of the files and compression jobs it has produced.",
+        "required": [
+          "id",
+          "config",
+          "status",
+          "num_files_compressed",
+          "num_files_buffered",
+          "num_failed_batches",
+          "has_compression_jobs"
+        ],
+        "properties": {
+          "config": {
+            "$ref": "#/components/schemas/IngestionDisplayConfig"
+          },
+          "has_compression_jobs": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "num_failed_batches": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "num_files_buffered": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "num_files_compressed": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "oldest_buffered_ts": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "status": {
+            "type": "string"
+          },
+          "status_msg": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "IngestionSource": {
+        "type": "object",
+        "description": "The source fields displayed for an ingestion job.",
+        "required": [
+          "bucket_name",
+          "key_prefix",
+          "dataset"
+        ],
+        "properties": {
+          "bucket_name": {
+            "type": "string"
+          },
+          "dataset": {
+            "type": "string"
+          },
+          "key_prefix": {
+            "type": "string"
           }
         }
       },

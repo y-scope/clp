@@ -15,6 +15,8 @@ use clp_rust_utils::job_config::ClpIoConfig;
 use clp_rust_utils::job_config::CompressionJobId;
 use clp_rust_utils::job_config::CompressionJobStatus;
 use clp_rust_utils::job_config::InputConfig;
+use clp_rust_utils::job_config::ingestion::INGESTED_S3_OBJECT_METADATA_TABLE_NAME;
+use clp_rust_utils::job_config::ingestion::INGESTION_JOB_TABLE_NAME;
 use clp_rust_utils::job_config::ingestion::s3::S3IngestionJobConfig;
 use clp_rust_utils::job_config::ingestion::s3::S3ScannerConfig;
 use clp_rust_utils::s3::ObjectMetadata;
@@ -1383,9 +1385,7 @@ impl MySqlEnumFormat for IngestedS3ObjectMetadataStatus {}
 
 impl_sqlx_type!(IngestedS3ObjectMetadataStatus => str);
 
-const INGESTION_JOB_TABLE_NAME: &str = "ingestion_job";
 const INGESTION_JOB_S3_SCANNER_STATE_TABLE_NAME: &str = "ingestion_job_s3_scanner_state";
-const INGESTED_S3_OBJECT_METADATA_TABLE_NAME: &str = "ingested_s3_object_metadata";
 
 /// The query to create the table for CLP ingestion jobs.
 #[must_use]

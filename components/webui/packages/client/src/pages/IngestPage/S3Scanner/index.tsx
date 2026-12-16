@@ -1,13 +1,16 @@
-import {useMutation} from "@tanstack/react-query";
+import {
+    useMutation,
+    useQueryClient,
+} from "@tanstack/react-query";
 import {
     type S3ScannerCreation,
     validateS3ScannerInput,
 } from "@webui/common/schemas/ingestion";
 import {
-    Alert,
     Button,
     Form,
     Input,
+    message,
     Typography,
 } from "antd";
 
@@ -29,8 +32,18 @@ const s3Inputs = [
  */
 const S3Scanner = () => {
     const [form] = Form.useForm<S3ScannerCreation>();
-    const {mutate, isPending, isSuccess, data, error} = useMutation({
+    const queryClient = useQueryClient();
+    const [messageApi, contextHolder] = message.useMessage();
+    const {mutate, isPending} = useMutation({
         mutationFn: submitS3Scanner,
+        onError: (error) => {
+            console.error(error);
+            messageApi.error(error.message);
+        },
+        onSettled: () => queryClient.invalidateQueries({queryKey: ["ingestionJobs"]}),
+        onSuccess: ({id}) => {
+            messageApi.success(`Scanner created with ID: ${id}`);
+        },
         retry: false,
     });
 
@@ -57,10 +70,10 @@ const S3Scanner = () => {
                         required={true}
                         rules={[{
                             validator: (_, value: unknown) => {
-                                const message = validateS3ScannerInput(name, value);
+                                const error = validateS3ScannerInput(name, value);
 
-                                return message ?
-                                    Promise.reject(new Error(message)) :
+                                return error ?
+                                    Promise.reject(new Error(error)) :
                                     Promise.resolve();
                             },
                         }]}
@@ -80,18 +93,7 @@ const S3Scanner = () => {
                     </Button>
                 </Form.Item>
             </Form>
-            {isSuccess && (
-                <Alert
-                    showIcon={true}
-                    title={`Scanner created with ID: ${String(data.id)}`}
-                    type={"success"}
-                    description={"Creation does not confirm successful ingestion. Scanner jobs " +
-                        "are not yet displayed in the Jobs table."}/>
-            )}
-            {error && <Alert
-                showIcon={true}
-                title={error.message}
-                type={"error"}/>}
+            {contextHolder}
         </DashboardCard>
     );
 };
