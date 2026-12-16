@@ -491,6 +491,7 @@ struct ArchiveStats {
     end_timestamp: i64,
     size: u64,
     uncompressed_size: u64,
+    num_log_events: u64,
 }
 
 /// Runs compression and waits for all archive indexing and publication to finish.
@@ -864,6 +865,7 @@ fn parse_archive_stats(line: &str) -> anyhow::Result<NewArchive> {
         timestamp_range,
         num_uncompressed_bytes: stats.uncompressed_size,
         num_compressed_bytes: stats.size,
+        num_log_events: stats.num_log_events,
     })
 }
 
@@ -1077,8 +1079,8 @@ mod tests {
 
     const ARCHIVE_STATS: &str = concat!(
         r#"{"id":"018e90e5-8b2a-4a61-a2fc-cac799936caf","begin_timestamp":1000,"#,
-        r#""end_timestamp":2000,"uncompressed_size":4096,"size":512,"range_index":[],"#,
-        r#""is_split":false}"#,
+        r#""end_timestamp":2000,"uncompressed_size":4096,"size":512,"num_log_events":64,"#,
+        r#""range_index":[],"is_split":false}"#,
     );
 
     struct FsFixture {
@@ -1638,6 +1640,7 @@ mod tests {
                 timestamp_range: ArchiveTimestampRange::new(1000, 2000)?,
                 num_uncompressed_bytes: 4096,
                 num_compressed_bytes: 512,
+                num_log_events: 64,
             }
         );
         Ok(())

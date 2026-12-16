@@ -12,6 +12,7 @@ dependencies = [
     "msgpack>=1.1.2",
     "paginate>=0.5.7",
     "pymongo>=4.16.0",
+    "pymysql>=1.1.2,<1.2.1",
 ]
 
 [project.scripts]
