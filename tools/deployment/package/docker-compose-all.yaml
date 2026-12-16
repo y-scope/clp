@@ -35,6 +35,10 @@ x-healthcheck-defaults: &healthcheck_defaults
   # Short timeout since no remote communication is expected.
   timeout: "2s"
 
+x-clp-aws-env-defaults: &clp_aws_env_defaults
+  AWS_CONFIG_FILE: "/opt/clp/.aws/config"
+  AWS_SHARED_CREDENTIALS_FILE: "/opt/clp/.aws/credentials"
+
 # Common telemetry environment defaults for CLP services.
 x-clp-telemetry-env-defaults: &clp_telemetry_env_defaults
   CLP_DISABLE_TELEMETRY: "${CLP_DISABLE_TELEMETRY:-false}"
@@ -238,6 +242,7 @@ services:
       # Value must be either 0 or 1. Set to 0 to disable the garbage collector.
       replicas: "${CLP_GARBAGE_COLLECTOR_ENABLED:-1}"
     environment:
+      <<: *clp_aws_env_defaults
       CLP_DB_PASS: "${CLP_DB_PASS:?Please set a value.}"
       CLP_DB_USER: "${CLP_DB_USER:-clp-user}"
       CLP_HOME: "/opt/clp"
@@ -332,7 +337,7 @@ services:
       # Value must be either 0 or 1. Set to 0 to disable the API server.
       replicas: "${CLP_API_SERVER_ENABLED:-1}"
     environment:
-      <<: *clp_telemetry_env_defaults
+      <<: [*clp_telemetry_env_defaults, *clp_aws_env_defaults]
       CLP_LOGS_DIR: "/var/log/api_server"
       CLP_DB_PASS: "${CLP_DB_PASS:?Please set a value.}"
       CLP_DB_USER: "${CLP_DB_USER:-clp-user}"
@@ -376,7 +381,7 @@ services:
       # Value must be either 0 or 1. Set to 0 to disable log-ingestor.
       replicas: "${CLP_LOG_INGESTOR_ENABLED:-1}"
     environment:
-      <<: *clp_telemetry_env_defaults
+      <<: [*clp_telemetry_env_defaults, *clp_aws_env_defaults]
       CLP_LOGS_DIR: "/var/log/log_ingestor"
       CLP_DB_PASS: "${CLP_DB_PASS:?Please set a value.}"
       CLP_DB_USER: "${CLP_DB_USER:-clp-user}"
@@ -389,6 +394,7 @@ services:
     volumes:
       - *volume_clp_config_readonly
       - *volume_clp_logs
+      - "${CLP_AWS_CONFIG_DIR_HOST:-empty}:/opt/clp/.aws:ro"
     depends_on:
       db-table-creator:
         condition: "service_completed_successfully"
