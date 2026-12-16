@@ -50,13 +50,18 @@ type NativeStreamResult<T> =
 type NativeQueryOutput =
     {hits: NativeStreamResult<SearchResult>} | {timeline: NativeStreamResult<TimelineBucket>};
 
+interface NativeSearchHits {
+    status: "streaming" | "done" | "failed";
+    results: SearchResult[];
+}
+
 interface SearchState {
     /**
      * Unique ID from the database for the aggregation job.
      */
     aggregationJobId: string | null;
 
-    hits: NativeStreamResult<SearchResult> | null;
+    hits: NativeSearchHits | null;
 
     /**
      * Maximum number of search results to retrieve.
@@ -141,6 +146,7 @@ interface SearchState {
     startNativeSearch: () => void;
     updateAggregationJobId: (id: string | null) => void;
     updateMaxNumResults: (max: number) => void;
+    updateNativeHits: (jobId: string, results: SearchResult[]) => void;
     updateNumSearchResultsMetadata: (num: number) => void;
     updateNumSearchResultsTable: (num: number) => void;
     updateNumSearchResultsTimeline: (num: number) => void;
@@ -159,27 +165,29 @@ const useSearchStore = create<SearchState>((set, get) => ({
 
     finishNativeStream: (jobId, output) => {
         const state = get();
-        if (jobId !== state.searchJobId) {
+        if (jobId !== state.searchJobId || null === state.hits) {
             return;
         }
 
-        const {hits, timeline} = {...state, ...output};
+        const hits = "hits" in output ?
+            {...state.hits, ...output.hits} :
+            state.hits;
+        const timeline = "timeline" in output ?
+            output.timeline :
+            state.timeline;
         let {searchUiState} = state;
-        if (SEARCH_UI_STATE.QUERYING === searchUiState && null !== hits && null !== timeline) {
+        if (
+            SEARCH_UI_STATE.QUERYING === searchUiState &&
+            "streaming" !== hits.status &&
+            null !== timeline
+        ) {
             searchUiState = "failed" === hits.status || "failed" === timeline.status ?
                 SEARCH_UI_STATE.FAILED :
                 SEARCH_UI_STATE.DONE;
         }
 
-        set({
-            ...output,
-            searchUiState,
-            ...("hits" in output && {
-                numSearchResultsTable: "done" === output.hits.status ?
-                    output.hits.results.length :
-                    0,
-            }),
-        });
+        const numSearchResultsTable = hits.results.length;
+        set({hits, numSearchResultsTable, searchUiState, timeline});
     },
     handleSearchResultsExport: () => {
         const {hits} = get();
@@ -201,6 +209,8 @@ const useSearchStore = create<SearchState>((set, get) => ({
     setNativeSearchJob: (jobId, maxNumResults) => {
         set({
             aggregationJobId: jobId,
+            hits: {status: "streaming", results: []},
+            numSearchResultsTable: 0,
             searchJobId: jobId,
             searchUiState: SEARCH_UI_STATE.QUERYING,
             submittedMaxNumResults: maxNumResults,
@@ -223,6 +233,21 @@ const useSearchStore = create<SearchState>((set, get) => ({
     },
     updateMaxNumResults: (max) => {
         set({maxNumResults: max});
+    },
+    updateNativeHits: (jobId, results) => {
+        const {searchJobId, hits} = get();
+        if (
+            jobId !== searchJobId ||
+            "streaming" !== hits?.status ||
+            results.length <= hits.results.length
+        ) {
+            return;
+        }
+
+        set({
+            hits: {status: "streaming", results: results},
+            numSearchResultsTable: results.length,
+        });
     },
     updateNumSearchResultsMetadata: (num) => {
         set({numSearchResultsMetadata: num});

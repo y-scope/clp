@@ -106,7 +106,7 @@ it("resets both outputs and ignores stale callbacks after resubmission", () => {
     finishNativeStream("1", TIMELINE_OUTPUT);
     finishNativeStream("1", HITS_FAILED);
     expect(useSearchStore.getState()).toMatchObject({
-        hits: null,
+        hits: {status: "streaming", results: []},
         numSearchResultsTable: 0,
         searchUiState: SEARCH_UI_STATE.QUERYING,
         timeline: null,

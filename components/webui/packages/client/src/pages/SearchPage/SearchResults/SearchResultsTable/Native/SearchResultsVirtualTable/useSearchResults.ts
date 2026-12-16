@@ -1,3 +1,5 @@
+import {useEffect} from "react";
+
 import {useQueryResults} from "@webui/api-client/useQueryResults";
 
 import {apiClient} from "../../../../../../api/search";
@@ -30,13 +32,18 @@ type RawSearchResult =
 
 
 /**
- * Streams native search results from the API server as soon as they are available.
+ * Streams native hits into the search store while the request is unfinished.
  *
- * @param searchJobId
- * @return
+ * @return The visible rows, including rows received before an interruption.
  */
-const useSearchResults = (searchJobId: string | null) => {
-    return useQueryResults<SearchResult>(apiClient, searchJobId, {
+const useSearchResults = () => {
+    const hits = useSearchStore((state) => state.hits);
+    const searchJobId = useSearchStore((state) => state.searchJobId);
+    const streamJobId = "streaming" === hits?.status ?
+        searchJobId :
+        null;
+
+    const snapshot = useQueryResults<SearchResult>(apiClient, streamJobId, {
         onDone: (jobId, results) => {
             useSearchStore.getState().finishNativeStream(jobId, {
                 hits: {status: "done", results: results},
@@ -70,6 +77,17 @@ const useSearchResults = (searchJobId: string | null) => {
         rawDocs: true,
         sorted: true,
     });
+
+    useEffect(() => {
+        if (null !== streamJobId && null !== snapshot) {
+            useSearchStore.getState().updateNativeHits(streamJobId, snapshot);
+        }
+    }, [
+        streamJobId,
+        snapshot,
+    ]);
+
+    return hits?.results ?? [];
 };
 
 export {useSearchResults};

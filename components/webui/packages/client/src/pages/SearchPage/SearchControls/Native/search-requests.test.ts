@@ -60,7 +60,8 @@ describe("native search cancellation", () => {
         await submission;
         expect(useSearchStore.getState()).toMatchObject({
             aggregationJobId: "2",
-            hits: null,
+            hits: {status: "streaming", results: []},
+            numSearchResultsTable: 0,
             searchJobId: "2",
             searchUiState: SEARCH_UI_STATE.QUERYING,
             submittedMaxNumResults: expected,
