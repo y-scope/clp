@@ -336,6 +336,10 @@ spider:
 
     worker:
       extra_envs:
+        - name: "AWS_CONFIG_FILE"
+          value: "{{ include \"clp.awsConfigMountPath\" . }}/config"
+        - name: "AWS_SHARED_CREDENTIALS_FILE"
+          value: "{{ include \"clp.awsConfigMountPath\" . }}/credentials"
         - name: "CLP_CONFIG_PATH"
           value: "/etc/clp-config.yaml"
         - name: "CLP_DB_USER"
@@ -349,6 +353,7 @@ spider:
               name: "{{ include \"clp.fullname\" . }}-database"
               key: "password"
       extra_volume_mounts: |-
+        - {{- include "clp.awsConfigVolumeMount" . | nindent 2 }}
         {{- if eq .Values.global.logsInput.type "fs" }}
         - {{- include "clp.logsInputVolumeMount" . | nindent 2 }}
         {{- end }}
@@ -370,6 +375,8 @@ spider:
           mountPath: "/var/data/staged-streams"
         {{- end }}
       extra_volumes: |-
+        - {{- include "clp.awsConfigVolume" . | nindent 2 }}
+            optional: true
         {{- if eq .Values.global.logsInput.type "fs" }}
         - {{- include "clp.logsInputVolume" . | nindent 2 }}
         {{- end }}
