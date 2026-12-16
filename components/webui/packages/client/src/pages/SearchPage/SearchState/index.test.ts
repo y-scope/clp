@@ -34,7 +34,7 @@ const TWO_RESULTS = [
 ];
 const HITS_OUTPUT = {hits: {status: "done" as const, results: [RESULT]}};
 const TIMELINE_OUTPUT = {timeline: {status: "done" as const, results: [{timestamp: 0, count: 1}]}};
-const HITS_FAILED = {hits: {status: "failed"}} as const;
+const HITS_FAILED = {hits: {status: "failed" as const, results: []}};
 const TIMELINE_FAILED = {timeline: {status: "failed"}} as const;
 
 beforeEach(() => {
@@ -119,6 +119,27 @@ it("keeps partial rows visible without allowing export after an interruption", (
     handleSearchResultsExport();
     expect(downloadTextFile).not.toHaveBeenCalled();
 });
+
+it.each([
+    {visible: [], buffered: [RESULT], expected: [RESULT]},
+    {visible: [RESULT], buffered: TWO_RESULTS, expected: TWO_RESULTS},
+    {visible: TWO_RESULTS, buffered: [RESULT], expected: TWO_RESULTS},
+])(
+    "keeps the most rows on failure with $visible.length visible and $buffered.length parsed",
+    ({visible, buffered, expected}) => {
+        const {finishNativeStream, handleSearchResultsExport, updateNativeHits} =
+            useSearchStore.getState();
+
+        updateNativeHits("1", visible);
+        finishNativeStream("1", {hits: {status: "failed", results: buffered}});
+        expect(useSearchStore.getState()).toMatchObject({
+            hits: {status: "failed", results: expected},
+            numSearchResultsTable: expected.length,
+        });
+        handleSearchResultsExport();
+        expect(downloadTextFile).not.toHaveBeenCalled();
+    }
+);
 
 it("keeps visible rows until a reconnected hit stream catches up", () => {
     const {updateNativeHits} = useSearchStore.getState();

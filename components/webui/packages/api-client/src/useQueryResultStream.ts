@@ -35,10 +35,10 @@ interface UseQueryResultStreamOptions<T> {
     onDone?: (jobId: string, results: T[]) => void;
 
     /**
-     * Called with the error and job ID when its stream fails. Not called when the stream is
-     * aborted (e.g., on unmount or when `jobId` changes).
+     * Called with the error, job ID, and all successfully parsed results when the stream fails.
+     * Not called when the stream is aborted (e.g., on unmount or when `jobId` changes).
      */
-    onError?: (err: unknown, jobId: string) => void;
+    onError?: (err: unknown, jobId: string, results: T[]) => void;
 
     fetchResponse: (
         apiClient: ApiClient,
@@ -145,7 +145,8 @@ const useQueryResultStream = <T>(
                 if (abortController.signal.aborted) {
                     return;
                 }
-                optionsRef.current.onError?.(err, jobId);
+                const partialResults = flush();
+                optionsRef.current.onError?.(err, jobId, partialResults);
             });
 
         return () => {

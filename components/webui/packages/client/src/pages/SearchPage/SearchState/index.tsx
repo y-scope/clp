@@ -44,11 +44,11 @@ const SEARCH_STATE_DEFAULT = Object.freeze({
     timelineConfig: computeTimelineConfig(DEFAULT_TIME_RANGE),
 });
 
-type NativeStreamResult<T> =
-    {status: "done"; results: T[]} | {status: "failed"};
+type NativeTimelineResult =
+    {status: "done"; results: TimelineBucket[]} | {status: "failed"};
 
 type NativeQueryOutput =
-    {hits: NativeStreamResult<SearchResult>} | {timeline: NativeStreamResult<TimelineBucket>};
+    {hits: {status: "done" | "failed"; results: SearchResult[]}} | {timeline: NativeTimelineResult};
 
 interface NativeSearchHits {
     status: "streaming" | "done" | "failed";
@@ -123,7 +123,7 @@ interface SearchState {
      */
     timeRangeOption: TIME_RANGE_OPTION;
 
-    timeline: NativeStreamResult<TimelineBucket> | null;
+    timeline: NativeTimelineResult | null;
 
     /**
      * Time range and bucket duration for the timeline. The timeline config should
@@ -169,13 +169,15 @@ const useSearchStore = create<SearchState>((set, get) => ({
             return;
         }
 
-        const hits = "hits" in output ?
-            {...state.hits, ...output.hits} :
-            state.hits;
-        const timeline = "timeline" in output ?
-            output.timeline :
-            state.timeline;
-        let {searchUiState} = state;
+        let {hits, timeline, searchUiState} = state;
+        if ("hits" in output) {
+            const {status, results} = output.hits;
+            hits = "failed" === status && results.length <= hits.results.length ?
+                {...hits, status} :
+                output.hits;
+        } else {
+            ({timeline} = output);
+        }
         if (
             SEARCH_UI_STATE.QUERYING === searchUiState &&
             "streaming" !== hits.status &&

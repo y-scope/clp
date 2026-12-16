@@ -49,9 +49,11 @@ const useSearchResults = () => {
                 hits: {status: "done", results: results},
             });
         },
-        onError: (err, jobId) => {
+        onError: (err, jobId, results) => {
             console.error("Failed to stream search results:", err);
-            useSearchStore.getState().finishNativeStream(jobId, {hits: {status: "failed"}});
+            useSearchStore.getState().finishNativeStream(jobId, {
+                hits: {status: "failed", results: results},
+            });
         },
         parse: (data) => {
             const doc = JSON.parse(data) as RawSearchResult;
