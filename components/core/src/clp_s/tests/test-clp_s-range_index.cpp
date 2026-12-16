@@ -158,6 +158,7 @@ void check_archive_metadata_from_stats(
         bool from_ir
 ) {
     for (auto const& stats : archive_stats) {
+        REQUIRE(cNumRecordsInInputFile == stats.get_num_log_events());
         auto const& range_index{stats.get_range_index()};
         REQUIRE(range_index.is_array());
         REQUIRE(1ULL == range_index.size());

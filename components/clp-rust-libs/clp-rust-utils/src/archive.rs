@@ -225,6 +225,7 @@ pub struct NewArchive {
     pub timestamp_range: ArchiveTimestampRange,
     pub num_uncompressed_bytes: u64,
     pub num_compressed_bytes: u64,
+    pub num_log_events: u64,
 }
 
 /// An error returned when a stored archive UUID doesn't have exactly 16 bytes.
