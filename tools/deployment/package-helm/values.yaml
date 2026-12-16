@@ -13,6 +13,14 @@ global:
     # this directory will be ignored.
     directory: "/"
 
+  # AWS config content (e.g., `~/.aws/config`). Provide file contents via `--set-file` to create a
+  # chart-managed Secret that is mounted into pods. Leave empty to disable.
+  # Usage:
+  #   helm install <release> <chart> \
+  #     --set-file global.awsConfig.credentials=$HOME/.aws/credentials \
+  #     --set-file global.awsConfig.config=$HOME/.aws/config
+  awsConfig: {}
+
   fullnameOverride: ""
   nameOverride: ""
 
@@ -275,14 +283,6 @@ clpConfig:
       archive: 60
       search_result: 30
 
-  # AWS config content (e.g., `~/.aws/config`). Provide file contents via `--set-file` to create a
-  # chart-managed Secret that is mounted into pods. Set to null to disable.
-  # Usage:
-  #   helm install <release> <chart> \
-  #     --set-file clpConfig.aws_config.credentials=$HOME/.aws/credentials \
-  #     --set-file clpConfig.aws_config.config=$HOME/.aws/config
-  aws_config: null
-
   # Telemetry config
   telemetry:
     disable: false
@@ -335,20 +335,29 @@ spider:
     #   password: "spider-password"
 
     worker:
-      extra_envs:
+      extra_envs: |-
+        {{- if .Values.global.awsConfig }}
+        - name: "AWS_CONFIG_FILE"
+          value: "{{ include "clp.awsConfigMountPath" . }}/config"
+        - name: "AWS_SHARED_CREDENTIALS_FILE"
+          value: "{{ include "clp.awsConfigMountPath" . }}/credentials"
+        {{- end }}
         - name: "CLP_CONFIG_PATH"
           value: "/etc/clp-config.yaml"
         - name: "CLP_DB_USER"
           valueFrom:
             secretKeyRef:
-              name: "{{ include \"clp.fullname\" . }}-database"
+              name: "{{ include "clp.fullname" . }}-database"
               key: "username"
         - name: "CLP_DB_PASS"
           valueFrom:
             secretKeyRef:
-              name: "{{ include \"clp.fullname\" . }}-database"
+              name: "{{ include "clp.fullname" . }}-database"
               key: "password"
       extra_volume_mounts: |-
+        {{- if .Values.global.awsConfig }}
+        - {{- include "clp.awsConfigVolumeMount" . | nindent 2 }}
+        {{- end }}
         {{- if eq .Values.global.logsInput.type "fs" }}
         - {{- include "clp.logsInputVolumeMount" . | nindent 2 }}
         {{- end }}
@@ -370,6 +379,9 @@ spider:
           mountPath: "/var/data/staged-streams"
         {{- end }}
       extra_volumes: |-
+        {{- if .Values.global.awsConfig }}
+        - {{- include "clp.awsConfigVolume" . | nindent 2 }}
+        {{- end }}
         {{- if eq .Values.global.logsInput.type "fs" }}
         - {{- include "clp.logsInputVolume" . | nindent 2 }}
         {{- end }}
