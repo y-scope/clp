@@ -30,6 +30,7 @@ use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
+use self::query::NoQueryParams;
 use self::query::Query;
 use crate::client::Client;
 use crate::client::ClientError;
@@ -86,12 +87,13 @@ pub fn from_app_state(state: AppState) -> Result<axum::Router, serde_json::Error
             "/openapi.json",
             get(|_: Query<NoQueryParams>| async { (StatusCode::OK, api_json) }),
         )
+        .method_not_allowed_fallback(Problem::method_not_allowed())
         .layer(CorsLayer::new().allow_origin(Any));
     let (webui_routes, _) = webui::router().split_for_parts();
-    Ok(
-        clp_rust_utils::http::with_error_fallbacks(public_routes.merge(webui_routes))
-            .with_state(state),
-    )
+    Ok(public_routes
+        .merge(webui_routes.method_not_allowed_fallback(Problem::method_not_allowed()))
+        .fallback(Problem::route_not_found())
+        .with_state(state))
 }
 
 // `utoipa::OpenApi` triggers `clippy::needless_for_each`
@@ -148,11 +150,6 @@ struct QueryResultsUri {
     query_results_uri: String,
 }
 
-#[derive(Deserialize, IntoParams)]
-#[into_params(parameter_in = Query)]
-#[serde(deny_unknown_fields)]
-struct NoQueryParams {}
-
 /// Query parameters for the query results endpoint.
 #[derive(Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
@@ -174,25 +171,21 @@ struct QueryResultsParams {
 
 impl From<ClientError> for Problem {
     fn from(err: ClientError) -> Self {
-        match err {
+        let status = match err {
             ClientError::ClpDb(
                 db_error @ (clp_db::Error::DatasetNotFound | clp_db::Error::DatasetDeleted),
-            ) => Self::new(StatusCode::NOT_FOUND, db_error.to_string()),
+            ) => return Self::new(StatusCode::NOT_FOUND, db_error.to_string()),
             ClientError::QueryJobNotFound(_)
             | ClientError::LogEventNotFound { .. }
-            | ClientError::LogsInput(LogsInputError::NotFound(_)) => {
-                Self::new(StatusCode::NOT_FOUND, err.to_string())
-            }
+            | ClientError::LogsInput(LogsInputError::NotFound(_)) => StatusCode::NOT_FOUND,
             ClientError::QueryJobAlreadyTerminated(_) | ClientError::QueryResultsNotStored(_) => {
-                Self::new(StatusCode::CONFLICT, err.to_string())
+                StatusCode::CONFLICT
             }
             ClientError::InvalidInput(_)
             | ClientError::LogsInput(LogsInputError::OutsideMountPoint(_)) => {
-                Self::new(StatusCode::BAD_REQUEST, err.to_string())
+                StatusCode::BAD_REQUEST
             }
-            ClientError::StreamExtractionTimeout(_) => {
-                Self::new(StatusCode::GATEWAY_TIMEOUT, err.to_string())
-            }
+            ClientError::StreamExtractionTimeout(_) => StatusCode::GATEWAY_TIMEOUT,
             ClientError::Sql(_)
             | ClientError::ClpDb(_)
             | ClientError::Mongo(_)
@@ -213,8 +206,9 @@ impl From<ClientError> for Problem {
                 | LogsInputError::Unresolvable { .. },
             )
             | ClientError::CompressionJobIdOutOfRange(_)
-            | ClientError::Telemetry(_) => Self::internal_server_error(),
-        }
+            | ClientError::Telemetry(_) => return Self::internal_server_error(),
+        };
+        Self::new(status, err.to_string())
     }
 }
 
@@ -390,8 +384,8 @@ async fn stream_query(
             example = r#"data: {"timestamp": 1633036800, "message": "Example log message"}\n"#
         ),
         (status = BAD_REQUEST, body = Problem, content_type = Problem::CONTENT_TYPE,
-            description = "The query job ID is invalid, or a query parameter is unknown or has an \
-                invalid value."),
+            description = "The query job ID is invalid, or a query parameter is unknown, repeated, \
+                or has an invalid value."),
         (
             status = NOT_FOUND, body = Problem, content_type = Problem::CONTENT_TYPE,
             description = "No query job with the given ID was found."
@@ -406,8 +400,8 @@ async fn stream_query(
 )]
 async fn query_results(
     State(client): State<Client>,
-    Path(query_job_id): Path<u64>,
     Query(params): Query<QueryResultsParams>,
+    Path(query_job_id): Path<u64>,
 ) -> Result<Sse<impl Stream<Item = Result<Event, ClientError>>>, Problem> {
     tracing::info!("Fetching results for query job ID: {}", query_job_id);
     let results_stream = match client
@@ -486,6 +480,8 @@ async fn query_timeline(
             status = OK,
             description = "The cancellation request was submitted successfully."
         ),
+        (status = BAD_REQUEST, body = Problem, content_type = Problem::CONTENT_TYPE,
+            description = "The query job ID is invalid or a query parameter is unknown."),
         (
             status = NOT_FOUND, body = Problem, content_type = Problem::CONTENT_TYPE,
             description = "No query job with the given ID was found."
@@ -494,8 +490,6 @@ async fn query_timeline(
             status = CONFLICT, body = Problem, content_type = Problem::CONTENT_TYPE,
             description = "The query job with the given ID has terminated without being cancelled."
         ),
-        (status = BAD_REQUEST, body = Problem, content_type = Problem::CONTENT_TYPE,
-            description = "The query job ID is invalid or a query parameter is unknown."),
         (status = INTERNAL_SERVER_ERROR, body = Problem, content_type = Problem::CONTENT_TYPE)
     )
 )]
@@ -530,6 +524,7 @@ mod tests {
     use axum::http::Request;
     use axum::http::StatusCode;
     use axum::http::header::ACCESS_CONTROL_ALLOW_ORIGIN;
+    use axum::http::header::ACCESS_CONTROL_REQUEST_METHOD;
     use axum::http::header::CONTENT_TYPE;
     use axum::http::header::ORIGIN;
     use axum::response::IntoResponse;
@@ -553,6 +548,7 @@ mod tests {
             (Method::POST, "/query?sort=true"),
             (Method::POST, "/query/stream?sort=true"),
             (Method::GET, "/query_results/42?sort=true"),
+            (Method::GET, "/query_results/bad?sort=true"),
             (Method::GET, "/query_results/42/timeline?sort=true"),
             (Method::DELETE, "/query/42?sort=true"),
             (Method::POST, "/compression/jobs?sort=true"),
@@ -584,7 +580,10 @@ mod tests {
             let problem = get_problem(response).await;
             assert_eq!(problem.parameter.as_deref(), Some("sort"), "{uri}");
             assert_eq!(problem.title, "Unknown query parameter", "{uri}");
-            assert!(problem.problem_type.ends_with("#unknown-query-parameter"));
+            assert!(
+                problem.problem_type.ends_with("#unknown-query-parameter"),
+                "{uri}"
+            );
             assert!(problem.detail.contains("`sort`"), "{uri}");
         }
         Ok(())
@@ -632,8 +631,7 @@ mod tests {
             .await?;
 
         assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
-        let problem = get_problem(response).await;
-        let detail = problem.detail;
+        let detail = get_problem(response).await.detail;
         assert!(
             detail.contains("output.type: unknown variant `network`"),
             "{detail}"
@@ -705,34 +703,36 @@ mod tests {
     {
         let app = clp_s_app_with_lazy_clients().await;
 
-        let public_response = app
-            .clone()
-            .oneshot(
-                Request::builder()
-                    .uri("/health")
-                    .header(ORIGIN, "https://unrelated.example")
-                    .body(Body::empty())?,
-            )
-            .await?;
-        assert_eq!(public_response.status(), StatusCode::OK);
-        assert_eq!(
-            public_response.headers().get(ACCESS_CONTROL_ALLOW_ORIGIN),
-            Some(&HeaderValue::from_static("*"))
-        );
-
-        let webui_response = app
-            .oneshot(
-                Request::builder()
-                    .uri("/metadata/time_range")
-                    .header(ORIGIN, "https://unrelated.example")
-                    .body(Body::empty())?,
-            )
-            .await?;
-        assert_eq!(webui_response.status(), StatusCode::OK);
-        assert_eq!(
-            webui_response.headers().get(ACCESS_CONTROL_ALLOW_ORIGIN),
-            None
-        );
+        let any_origin = HeaderValue::from_static("*");
+        let public = Some(&any_origin);
+        let webui = "/metadata/time_range";
+        let unsupported = StatusCode::METHOD_NOT_ALLOWED;
+        for (method, uri, status, origin) in [
+            (Method::GET, "/health", StatusCode::OK, public),
+            (Method::OPTIONS, "/health", StatusCode::OK, public),
+            (Method::POST, "/health", unsupported, public),
+            (Method::GET, webui, StatusCode::OK, None),
+            (Method::OPTIONS, webui, unsupported, None),
+            (Method::POST, webui, unsupported, None),
+        ] {
+            let mut request = Request::builder()
+                .method(&method)
+                .uri(uri)
+                .header(ORIGIN, "https://unrelated.example");
+            if method == Method::OPTIONS {
+                request = request.header(ACCESS_CONTROL_REQUEST_METHOD, "GET");
+            }
+            let response = app.clone().oneshot(request.body(Body::empty())?).await?;
+            assert_eq!(response.status(), status, "{method} {uri}");
+            assert_eq!(
+                response.headers().get(ACCESS_CONTROL_ALLOW_ORIGIN),
+                origin,
+                "{method} {uri}"
+            );
+            if status == unsupported {
+                get_problem(response).await;
+            }
+        }
         Ok(())
     }
 

@@ -70,8 +70,10 @@ pub fn create_router() -> Result<Router<IngestionJobManagerState>, serde_json::E
             "/openapi.json",
             get(|| async { (StatusCode::OK, api_json) }),
         )
-        .layer(CorsLayer::new().allow_origin(Any));
-    Ok(clp_rust_utils::http::with_error_fallbacks(router))
+        .method_not_allowed_fallback(Problem::method_not_allowed())
+        .layer(CorsLayer::new().allow_origin(Any))
+        .fallback(Problem::route_not_found());
+    Ok(router)
 }
 
 impl From<IngestionJobManagerError> for Problem {
@@ -128,23 +130,23 @@ async fn health() -> &'static str {
         2. Immutability: Objects under the specified prefix are immutable. Once an object is \
         created, it is not modified or overwritten.",
     responses(
-        JsonBodyErrors,
-        (status = UNPROCESSABLE_ENTITY, body = Problem, content_type = Problem::CONTENT_TYPE,
-            description = "The JSON body doesn't match the job configuration."),
         (status = OK, body = CreationResponse, description = "The ID of the created job."),
+        (
+            status = BAD_REQUEST, body = Problem, content_type = Problem::CONTENT_TYPE,
+            description = "The request body is not valid JSON or could not be read."
+        ),
         (
             status = CONFLICT, body = Problem, content_type = Problem::CONTENT_TYPE,
             description = "A prefix conflict was detected. For the same bucket and dataset, only \
                 one running ingestion job instance may monitor a given S3 prefix or any of its \
                 ancestor or descendant prefixes."
         ),
+        JsonBodyErrors,
+        (status = UNPROCESSABLE_ENTITY, body = Problem, content_type = Problem::CONTENT_TYPE,
+            description = "The JSON body doesn't match the job configuration."),
         (
             status = INTERNAL_SERVER_ERROR, body = Problem, content_type = Problem::CONTENT_TYPE,
             description = "Internal server failure."
-        ),
-        (
-            status = BAD_REQUEST, body = Problem, content_type = Problem::CONTENT_TYPE,
-            description = "The request body is not valid JSON or could not be read."
         )
     )
 )]
@@ -177,23 +179,24 @@ async fn create_s3_scanner_job(
         irrelevant to this ingestion job (for example, messages referring to objects outside the \
         configured bucket or key prefix).",
     responses(
-        JsonBodyErrors,
-        (status = UNPROCESSABLE_ENTITY, body = Problem, content_type = Problem::CONTENT_TYPE,
-            description = "The JSON body doesn't match the job configuration."),
         (status = OK, body = CreationResponse, description = "The ID of the created job."),
+        (
+            status = BAD_REQUEST, body = Problem, content_type = Problem::CONTENT_TYPE,
+            description = "The request body is not valid JSON or could not be read, or the \
+                listener task count or SQS wait time is invalid."
+        ),
         (
             status = CONFLICT, body = Problem, content_type = Problem::CONTENT_TYPE,
             description = "A prefix conflict was detected. For the same bucket and dataset, only \
                 one running ingestion job instance may monitor a given S3 prefix or any of its \
                 ancestor or descendant prefixes."
         ),
+        JsonBodyErrors,
+        (status = UNPROCESSABLE_ENTITY, body = Problem, content_type = Problem::CONTENT_TYPE,
+            description = "The JSON body doesn't match the job configuration."),
         (
             status = INTERNAL_SERVER_ERROR, body = Problem, content_type = Problem::CONTENT_TYPE,
             description = "Internal server failure."
-        ),
-        (
-            status = BAD_REQUEST, body = Problem, content_type = Problem::CONTENT_TYPE,
-            description = "Invalid JSON, listener task count, or SQS wait time."
         )
     )
 )]

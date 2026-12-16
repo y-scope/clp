@@ -4,6 +4,7 @@ import {
 } from "react";
 
 import {useQuery} from "@tanstack/react-query";
+import {createApiError} from "@webui/api-client";
 import {CLP_DEFAULT_DATASET_NAME} from "@webui/common/config";
 import {
     message,
@@ -12,7 +13,6 @@ import {
 } from "antd";
 
 import {apiClient} from "../../../../api/search";
-import {createApiError} from "../../../../api/utils";
 import {SETTINGS_MAX_DATASETS_PER_QUERY} from "../../../../config";
 import useSearchStore from "../../SearchState";
 import {SEARCH_UI_STATE} from "../../SearchState/typings";

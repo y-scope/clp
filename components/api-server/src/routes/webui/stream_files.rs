@@ -39,9 +39,9 @@ pub(super) fn router() -> OpenApiRouter<AppState> {
         (status = OK, body = StreamFileMetadata),
         (
             status = BAD_REQUEST, body = Problem, content_type = Problem::CONTENT_TYPE,
-            description = "The request contains an unknown query parameter, the body isn't valid \
-                JSON, the package's storage engine isn't clp-s, or `log_event_idx` exceeds \
-                `i64::MAX`"
+            description = "The request contains an unknown query parameter, the body is not valid \
+                JSON or could not be read, the storage engine isn't clp-s, or `log_event_idx` \
+                exceeds `i64::MAX`."
         ),
         (
             status = NOT_FOUND, body = Problem, content_type = Problem::CONTENT_TYPE,

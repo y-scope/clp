@@ -1,5 +1,6 @@
+import {createApiError} from "@webui/api-client";
+
 import {apiClient} from "../../../../../api/search";
-import {createApiError} from "../../../../../api/utils";
 
 
 /**

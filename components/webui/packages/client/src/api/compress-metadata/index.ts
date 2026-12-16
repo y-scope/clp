@@ -1,7 +1,9 @@
-import type {components} from "@webui/api-client";
+import {
+    type components,
+    createApiError,
+} from "@webui/api-client";
 
 import {apiClient} from "../search";
-import {createApiError} from "../utils";
 
 
 type CompressionMetadata = components["schemas"]["CompressionMetadata"];

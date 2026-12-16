@@ -71,7 +71,7 @@ struct TimestampColumnNamesPath {
     responses(
         (status = OK, body = Vec<String>),
         (status = BAD_REQUEST, body = Problem, content_type = Problem::CONTENT_TYPE,
-            description = "Unknown query parameter"),
+            description = "Unknown query parameter."),
         (status = INTERNAL_SERVER_ERROR, body = Problem, content_type = Problem::CONTENT_TYPE)
     )
 )]
@@ -124,7 +124,7 @@ async fn time_range(
     responses(
         (status = OK, body = SpaceSavings),
         (status = BAD_REQUEST, body = Problem, content_type = Problem::CONTENT_TYPE,
-            description = "Unknown query parameter"),
+            description = "Unknown query parameter."),
         (status = INTERNAL_SERVER_ERROR, body = Problem, content_type = Problem::CONTENT_TYPE)
     )
 )]
@@ -150,7 +150,7 @@ async fn space_savings(
             description = "The time range, or `null` when no data has been ingested yet."
         ),
         (status = BAD_REQUEST, body = Problem, content_type = Problem::CONTENT_TYPE,
-            description = "Unknown query parameter"),
+            description = "Unknown query parameter."),
         (status = INTERNAL_SERVER_ERROR, body = Problem, content_type = Problem::CONTENT_TYPE)
     )
 )]
@@ -201,7 +201,7 @@ async fn timestamp_column_names(
     responses(
         (status = OK, body = Vec<CompressionMetadata>),
         (status = BAD_REQUEST, body = Problem, content_type = Problem::CONTENT_TYPE,
-            description = "Unknown query parameter"),
+            description = "Unknown query parameter."),
         (status = INTERNAL_SERVER_ERROR, body = Problem, content_type = Problem::CONTENT_TYPE)
     )
 )]

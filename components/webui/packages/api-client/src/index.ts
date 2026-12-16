@@ -20,23 +20,26 @@ const createApiClient = (clientOptions?: ClientOptions) => createClient<paths>(c
 type ApiClient = ReturnType<typeof createApiClient>;
 
 /**
- * Returns the client-facing detail of a rejected request.
+ * Converts a failed API response into a user-facing error.
  *
+ * @param action
  * @param response
  * @param error
- * @return The detail of a 4xx problem, if present.
+ * @return An error safe to display to the user.
  */
-const getProblemDetail = (response: Response, error: unknown): string | null => {
+const createApiError = (action: string, response: Response, error: unknown): Error => {
+    const mediaType = response.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase();
+
     if (HTTP_STATUS_BAD_REQUEST <= response.status &&
         HTTP_STATUS_INTERNAL_SERVER_ERROR > response.status &&
-        response.headers.get("content-type")?.includes("application/problem+json") &&
+        "application/problem+json" === mediaType &&
         null !== error && "object" === typeof error && "detail" in error &&
-        "string" === typeof error.detail
+        "string" === typeof error.detail && "" !== error.detail
     ) {
-        return error.detail;
+        return new Error(`${action}: ${error.detail}`);
     }
 
-    return null;
+    return new Error(`${action}: HTTP ${response.status}`);
 };
 
 export type {
@@ -46,5 +49,5 @@ export type {
 };
 export {
     createApiClient,
-    getProblemDetail,
+    createApiError,
 };

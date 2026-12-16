@@ -1,10 +1,9 @@
 import {
     type components,
     createApiClient,
+    createApiError,
     type paths,
 } from "@webui/api-client";
-
-import {createApiError} from "../utils";
 
 
 type Aggregation = components["schemas"]["Aggregation"];

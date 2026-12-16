@@ -344,7 +344,7 @@
             }
           },
           "400": {
-            "description": "The query job ID is invalid, or a query parameter is unknown or has an invalid value.",
+            "description": "The query job ID is invalid, or a query parameter is unknown, repeated, or has an invalid value.",
             "content": {
               "application/problem+json": {
                 "schema": {

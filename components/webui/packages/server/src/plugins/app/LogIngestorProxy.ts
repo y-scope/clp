@@ -63,10 +63,15 @@ const sendValidatedResponse = async (
     if (reply.sent) {
         return;
     }
-    const result: unknown = JSON.parse(body);
+    const isClientError = constants.HTTP_STATUS_BAD_REQUEST <= status &&
+        constants.HTTP_STATUS_INTERNAL_SERVER_ERROR > status;
 
-    if (constants.HTTP_STATUS_BAD_REQUEST <= status &&
-        constants.HTTP_STATUS_INTERNAL_SERVER_ERROR > status) {
+    if (constants.HTTP_STATUS_OK !== status && false === isClientError) {
+        throw new Error(`Unexpected scanner creation status: ${String(status)}`);
+    }
+
+    const result: unknown = JSON.parse(body);
+    if (isClientError) {
         if (null === result || "object" !== typeof result || false === ("detail" in result) ||
             "string" !== typeof result.detail) {
             throw new Error("Invalid scanner creation problem");
@@ -74,9 +79,6 @@ const sendValidatedResponse = async (
         reply.code(status).send({message: result.detail});
 
         return;
-    }
-    if (constants.HTTP_STATUS_OK !== status) {
-        throw new Error(`Unexpected scanner creation status: ${String(status)}`);
     }
     if (false === Value.Check(S3ScannerJobSchema, result)) {
         throw new Error("Invalid scanner creation response");

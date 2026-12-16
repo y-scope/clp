@@ -214,7 +214,7 @@
             }
           },
           "400": {
-            "description": "Invalid JSON, listener task count, or SQS wait time.",
+            "description": "The request body is not valid JSON or could not be read, or the listener task count or SQS wait time is invalid.",
             "content": {
               "application/problem+json": {
                 "schema": {

@@ -635,7 +635,7 @@ export interface operations {
                     "application/json": components["schemas"]["CompressionJob"];
                 };
             };
-            /** @description The request contains an unknown query parameter; the body isn't valid JSON; the package's storage engine isn't clp-s or its logs input isn't on the filesystem; `paths` is empty; or a path resolves to outside the logs-input mount point through a symlink */
+            /** @description The request contains an unknown query parameter, or the body is not valid JSON or could not be read. The storage engine must be clp-s and the logs input must be on the filesystem. `paths` must be nonempty and no path may resolve outside the logs-input mount point through a symlink. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -784,7 +784,7 @@ export interface operations {
                     "application/json": components["schemas"]["CompressionMetadata"][];
                 };
             };
-            /** @description Unknown query parameter */
+            /** @description Unknown query parameter. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -820,7 +820,7 @@ export interface operations {
                     "application/json": string[];
                 };
             };
-            /** @description Unknown query parameter */
+            /** @description Unknown query parameter. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -857,7 +857,7 @@ export interface operations {
                     "application/json": null | components["schemas"]["ArchiveTimestampRange"];
                 };
             };
-            /** @description Unknown query parameter */
+            /** @description Unknown query parameter. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -893,7 +893,7 @@ export interface operations {
                     "application/json": components["schemas"]["SpaceSavings"];
                 };
             };
-            /** @description Unknown query parameter */
+            /** @description Unknown query parameter. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -1296,7 +1296,7 @@ export interface operations {
                     "text/event-stream": string;
                 };
             };
-            /** @description The query job ID is invalid, or a query parameter is unknown or has an invalid value. */
+            /** @description The query job ID is invalid, or a query parameter is unknown, repeated, or has an invalid value. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -1403,7 +1403,7 @@ export interface operations {
                     "application/json": components["schemas"]["StreamFileMetadata"];
                 };
             };
-            /** @description The request contains an unknown query parameter, the body isn't valid JSON, the package's storage engine isn't clp-s, or `log_event_idx` exceeds `i64::MAX` */
+            /** @description The request contains an unknown query parameter, the body is not valid JSON or could not be read, the storage engine isn't clp-s, or `log_event_idx` exceeds `i64::MAX`. */
             400: {
                 headers: {
                     [name: string]: unknown;

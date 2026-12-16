@@ -20,7 +20,7 @@ use utoipa::ToSchema;
 /// An RFC 9457 problem. Clients should use `type` and `status` to identify the problem and display
 /// `detail` to the user.
 #[serde_as]
-#[derive(Debug, Deserialize, Serialize, ToSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
 pub struct Problem {
     #[serde(rename = "type")]
     pub problem_type: String,
@@ -60,6 +60,25 @@ impl Problem {
         Self::new(
             StatusCode::INTERNAL_SERVER_ERROR,
             "An internal server error occurred.",
+        )
+    }
+
+    /// # Returns
+    ///
+    /// A 404 problem for an unmatched request path.
+    #[must_use]
+    pub fn route_not_found() -> Self {
+        Self::new(StatusCode::NOT_FOUND, "No route matches the request path.")
+    }
+
+    /// # Returns
+    ///
+    /// A 405 problem for an unsupported method on a known path.
+    #[must_use]
+    pub fn method_not_allowed() -> Self {
+        Self::new(
+            StatusCode::METHOD_NOT_ALLOWED,
+            "This method is not supported for the requested path.",
         )
     }
 }
@@ -143,26 +162,4 @@ pub enum JsonBodyErrors {
     /// The Content-Type header is missing or is not a JSON media type.
     #[response(status = UNSUPPORTED_MEDIA_TYPE, content_type = Problem::CONTENT_TYPE)]
     UnsupportedMediaType(Problem),
-}
-
-/// # Type Parameters
-///
-/// * `S` - The router's state.
-///
-/// # Returns
-///
-/// The router with problem details for unmatched paths and unsupported methods.
-pub fn with_error_fallbacks<S: Clone + Send + Sync + 'static>(
-    router: axum::Router<S>,
-) -> axum::Router<S> {
-    router
-        .fallback(async || {
-            Problem::new(StatusCode::NOT_FOUND, "No route matches the request path.")
-        })
-        .method_not_allowed_fallback(async || {
-            Problem::new(
-                StatusCode::METHOD_NOT_ALLOWED,
-                "This method is not supported for the requested path.",
-            )
-        })
 }
