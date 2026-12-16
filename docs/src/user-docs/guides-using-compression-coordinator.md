@@ -67,7 +67,7 @@ user-experience, reliability, and performance improvements:
 Each compression job targets a dataset, which is `default` if the job doesn't specify one.
 
 * **Creation**: The `default` dataset is created when CLP starts. Any other dataset is created when
-  the first compression job that targets it is submitted.
+  `compression-coordinator` starts the first compression job that targets it.
 * **Deletion**: Compression jobs that target a dataset marked as deleted fail, since the name of a
   deleted dataset can't be reused. See [dataset-manager.sh][dataset-manager] for details about
   deleting datasets.
