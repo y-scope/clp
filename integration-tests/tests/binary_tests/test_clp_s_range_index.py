@@ -25,6 +25,9 @@ from tests.utils.config import (
 # Matching `LogSerializer::cTimestampKey`.
 LOG_CONVERTER_OUTPUT_TIMESTAMP_KEY = "timestamp"
 
+# Matching `RangeIndexWriter::cEndIndexName`.
+RANGE_END_INDEX_KEY = "e"
+
 # Matching `RangeIndexWriter::cMetadataFieldsName`.
 RANGE_FIELDS_KEY = "f"
 
@@ -242,6 +245,7 @@ def _verify_ingestion_unit_metadata(
     """
     metadata: dict[str, dict[str, Any]] = {}
     for stats in archive_stats:
+        assert stats["num_log_events"] == stats["range_index"][-1][RANGE_END_INDEX_KEY]
         for range_entry in stats["range_index"]:
             fields = range_entry[RANGE_FIELDS_KEY]
             metadata[Path(fields[FILENAME_KEY]).name] = {
