@@ -253,7 +253,7 @@
             }
           },
           "400": {
-            "description": "Invalid job ID"
+            "description": "Invalid job ID or query parameters"
           },
           "500": {
             "description": ""

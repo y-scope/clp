@@ -1,16 +1,49 @@
 import {CLP_STORAGE_ENGINES} from "@webui/common/config";
 import {CompressionJobInputType} from "@webui/common/schemas/compression";
 import dayjs from "dayjs";
+import relativeTime from "dayjs/plugin/relativeTime";
 
 import type {
     CompressionMetadata,
     CompressionMetadataDisplayConfig,
 } from "../../../api/compress-metadata";
-import type {CompressionBatch} from "../../../api/ingest";
+import type {
+    CompressionBatch,
+    IngestionMetadata,
+} from "../../../api/ingest";
 import {SETTINGS_STORAGE_ENGINE} from "../../../config";
 import {JobData} from "../Jobs/typings";
 import {formatSizeInBytes} from "./units";
 
+
+dayjs.extend(relativeTime);
+
+/**
+ * Formats the source and buffer age as of the last successful refresh.
+ *
+ * @param job
+ * @param updatedAt
+ * @return
+ */
+const mapIngestionJobResponseToTableData = (job: IngestionMetadata, updatedAt: number) => {
+    const {config, id, oldest_buffered_ts: oldest} = job;
+    const scanner = "S3Scanner" in config;
+    const source = scanner ?
+        config.S3Scanner :
+        config.SqsListener;
+
+    return {
+        ...job,
+        dataset: source.dataset,
+        jobName: `${scanner ?
+            "S3 scanner" :
+            "SQS listener"} #${id}`,
+        path: `s3://${source.bucket_name}/${source.key_prefix}`,
+        waitTime: oldest ?
+            dayjs(oldest).from(updatedAt, true) :
+            null,
+    };
+};
 
 /**
  * Remove the provided prefix from a path if present.
@@ -141,5 +174,7 @@ const mapCompressionJobResponseToTableData = (job: CompressionMetadata): JobData
 });
 
 export {
-    formatCompressionStats, mapCompressionJobResponseToTableData,
+    formatCompressionStats,
+    mapCompressionJobResponseToTableData,
+    mapIngestionJobResponseToTableData,
 };

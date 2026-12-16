@@ -17,7 +17,6 @@ import {
     Typography,
 } from "antd";
 import dayjs from "dayjs";
-import relativeTime from "dayjs/plugin/relativeTime";
 
 import {
     type CompressionBatch,
@@ -32,10 +31,11 @@ import {
     renderCompressionStatus,
     renderIngestionStatus,
 } from "./typings";
-import {formatCompressionStats} from "./utils";
+import {
+    formatCompressionStats,
+    mapIngestionJobResponseToTableData,
+} from "./utils";
 
-
-dayjs.extend(relativeTime);
 
 const {Text} = Typography;
 const TABLE_WIDTH = 1060;
@@ -45,12 +45,11 @@ interface ExpandedJob {
     cursors: number[];
 }
 
-const columns: TableProps<IngestionMetadata>["columns"] = [
+type IngestionRow = ReturnType<typeof mapIngestionJobResponseToTableData>;
+
+const columns: TableProps<IngestionRow>["columns"] = [
     {
-        key: "job",
-        render: (_, {config, id}) => `${"S3Scanner" in config ?
-            "S3 scanner" :
-            "SQS listener"} #${id}`,
+        dataIndex: "jobName",
         title: "Job",
         width: 185,
     },
@@ -61,26 +60,17 @@ const columns: TableProps<IngestionMetadata>["columns"] = [
         width: 160,
     },
     {
-        key: "source",
-        render: (_, {config}) => {
-            const source = "S3Scanner" in config ?
-                config.S3Scanner :
-                config.SqsListener;
-            const path = `s3://${source.bucket_name}/${source.key_prefix}`;
-            return (
-                <Text ellipsis={{tooltip: path}}>
-                    {path}
-                </Text>
-            );
-        },
+        dataIndex: "path",
+        render: (path: string) => (
+            <Text ellipsis={{tooltip: path}}>
+                {path}
+            </Text>
+        ),
         title: "Source",
     },
     {
+        dataIndex: "dataset",
         ellipsis: true,
-        key: "dataset",
-        render: (_, {config}) => ("S3Scanner" in config ?
-            config.S3Scanner :
-            config.SqsListener).dataset,
         title: "Dataset",
         width: 150,
     },
@@ -90,10 +80,10 @@ const columns: TableProps<IngestionMetadata>["columns"] = [
         render: (_, job) => (
             <>
                 {job.num_files_buffered}
-                {job.oldest_buffered_ts && (
+                {job.waitTime && (
                     <div>
                         <Text type={"secondary"}>
-                            {`Oldest waiting ${dayjs(job.oldest_buffered_ts).fromNow(true)}`}
+                            {`Oldest waiting ${job.waitTime}`}
                         </Text>
                     </div>
                 )}
@@ -172,7 +162,7 @@ const IngestionJobs = () => {
     const {token} = theme.useToken();
     const [messageApi, contextHolder] = message.useMessage();
     const [expanded, setExpanded] = useState<ExpandedJob[]>([]);
-    const {data, error, isPending} = useQuery({
+    const {data, dataUpdatedAt, error, isPending} = useQuery({
         queryKey: ["ingestionJobs"],
         queryFn: fetchIngestionJobs,
     });
@@ -184,13 +174,24 @@ const IngestionJobs = () => {
             queryFn: () => fetchCompressionBatches(id, cursors.at(-1)),
         })),
     });
-    const loadError = error ?? batches.find((query) => query.error)?.error;
+    const loadErrors = [error?.message,
+        ...batches.map((query) => query.error?.message)]
+        .filter(Boolean)
+        .join("\n");
+
     useEffect(() => {
-        if (loadError) {
-            console.error(loadError);
-            messageApi.error({content: loadError.message, key: "ingestionJobs"});
+        if (loadErrors) {
+            console.error(loadErrors);
+            messageApi.error({
+                content: loadErrors,
+                duration: 0,
+                key: "ingestionJobs",
+                style: {whiteSpace: "pre-line"},
+            });
+        } else {
+            messageApi.destroy("ingestionJobs");
         }
-    }, [loadError,
+    }, [loadErrors,
         messageApi]);
 
     const renderBatches = ({id}: IngestionMetadata) => {
@@ -240,8 +241,7 @@ const IngestionJobs = () => {
                         <Button
                             type={"link"}
                             onClick={() => {
-                                changePage([...cursors,
-                                    lastId]);
+                                changePage(cursors.concat(lastId));
                             }}
                         >
                             Older
@@ -252,16 +252,17 @@ const IngestionJobs = () => {
         );
     };
 
+    const jobs = data?.map((job) => mapIngestionJobResponseToTableData(job, dataUpdatedAt));
     return (
         <DashboardCard
             isLoading={isPending}
             title={"Ingestion Jobs"}
         >
             {contextHolder}
-            <VirtualTable<IngestionMetadata>
+            <VirtualTable<IngestionRow>
                 className={styles["jobs"] || ""}
                 columns={columns}
-                dataSource={data ?? []}
+                dataSource={jobs ?? []}
                 pagination={false}
                 rowKey={"id"}
                 scroll={{x: TABLE_WIDTH, y: 400}}

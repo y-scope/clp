@@ -67,8 +67,10 @@ struct TimestampColumnNamesPath {
     dataset_name: DatasetName,
 }
 
+/// Query parameters for paging through an ingestion job's compression jobs.
 #[derive(Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
+#[serde(deny_unknown_fields)]
 struct CompressionBatchParams {
     /// Return only compression jobs with IDs lower than this one.
     before_id: Option<i32>,
@@ -213,7 +215,7 @@ async fn ingestion_metadata(
     params(("job_id" = u64, Path, description = "Ingestion job ID"), CompressionBatchParams),
     responses(
         (status = OK, body = CompressionBatchPage),
-        (status = BAD_REQUEST, description = "Invalid job ID"),
+        (status = BAD_REQUEST, description = "Invalid job ID or query parameters"),
         (status = INTERNAL_SERVER_ERROR)
     )
 )]
@@ -292,8 +294,15 @@ mod tests {
     use serde::de::IntoDeserializer;
     use serde::de::value::StrDeserializer;
 
+    use super::CompressionBatchParams;
     use super::TimeRangeParams;
     use super::deserialize_datasets;
+
+    #[test]
+    fn compression_batches_reject_unknown_paging_parameters() {
+        let uri = Uri::from_static("/metadata/ingestion_jobs/1/compression_jobs?beforeId=50");
+        assert!(Query::<CompressionBatchParams>::try_from_uri(&uri).is_err());
+    }
 
     fn extract_datasets(uri: &'static str) -> Result<Vec<DatasetName>, QueryRejection> {
         let Query(params) = Query::<TimeRangeParams>::try_from_uri(&Uri::from_static(uri))?;

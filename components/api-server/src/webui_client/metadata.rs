@@ -28,7 +28,9 @@ use crate::webui_client::WebuiClient;
 pub struct IngestionSource {
     pub bucket_name: String,
     pub key_prefix: String,
-    pub dataset: String,
+    #[serde(default)]
+    #[schema(value_type = String, required = true)]
+    pub dataset: DatasetName,
 }
 
 /// Display fields of the stored S3 ingestion config.
@@ -598,6 +600,22 @@ mod tests {
             matches!(result, Err(clp_db::Error::DatasetNotFound)),
             "unexpected result: {result:?}"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn ingestion_metadata_uses_the_default_dataset_when_unspecified() -> anyhow::Result<()> {
+        for source in [
+            serde_json::json!({"bucket_name": "logs", "key_prefix": "app/", "dataset": null}),
+            serde_json::json!({"bucket_name": "logs", "key_prefix": "app/"}),
+        ] {
+            let displayed: IngestionDisplayConfig =
+                serde_json::from_value(serde_json::json!({"S3Scanner": source}))?;
+            assert_eq!(
+                serde_json::to_value(displayed)?["S3Scanner"]["dataset"],
+                DatasetName::default_name()
+            );
+        }
         Ok(())
     }
 

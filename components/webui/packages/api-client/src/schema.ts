@@ -928,7 +928,7 @@ export interface operations {
                     "application/json": components["schemas"]["CompressionBatchPage"];
                 };
             };
-            /** @description Invalid job ID */
+            /** @description Invalid job ID or query parameters */
             400: {
                 headers: {
                     [name: string]: unknown;
