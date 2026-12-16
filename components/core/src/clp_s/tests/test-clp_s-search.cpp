@@ -1051,6 +1051,7 @@ TEST_CASE("clp-s-search-unstructured-array", "[clp-s][search]") {
 TEST_CASE("clp-s-search-multiple-archives-in-one-process", "[clp-s][search]") {
     // The queries avoid the timestamp key, since the `search` helper requires the timestamp index
     // to accept every archive.
+    constexpr size_t cNumLogEventsInInputFile{15};
     constexpr size_t cTargetEncodedSizeForcingArchiveSplit{256};
     std::vector<std::pair<std::string, std::vector<int64_t>>> const queries_and_results{
             {R"aa(*: *)aa", {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14}},
@@ -1076,6 +1077,12 @@ TEST_CASE("clp-s-search-multiple-archives-in-one-process", "[clp-s][search]") {
             )
     );
     REQUIRE(archive_stats.size() > 1);
+
+    size_t num_log_events{0};
+    for (auto const& stats : archive_stats) {
+        num_log_events += stats.get_num_log_events();
+    }
+    REQUIRE(cNumLogEventsInInputFile == num_log_events);
 
     for (auto const& [query, expected_results] : queries_and_results) {
         CAPTURE(query);

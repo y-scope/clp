@@ -39,6 +39,7 @@ pub fn create_archives_table_statement(tables: &MetadataTables) -> String {
             `end_timestamp_millisecs` BIGINT NOT NULL,
             `num_uncompressed_bytes` BIGINT UNSIGNED NOT NULL,
             `num_compressed_bytes` BIGINT UNSIGNED NOT NULL,
+            `num_log_events` BIGINT UNSIGNED NOT NULL,
             `creation_timestamp_millisecs` BIGINT NOT NULL,
             `compression_job_id` INT NOT NULL,
             `pack_id` BIGINT UNSIGNED DEFAULT NULL,
@@ -67,6 +68,7 @@ pub fn create_long_span_archives_table_statement(tables: &MetadataTables) -> Str
             `archive_id` BIGINT UNSIGNED NOT NULL,
             `uuid` BINARY(16) NOT NULL,
             `num_uncompressed_bytes` BIGINT UNSIGNED NOT NULL,
+            `num_log_events` BIGINT UNSIGNED NOT NULL,
             PRIMARY KEY (`dataset_id`, `end_timestamp_millisecs`, `archive_id`),
             KEY `by_begin` (`dataset_id`, `begin_timestamp_millisecs`)
         ) ENGINE=InnoDB"

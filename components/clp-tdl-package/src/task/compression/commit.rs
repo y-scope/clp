@@ -304,6 +304,7 @@ mod tests {
                 .expect("test timestamp range should be valid"),
             num_uncompressed_bytes: 100,
             num_compressed_bytes: 10,
+            num_log_events: 5,
         };
         let error = combine_outputs(vec![
             CompressionTaskOutput {
