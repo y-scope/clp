@@ -11,6 +11,7 @@ x-clp-spider-worker-defaults: &clp_spider_worker_defaults
       source: "${CLP_LOGS_DIR_HOST:-./var/log}/.clp-config.yaml"
       target: "/etc/clp-config.yaml"
       read_only: true
+    - "${CLP_AWS_CONFIG_DIR_HOST:-empty}:/opt/clp/.aws:ro"
     - "${CLP_LOGS_INPUT_DIR_HOST:-empty}:${CLP_LOGS_INPUT_DIR_CONTAINER:-/mnt/logs}:ro"
     - "${CLP_ARCHIVE_OUTPUT_DIR_HOST:-empty}:/var/data/archives"
     - "${CLP_STAGED_ARCHIVE_OUTPUT_DIR_HOST:-empty}:/var/data/staged-archives"
@@ -18,6 +19,8 @@ x-clp-spider-worker-defaults: &clp_spider_worker_defaults
     - "${CLP_STREAM_OUTPUT_DIR_HOST:-empty}:/var/data/streams"
 
 x-clp-spider-worker-env-defaults: &clp_spider_worker_env_defaults
+  AWS_CONFIG_FILE: "/opt/clp/.aws/config"
+  AWS_SHARED_CREDENTIALS_FILE: "/opt/clp/.aws/credentials"
   CLP_CONFIG_PATH: "/etc/clp-config.yaml"
   CLP_DB_PASS: "${CLP_DB_PASS:?Please set a value.}"
   CLP_DB_USER: "${CLP_DB_USER:-clp-user}"
