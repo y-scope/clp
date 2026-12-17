@@ -57,8 +57,8 @@ public:
      * the provided compression stream. Must be invoked before reading packed streams.
      * @param decompressor an open ZstdDecompressor pointing to the packed stream metadata
      * @return A void result on success, or an error code indicating the failure:
-     * - std::errc::illegal_byte_sequence if the separate-column stream metadata is inconsistent
-     *   with the packed stream metadata.
+     * - std::errc::illegal_byte_sequence if a frame has zero inflated or stored size, or if the
+     *   separate-column stream metadata is inconsistent with the packed stream metadata.
      * - std::errc::not_supported if a frame uses an unsupported `ColumnFrameEncoding`.
      * - Forwards `ReaderUtils::try_uint64_to_size_t`'s return values on failure.
      */

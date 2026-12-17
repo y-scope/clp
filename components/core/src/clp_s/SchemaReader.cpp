@@ -189,30 +189,26 @@ auto SchemaReader::ensure_column_loaded(size_t idx) -> void {
             nullptr == m_stream_buffer ? nullptr
                                        : m_stream_buffer.get() + m_column_inflated_offsets.at(idx)
     };
-    if (0 == frame.inflated_size) {
-        BufferViewReader buffer_reader{column_buffer, 0};
-        m_columns.at(idx)->load(buffer_reader, m_num_messages);
-    } else {
-        m_column_decompressor->open(
-                m_compressed_stream_buffer.get() + m_column_compressed_offsets.at(idx),
-                frame.stored_size
-        );
-        auto const error{
-                m_column_decompressor->try_read_exact_length(column_buffer, frame.inflated_size)
-        };
-        m_column_decompressor->close();
-        if (ErrorCodeSuccess != error) {
-            throw OperationFailed(error, __FILENAME__, __LINE__);
-        }
 
-        BufferViewReader buffer_reader{column_buffer, frame.inflated_size};
-        m_columns.at(idx)->load(buffer_reader, m_num_messages);
-        if (buffer_reader.get_remaining_size() > 0) {
-            throw OperationFailed(ErrorCodeCorrupt, __FILENAME__, __LINE__);
-        }
-        ++m_num_columns_decompressed;
-        m_num_bytes_decompressed += frame.inflated_size;
+    m_column_decompressor->open(
+            m_compressed_stream_buffer.get() + m_column_compressed_offsets.at(idx),
+            frame.stored_size
+    );
+    auto const error{
+            m_column_decompressor->try_read_exact_length(column_buffer, frame.inflated_size)
+    };
+    m_column_decompressor->close();
+    if (ErrorCodeSuccess != error) {
+        throw OperationFailed(error, __FILENAME__, __LINE__);
     }
+
+    BufferViewReader buffer_reader{column_buffer, frame.inflated_size};
+    m_columns.at(idx)->load(buffer_reader, m_num_messages);
+    if (buffer_reader.get_remaining_size() > 0) {
+        throw OperationFailed(ErrorCodeCorrupt, __FILENAME__, __LINE__);
+    }
+    ++m_num_columns_decompressed;
+    m_num_bytes_decompressed += frame.inflated_size;
     m_columns_loaded.at(idx) = true;
 }
 

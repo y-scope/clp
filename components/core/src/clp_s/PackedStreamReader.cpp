@@ -140,7 +140,7 @@ auto PackedStreamReader::read_metadata(ZstdDecompressor& decompressor)
             auto const stored_size{
                     YSTDLIB_ERROR_HANDLING_TRYX(ReaderUtils::try_uint64_to_size_t(stored_size_u64))
             };
-            if ((0 == inflated_size) != (0 == stored_size)) {
+            if (0 == inflated_size || 0 == stored_size) {
                 return std::errc::illegal_byte_sequence;
             }
             if (inflated_size > std::numeric_limits<size_t>::max() - total_inflated_size

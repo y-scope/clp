@@ -457,10 +457,9 @@ std::pair<size_t, size_t> ArchiveWriter::store_tables() {
      *       schema column order)
      *
      * A separate-column stream holds exactly one schema table, at offset zero, stored as one
-     * independent compression frame per column in schema order. Concatenating the decoded frames
-     * yields exactly the bytes the table would occupy in a shared stream, so the stream's
-     * uncompressed size is the sum of its frames' inflated sizes. A column that stores no bytes is
-     * recorded as a frame with zero inflated and stored size.
+     * independent compression frame per stored column in schema order. Concatenating the decoded
+     * frames yields exactly the bytes the table would occupy in a shared stream, so the stream's
+     * uncompressed size is the sum of its frames' inflated sizes.
      *
      * Each frame's encoding is a `ColumnFrameEncoding` tag. `ArchiveDefault` means the frame is
      * encoded with the archive-level compression type (`ArchiveHeader::compression_type`). Other
