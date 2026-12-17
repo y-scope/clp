@@ -19,8 +19,8 @@ namespace clp_s::search {
 /**
  * This class describes the set of columns that should be included in the projected results.
  *
- * After adding columns and before calling matches_node the caller is responsible for calling
- * resolve_columns.
+ * After adding columns and before calling matches_node or get_matched_nodes, the caller is
+ * responsible for calling resolve_columns.
  */
 class Projection {
 public:
