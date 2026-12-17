@@ -403,6 +403,8 @@ private:
      *
      * @param schema_writer
      * @return The inflated and stored size of each frame.
+     * @throws OperationFailed (ErrorCodeOutOfBounds) if the table has more columns than the 32-bit
+     * frame count can represent.
      */
     [[nodiscard]] auto store_separate_column_table(SchemaWriter& schema_writer)
             -> std::vector<ColumnFrameMetadata>;

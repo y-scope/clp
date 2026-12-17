@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <limits>
 #include <memory>
 #include <sstream>
 #include <string_view>
@@ -449,7 +450,7 @@ std::pair<size_t, size_t> ArchiveWriter::store_tables() {
      *   - Number of separate column streams: <64-bit integer>
      *   - For each separate column stream:
      *     - Stream ID: <64-bit integer> (strictly ascending and less than the number of streams)
-     *     - Number of frames: <64-bit integer> (one per column, in schema column order)
+     *     - Number of frames: <32-bit integer> (one per column, in schema column order)
      *     - Encoding of each frame: <8-bit integer> (one per column, in schema column order)
      *     - Size of each frame: <64-bit inflated size, 64-bit stored size> (one per column, in
      *       schema column order)
@@ -568,7 +569,7 @@ std::pair<size_t, size_t> ArchiveWriter::store_tables() {
     );
     for (auto const& [stream_id, frames] : separate_column_stream_metadata) {
         m_table_metadata_compressor.write_numeric_value(stream_id);
-        m_table_metadata_compressor.write_numeric_value(static_cast<uint64_t>(frames.size()));
+        m_table_metadata_compressor.write_numeric_value(static_cast<uint32_t>(frames.size()));
         for (size_t frame_idx{0}; frame_idx < frames.size(); ++frame_idx) {
             m_table_metadata_compressor.write_numeric_value(
                     static_cast<uint8_t>(ColumnFrameEncoding::ArchiveDefault)
@@ -605,8 +606,11 @@ auto ArchiveWriter::is_separate_column_table(SchemaWriter const& schema_writer) 
 
 auto ArchiveWriter::store_separate_column_table(SchemaWriter& schema_writer)
         -> std::vector<ColumnFrameMetadata> {
-    std::vector<ColumnFrameMetadata> frames;
     auto const num_columns{schema_writer.get_num_columns()};
+    if (std::numeric_limits<uint32_t>::max() < num_columns) {
+        throw OperationFailed(ErrorCodeOutOfBounds, __FILENAME__, __LINE__);
+    }
+    std::vector<ColumnFrameMetadata> frames;
     frames.reserve(num_columns);
     for (size_t column_idx{0}; column_idx < num_columns; ++column_idx) {
         auto const frame_file_offset{m_tables_file_writer.get_pos()};

@@ -81,22 +81,19 @@ auto PackedStreamReader::read_metadata(ZstdDecompressor& decompressor)
     std::optional<size_t> optional_prev_stream_id;
     for (size_t i{0}; i < num_separate_streams; ++i) {
         uint64_t stream_id_u64{0};
-        uint64_t num_frames_u64{0};
+        uint32_t num_frames{0};
         if (auto const error{decompressor.try_read_numeric_value(stream_id_u64)};
             ErrorCodeSuccess != error)
         {
             throw OperationFailed(error, __FILENAME__, __LINE__);
         }
-        if (auto const error{decompressor.try_read_numeric_value(num_frames_u64)};
+        if (auto const error{decompressor.try_read_numeric_value(num_frames)};
             ErrorCodeSuccess != error)
         {
             throw OperationFailed(error, __FILENAME__, __LINE__);
         }
         auto const stream_id{
                 YSTDLIB_ERROR_HANDLING_TRYX(ReaderUtils::try_uint64_to_size_t(stream_id_u64))
-        };
-        auto const num_frames{
-                YSTDLIB_ERROR_HANDLING_TRYX(ReaderUtils::try_uint64_to_size_t(num_frames_u64))
         };
         if (stream_id >= num_streams) {
             return std::errc::illegal_byte_sequence;

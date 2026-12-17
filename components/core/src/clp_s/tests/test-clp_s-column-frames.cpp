@@ -48,7 +48,7 @@ constexpr size_t cLargeThreshold{1'000'000'000ULL};
 
 struct SeparateColumnStream {
     uint64_t stream_id{};
-    uint64_t num_columns{};
+    uint32_t num_columns{};
 };
 
 struct SchemaTable {
@@ -102,11 +102,11 @@ template <typename ValueType>
     auto const num_separate_streams{read_numeric_value<uint64_t>(decompressor)};
     for (uint64_t stream_idx{0}; stream_idx < num_separate_streams; ++stream_idx) {
         auto const stream_id{read_numeric_value<uint64_t>(decompressor)};
-        auto const num_columns{read_numeric_value<uint64_t>(decompressor)};
-        for (uint64_t column_idx{0}; column_idx < num_columns; ++column_idx) {
+        auto const num_columns{read_numeric_value<uint32_t>(decompressor)};
+        for (uint32_t column_idx{0}; column_idx < num_columns; ++column_idx) {
             std::ignore = read_numeric_value<uint8_t>(decompressor);  // Frame encoding.
         }
-        for (uint64_t column_idx{0}; column_idx < num_columns; ++column_idx) {
+        for (uint32_t column_idx{0}; column_idx < num_columns; ++column_idx) {
             std::ignore = read_numeric_value<uint64_t>(decompressor);  // Inflated size.
             std::ignore = read_numeric_value<uint64_t>(decompressor);  // Stored size.
         }
