@@ -175,6 +175,11 @@ public:
      */
     [[nodiscard]] auto get_matched_nodes(size_t column_idx) const -> std::span<mpt_node_id_t const>;
 
+    /**
+     * @return The number of projected columns added via `add_column`.
+     */
+    [[nodiscard]] auto get_num_projected_columns() const -> size_t { return m_columns.size(); }
+
 private:
     // Types
     struct TargetColumn {
