@@ -243,12 +243,12 @@ auto QueryRunner::initialize_reader(ColumnHandle const& handle, BaseColumnReader
         if (auto* const clp_reader = dynamic_cast<ClpStringColumnReader*>(column_reader);
             nullptr != clp_reader && NodeType::ClpString == clp_reader->get_type())
         {
-            m_clp_string_readers[handle.node_id].push_back(clp_reader);
+            m_clp_string_readers.try_emplace(handle.node_id).first->second.push_back(clp_reader);
         } else if (auto* const var_reader
                    = dynamic_cast<VariableStringColumnReader*>(column_reader);
                    nullptr != var_reader)
         {
-            m_var_string_readers[handle.node_id].push_back(var_reader);
+            m_var_string_readers.try_emplace(handle.node_id).first->second.push_back(var_reader);
         } else if (auto* const timestamp_reader
                    = dynamic_cast<TimestampColumnReader*>(column_reader);
                    nullptr != timestamp_reader)
@@ -260,7 +260,7 @@ auto QueryRunner::initialize_reader(ColumnHandle const& handle, BaseColumnReader
         {
             m_deprecated_datestring_reader = deprecated_date_reader;
         } else {
-            m_basic_readers[handle.node_id].push_back(column_reader);
+            m_basic_readers.try_emplace(handle.node_id).first->second.push_back(column_reader);
         }
         return true;
     }
@@ -272,8 +272,6 @@ void QueryRunner::init(SchemaReader* reader, std::span<ColumnHandle const> colum
 
     clear_readers();
 
-    // Classification inspects the reader objects (via `dynamic_cast`), but must not load them: the
-    // columns needed to evaluate the query are loaded below and everything else stays lazy.
     std::vector<size_t> column_indices_to_load;
     for (auto const& handle : column_handles) {
         auto* const column_reader{&m_reader->get_unloaded_column(handle.idx)};

@@ -113,7 +113,7 @@ protected:
      *
      * @param handle
      * @param column_reader
-     * @return Whether the reader was registered as relevant to the current schema.
+     * @return Whether the reader is relevant for search for the current schema.
      */
     auto initialize_reader(ColumnHandle const& handle, BaseColumnReader* column_reader) -> bool;
 
