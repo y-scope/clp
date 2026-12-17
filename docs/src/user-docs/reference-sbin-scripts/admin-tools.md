@@ -110,8 +110,9 @@ Logs are written to `stderr`.
     Archives whose log events fall outside the specified time range will not be deleted, even if
     those archives also contain log events that fall inside the specified time range.
 
-    `--begin-ts` is optional. Without it, every archive whose log events end at or before `--end-ts`
-    is deleted, including archives without timestamps.
+    `--begin-ts` is optional. Without it, the time range has no beginning. Archives without
+    timestamps are treated as if all their log events were at timestamp `0`, so they're deleted if
+    the time range includes `0`.
     :::
 
     ```bash
