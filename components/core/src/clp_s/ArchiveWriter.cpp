@@ -171,6 +171,7 @@ auto ArchiveWriter::close(bool is_split) -> ArchiveStats {
             m_timestamp_dict.get_end_timestamp(),
             m_uncompressed_size,
             m_compressed_size,
+            static_cast<size_t>(m_next_log_event_id),
             archive_range_index,
             is_split
     };

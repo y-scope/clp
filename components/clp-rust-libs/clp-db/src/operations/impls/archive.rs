@@ -253,7 +253,7 @@ impl ArchiveManagement for ClpDbTransaction<'_> {
         let insert_prefix = format!(
             "INSERT INTO `{}` (`dataset_id`, `uuid`, `begin_timestamp_millisecs`, \
              `end_timestamp_millisecs`, `num_uncompressed_bytes`, `num_compressed_bytes`, \
-             `creation_timestamp_millisecs`, `compression_job_id`) ",
+             `num_log_events`, `creation_timestamp_millisecs`, `compression_job_id`) ",
             tables.archives()
         );
         let build_insert_query = |batch: &[&NewArchive]| {
@@ -266,6 +266,7 @@ impl ArchiveManagement for ClpDbTransaction<'_> {
                     .push_bind(archive.timestamp_range.end_timestamp_millisecs())
                     .push_bind(archive.num_uncompressed_bytes)
                     .push_bind(archive.num_compressed_bytes)
+                    .push_bind(archive.num_log_events)
                     .push_bind(creation_timestamp_millisecs)
                     .push_bind(compression_job_id);
             });
@@ -305,8 +306,15 @@ impl ArchiveManagement for ClpDbTransaction<'_> {
             );
         }
 
-        insert_long_span_archives(tables, connection, dataset_id, &long_span_archives_with_ids)
-            .await
+        insert_long_span_archives(
+            tables,
+            connection,
+            dataset_id,
+            compression_job_id,
+            creation_timestamp_millisecs,
+            &long_span_archives_with_ids,
+        )
+        .await
     }
 
     async fn delete_archives(&mut self, ids: &[ArchiveId]) -> Result<u64, Error> {
@@ -641,11 +649,14 @@ async fn insert_long_span_archives(
     tables: &MetadataTables,
     connection: &mut MySqlConnection,
     dataset_id: DatasetId,
+    compression_job_id: CompressionJobId,
+    creation_timestamp_millisecs: i64,
     long_span_archives_with_ids: &[(ArchiveId, &NewArchive)],
 ) -> Result<(), Error> {
     let insert_prefix = format!(
         "INSERT INTO `{}` (`dataset_id`, `begin_timestamp_millisecs`, `end_timestamp_millisecs`, \
-         `archive_id`, `uuid`, `num_uncompressed_bytes`) ",
+         `archive_id`, `uuid`, `num_uncompressed_bytes`, `num_compressed_bytes`, \
+         `num_log_events`, `creation_timestamp_millisecs`, `compression_job_id`) ",
         tables.long_span_archives()
     );
     for batch in long_span_archives_with_ids.chunks(MAX_BATCH_SIZE) {
@@ -657,7 +668,11 @@ async fn insert_long_span_archives(
                 .push_bind(archive.timestamp_range.end_timestamp_millisecs())
                 .push_bind(*archive_id)
                 .push_bind(archive.uuid)
-                .push_bind(archive.num_uncompressed_bytes);
+                .push_bind(archive.num_uncompressed_bytes)
+                .push_bind(archive.num_compressed_bytes)
+                .push_bind(archive.num_log_events)
+                .push_bind(creation_timestamp_millisecs)
+                .push_bind(compression_job_id);
         });
         query_builder.build().execute(&mut *connection).await?;
     }
@@ -732,6 +747,7 @@ mod tests {
         timestamp_range: ArchiveTimestampRange::WITHOUT_TIMESTAMPS,
         num_uncompressed_bytes: 0,
         num_compressed_bytes: 0,
+        num_log_events: 0,
     };
 
     const BASE_ARCHIVE_TO_QUERY: ArchiveToQueryRow = ArchiveToQueryRow {

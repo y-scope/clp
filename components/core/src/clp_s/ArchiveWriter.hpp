@@ -58,6 +58,7 @@ public:
             epochtime_t end_timestamp,
             size_t uncompressed_size,
             size_t compressed_size,
+            size_t num_log_events,
             nlohmann::json range_index,
             bool is_split
     )
@@ -66,6 +67,7 @@ public:
               m_end_timestamp{end_timestamp},
               m_uncompressed_size{uncompressed_size},
               m_compressed_size{compressed_size},
+              m_num_log_events{num_log_events},
               m_range_index(std::move(range_index)),  // Avoid {} to prevent wrapping in JSON array.
               m_is_split{is_split} {}
 
@@ -76,6 +78,7 @@ public:
     [[nodiscard]] auto as_string() const -> std::string {
         namespace Archive = clp::streaming_archive::cMetadataDB::Archive;
         namespace File = clp::streaming_archive::cMetadataDB::File;
+        constexpr std::string_view cNumLogEvents{"num_log_events"};
         constexpr std::string_view cRangeIndex{"range_index"};
 
         nlohmann::json json_msg
@@ -84,6 +87,7 @@ public:
                    {Archive::EndTimestamp, m_end_timestamp},
                    {Archive::UncompressedSize, m_uncompressed_size},
                    {Archive::Size, m_compressed_size},
+                   {cNumLogEvents, m_num_log_events},
                    {File::IsSplit, m_is_split},
                    {cRangeIndex, m_range_index}};
         return json_msg.dump(-1, ' ', false, nlohmann::json::error_handler_t::ignore);
@@ -99,6 +103,8 @@ public:
 
     [[nodiscard]] auto get_compressed_size() const -> size_t { return m_compressed_size; }
 
+    [[nodiscard]] auto get_num_log_events() const -> size_t { return m_num_log_events; }
+
     [[nodiscard]] auto get_range_index() const -> nlohmann::json const& { return m_range_index; }
 
     [[nodiscard]] auto get_is_split() const -> bool { return m_is_split; }
@@ -109,6 +115,7 @@ private:
     epochtime_t m_end_timestamp{};
     size_t m_uncompressed_size{};
     size_t m_compressed_size{};
+    size_t m_num_log_events{};
     nlohmann::json m_range_index;
     bool m_is_split{};
 };
