@@ -23,7 +23,7 @@ sbin/start-clp.sh [OPTIONS]
 | Option                    | Description                                                                                                                     |
 |---------------------------|---------------------------------------------------------------------------------------------------------------------------------|
 | `-c, --config PATH`       | CLP package configuration file. Defaults to `etc/clp-config.yaml`.                                                              |
-| `--restart-policy POLICY` | Docker restart policy for containers. See [Restart policies](#restart-policies) below. Defaults to `on-failure:3`. |
+| `--restart-policy POLICY` | Docker restart policy for containers. See [Restart policies](#restart-policies) below. Defaults to `on-failure`. |
 | `--setup-only`            | Validate configuration and prepare directories without starting services. Useful for verifying configuration before deployment. |
 | `-v, --verbose`           | Enable debug logging.                                                                                                           |
 
