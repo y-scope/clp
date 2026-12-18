@@ -61,9 +61,13 @@ the clp-s native query components can optionally be disabled to save resources.
          logging_level: "INFO"
          query_max_memory_gb: 1
          query_max_memory_per_node_gb: 1
+         # See "Worker memory" below.
+         max_concurrent_queries: 2
        worker:
          query_memory_gb: 4
          system_memory_gb: 8
+         # See "Worker memory" below.
+         max_drivers_per_task: 1
        # Split filter config for the Presto CLP connector. For each dataset, add a filter entry.
        # Replace <dataset> with the dataset name (use "default" if you didn't specify one when
        # compressing) and <timestamp-key> with the timestamp key used during compression.
@@ -98,6 +102,71 @@ When using Kubernetes, Presto worker scheduling can be configured using the
 `scheduling.prestoWorker` key in Helm values. Presto coordinator scheduling uses
 `scheduling.prestoCoordinator`. See the [component scheduling][k8s-scheduling] section of the
 Kubernetes deployment guide for details.
+:::
+
+### Worker memory
+
+A Presto worker holds every archive that it's scanning decompressed in memory, and Presto doesn't
+count this memory towards `clpConfig.presto.worker.system_memory_gb`. Each archive takes about
+`clpConfig.archive_output.target_segment_size` plus
+`clpConfig.archive_output.target_dictionaries_size`, which is 288 MiB by default. Unless you limit
+them, a query scans as many archives at once as the worker's node has CPU cores and any number of
+queries run at once, so a few concurrent queries can use more memory than the worker has and get it
+killed.
+
+Two settings limit the archives that a worker scans at once to their product, for each table that a
+query scans:
+
+* `clpConfig.presto.coordinator.max_concurrent_queries`: How many queries run at once. The rest wait
+  in a queue.
+* `clpConfig.presto.worker.max_drivers_per_task`: How many archives one table scan reads at once on
+  a worker.
+
+A query that ends early, at its `LIMIT` or because it's cancelled, keeps its archives until its
+scans finish reading them, while the next query already runs. A worker can therefore briefly hold
+more archives than the product: plan for twice as many, and for more if users may cancel several
+queries in a row. With the values above, twice the product is 2 × 2 × 1 = 4 archives, which take
+about 4 × 288 MiB = 1.1 GiB. The worker's memory limit (`resources.prestoWorker.limits.memory`)
+must leave room for this memory in addition to the memory that Presto tracks, which
+`clpConfig.presto.worker.system_memory_gb` caps. Lower values use less memory, but queries wait
+longer in the queue and scan fewer archives in parallel.
+
+### Archives on S3
+
+When archives are stored on S3 (`global.archiveOutputStorageType: "s3"`), Presto workers read them
+using the archive output's `aws_authentication` setting, whose `type` must be one of:
+
+* `credentials`: The workers use the configured access key.
+* `default`: The workers get credentials from the AWS default credential provider chain. For
+  example, on Amazon EKS, you can give CLP's pods an [IAM role for their service account][irsa]
+  (IRSA) by annotating it:
+
+  ```yaml
+  serviceAccount:
+    annotations:
+      eks.amazonaws.com/role-arn: "arn:aws:iam::<account-id>:role/<role-name>"
+  ```
+
+  The role needs permission to read the archives (`s3:GetObject`).
+
+:::{note}
+`default` authentication requires a CLP Presto connector that supports it. The chart's default
+connector doesn't yet, so until it does, set `image.clpConnector` to a connector installer image
+that does.
+:::
+
+### Images
+
+The chart runs Presto coordinator and worker images that don't include CLP's connector, and installs
+the [CLP Presto connector][clp-presto-connector] into them when their pods start. These images are
+set using `image.prestoCoordinator`, `image.prestoWorker`, and `image.clpConnector`. Each accepts a
+`tag`, a `digest`, or both; when both are set, the digest selects the image. The default images are
+multi-architecture (`linux/amd64` and `linux/arm64`). The coordinator and worker must run the same
+Presto version, which the connector must support.
+
+:::{warning}
+The connector must be built against the Presto sources that the coordinator and worker images were
+built from. A worker that loads a connector built against other sources crashes.
 :::
 
 ## Docker Compose
@@ -319,9 +388,11 @@ The Presto CLP integration has the following limitations at present:
 These limitations will be addressed in a future release of the Presto integration.
 
 [clp-connector-docs]: https://docs.yscope.com/presto/connector/clp.html#split-filter-config-file
+[clp-presto-connector]: https://github.com/y-scope/clp-plugin-presto-connector
 [clp-releases]: https://github.com/y-scope/clp/releases
 [docker-compose]: https://docs.docker.com/compose/install/
 [Docker]: https://docs.docker.com/engine/install/
+[irsa]: https://docs.aws.amazon.com/eks/latest/userguide/iam-roles-for-service-accounts.html
 [k8s-deployment]: guides-k8s-deployment.md
 [k8s-scheduling]: guides-k8s-deployment.md#component-scheduling
 [postgresql]: https://zenodo.org/records/10516401
