@@ -1159,9 +1159,9 @@ export interface operations {
                  */
                 raw_docs?: boolean;
                 /**
-                 * @description When `true`, results buffered in `MongoDB` are streamed sorted by timestamp descending;
-                 *     otherwise, they're streamed in insertion order. Only applies to query jobs with results
-                 *     buffered in `MongoDB`.
+                 * @description When `true`, the server sorts results by timestamp descending (then event ID ascending)
+                 *     before applying the result limit. When `false`, the order is unspecified. Only applies to
+                 *     query jobs with `output.type` set to `results_cache`.
                  */
                 sorted?: boolean;
             };

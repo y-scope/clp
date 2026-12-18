@@ -234,7 +234,7 @@ impl Client {
     /// document's "message" field is extracted. Only search event documents are returned.
     ///
     /// When `sorted` is `true`, documents are returned sorted by `timestamp` descending (then `_id`
-    /// ascending); otherwise, they're returned in insertion order.
+    /// ascending) before applying the limit. Otherwise, the order is unspecified.
     ///
     /// # Returns
     ///
