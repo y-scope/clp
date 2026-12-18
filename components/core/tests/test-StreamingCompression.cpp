@@ -32,6 +32,14 @@ using std::string;
 using std::string_view;
 using ystdlib::containers::Array;
 
+namespace clp::streaming_compression::zstd {
+struct CompressorTestAccess {
+    static auto limit_output_buffer(Compressor& compressor, size_t size) -> void {
+        compressor.m_compressed_stream_block.size = size;
+    }
+};
+}  // namespace clp::streaming_compression::zstd
+
 namespace {
 constexpr string_view cCompressedFilePath{"test_streaming_compressed_file.bin"};
 constexpr size_t cBufferSize{128L * 1024 * 1024};  // 128 MiB
@@ -141,4 +149,41 @@ TEST_CASE("StreamingCompression", "[StreamingCompression]") {
     }
 
     boost::filesystem::remove(string(cCompressedFilePath));
+}
+
+TEST_CASE("Zstd flush drains the frame across multiple output buffers", "[StreamingCompression]") {
+    using clp::streaming_compression::zstd::CompressorTestAccess;
+
+    constexpr string_view cInput{"streaming compression"};
+    constexpr size_t cFlushBufferSize{4};
+    auto const compressed_path{boost::filesystem::unique_path().string()};
+
+    FileWriter file_writer;
+    file_writer.open(compressed_path, FileWriter::OpenMode::CREATE_FOR_WRITING);
+    clp::streaming_compression::zstd::Compressor compressor;
+    compressor.open(file_writer);
+    compressor.write(cInput.data(), cInput.size());
+    REQUIRE(file_writer.get_pos() == 0);
+
+    // Four bytes cannot hold the frame header and the buffered data.
+    CompressorTestAccess::limit_output_buffer(compressor, cFlushBufferSize);
+    compressor.flush();
+    compressor.close();
+    file_writer.close();
+
+    auto result{clp::ReadOnlyMemoryMappedFile::create(compressed_path)};
+    boost::filesystem::remove(compressed_path);
+    REQUIRE_FALSE(result.has_error());
+    auto const compressed_data{result.value().get_view()};
+    REQUIRE(compressed_data.size() > cFlushBufferSize);
+
+    std::array<char, cInput.size()> decompressed_data{};
+    auto const decompressed_size{ZSTD_decompress(
+            decompressed_data.data(),
+            decompressed_data.size(),
+            compressed_data.data(),
+            compressed_data.size()
+    )};
+    REQUIRE(decompressed_size == cInput.size());
+    REQUIRE(string_view{decompressed_data.data(), decompressed_size} == cInput);
 }
