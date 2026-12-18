@@ -117,6 +117,15 @@ impl ClpDbClient {
         })
     }
 
+    /// # Returns
+    ///
+    /// The underlying `sqlx` pool, for statements on tables outside this library (e.g. the job
+    /// tables).
+    #[must_use]
+    pub fn pool(&self) -> &MySqlPool {
+        &self.inner.pool
+    }
+
     /// Starts a transaction at the default isolation level.
     ///
     /// # Returns

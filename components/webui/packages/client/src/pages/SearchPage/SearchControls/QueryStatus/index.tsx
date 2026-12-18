@@ -8,7 +8,6 @@ import {PRESTO_SQL_INTERFACE} from "../../SearchState/Presto/typings";
 import {SEARCH_UI_STATE} from "../../SearchState/typings";
 import OpenQueryDrawerButton from "./OpenQueryDrawerButton";
 import QueryDrawer from "./QueryDrawer";
-import QuerySpeed from "./QuerySpeed";
 import Results from "./Results";
 
 
@@ -89,7 +88,6 @@ const QueryStatus = () => {
                     <Results/>
                     {" "}
                     <Text type={"secondary"}>results</Text>
-                    {CLP_QUERY_ENGINES.PRESTO !== SETTINGS_QUERY_ENGINE && <QuerySpeed/>}
                 </>
             )}
             {searchUiState === SEARCH_UI_STATE.FAILED && (
@@ -114,9 +112,9 @@ const QueryStatus = () => {
                 </>
             )}
             {(searchUiState === SEARCH_UI_STATE.DEFAULT ||
-                searchUiState === SEARCH_UI_STATE.CANCELLED) && (
+                searchUiState === SEARCH_UI_STATE.CANCELLATION_REQUESTED) && (
                 <>
-                    {searchUiState === SEARCH_UI_STATE.CANCELLED && (
+                    {searchUiState === SEARCH_UI_STATE.CANCELLATION_REQUESTED && (
                         <>
                             <Text strong={true}>Cancellation requested</Text>
                             <Text type={"secondary"}>

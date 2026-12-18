@@ -6,7 +6,6 @@ from clp_mcp_server.server.utils import (
     convert_date_string_to_epoch,
     format_query_results,
     parse_timestamp_range,
-    sort_by_timestamp,
 )
 
 
@@ -74,36 +73,6 @@ class TestUtils:
     # Testing basic functionality.
     RAW_LOG_ENTRIES = [
         {
-            "_id": "test000",
-            "timestamp": None,
-            "message": '{"pid":null,"tid":null,"message":"Log at epoch none"}\n',
-            "orig_file_path": "/var/log/app.log",
-            "archive_id": "abc123",
-            "log_event_ix": 99,
-            "link": LINK,
-        },
-        {
-            "_id": "test001",
-            "timestamp": 0,
-            "message": '{"ts":0,"pid":null,"tid":null,"message":"Log at epoch zero"}\n',
-            "orig_file_path": "/var/log/app.log",
-            "archive_id": "abc123",
-            "log_event_ix": 100,
-            "link": LINK,
-        },
-        {
-            "_id": "test002",
-            "timestamp": 1729267200000,  # Oct 18, 2024 16:00:00.000 (milliseconds)
-            "message": (
-                '{"ts":1729267200000,"pid":1234,"tid":5678,'
-                '"message":"Log with zero milliseconds"}\n'
-            ),
-            "orig_file_path": "/var/log/app.log",
-            "archive_id": "abc124",
-            "log_event_ix": 101,
-            "link": LINK,
-        },
-        {
             "_id": "test003",
             "timestamp": 1729267200123,  # Oct 18, 2024 16:00:00.123 (milliseconds)
             "message": (
@@ -120,6 +89,36 @@ class TestUtils:
                 "&streamId=abc125"
                 "&logEventIdx=102"
             ),
+        },
+        {
+            "_id": "test002",
+            "timestamp": 1729267200000,  # Oct 18, 2024 16:00:00.000 (milliseconds)
+            "message": (
+                '{"ts":1729267200000,"pid":1234,"tid":5678,'
+                '"message":"Log with zero milliseconds"}\n'
+            ),
+            "orig_file_path": "/var/log/app.log",
+            "archive_id": "abc124",
+            "log_event_ix": 101,
+            "link": LINK,
+        },
+        {
+            "_id": "test001",
+            "timestamp": 0,
+            "message": '{"ts":0,"pid":null,"tid":null,"message":"Log at epoch zero"}\n',
+            "orig_file_path": "/var/log/app.log",
+            "archive_id": "abc123",
+            "log_event_ix": 100,
+            "link": LINK,
+        },
+        {
+            "_id": "test000",
+            "timestamp": None,
+            "message": '{"pid":null,"tid":null,"message":"Log at epoch none"}\n',
+            "orig_file_path": "/var/log/app.log",
+            "archive_id": "abc123",
+            "log_event_ix": 99,
+            "link": LINK,
         },
     ]
 
@@ -210,9 +209,8 @@ class TestUtils:
 
         assert result == self.EXPECTED_MISSING_TIMESTAMP_AND_MESSAGE
 
-    def test_sort_and_format_query_results(self):
-        """Validates the post-processing functionality."""
-        sorted_result = sort_by_timestamp(self.RAW_LOG_ENTRIES)
-        formatted_results = format_query_results(sorted_result)
+    def test_format_query_results(self):
+        """Validates the formatting of query results."""
+        formatted_results = format_query_results(self.RAW_LOG_ENTRIES)
 
         assert formatted_results == self.EXPECTED_RESULTS

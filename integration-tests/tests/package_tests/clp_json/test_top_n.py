@@ -77,9 +77,7 @@ def test_top_n_search(clp_package: ClpPackage, tmp_path: Path) -> None:
             response.raise_for_status()
             results_uri = response.json()["query_results_uri"]
             hits_uri = f"{results_uri}?raw_docs=true&sorted=true"
-            hits = _read_events(
-                client, f"{hits_uri}&early_hits=true" if with_timeline else hits_uri
-            )
+            hits = _read_events(client, hits_uri)
             assert [hit["timestamp"] for hit in hits] == [_TIMESTAMPS[-1]]
 
             if with_timeline:

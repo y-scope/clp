@@ -82,13 +82,10 @@ const handleQuerySubmit = (payload: QueryJobCreation) => {
 
     submitQuery(buildQueryConfig(payload))
         .then((jobId) => {
-            useSearchStore.setState({
-                aggregationJobId: jobId.toString(),
-                searchJobId: jobId.toString(),
-                searchUiState: SEARCH_UI_STATE.QUERYING,
-                submittedMaxNumResults:
-                    payload.maxNumResults ?? SEARCH_STATE_DEFAULT.submittedMaxNumResults,
-            });
+            store.setNativeSearchJob(
+                jobId.toString(),
+                payload.maxNumResults ?? SEARCH_STATE_DEFAULT.submittedMaxNumResults
+            );
             console.debug("Search and timeline job created:", jobId);
         })
         .catch((err: unknown) => {
@@ -117,9 +114,9 @@ const handleQueryCancel = (jobId: number) => {
     cancelQuery(jobId)
         .then(() => {
             if (jobId.toString() === useSearchStore.getState().searchJobId) {
-                store.updateSearchUiState(SEARCH_UI_STATE.CANCELLED);
+                store.updateSearchUiState(SEARCH_UI_STATE.CANCELLATION_REQUESTED);
+                console.debug("Cancellation requested for search job:", jobId);
             }
-            console.debug("Query cancelled successfully");
         })
         .catch((err: unknown) => {
             console.error("Failed to cancel query:", err);

@@ -27,50 +27,58 @@ vi.mock("../../../../config", () => ({SETTINGS_STORAGE_ENGINE: "clp-s"}));
 describe("native search cancellation", () => {
     beforeEach(() => {
         vi.clearAllMocks();
-        vi.mocked(cancelQuery).mockImplementation(() => Promise.resolve());
-        vi.mocked(submitQuery).mockResolvedValue(2);
-        useSearchStore.setState({
-            ...SEARCH_STATE_DEFAULT,
-            aggregationJobId: "1",
-            hitsComplete: true,
-            searchJobId: "1",
-            searchUiState: SEARCH_UI_STATE.QUERYING,
-        });
+        useSearchStore.setState(SEARCH_STATE_DEFAULT);
+        const store = useSearchStore.getState();
+        store.setNativeSearchJob("1", 1);
+        store.finishNativeStream("1", {hits: {status: "done", results: []}});
     });
 
-    it("can cancel while the timeline is running and submit a new query", async () => {
+    it.each([
+        {limit: {maxNumResults: 1}, expected: 1},
+        {limit: {}, expected: SEARCH_STATE_DEFAULT.submittedMaxNumResults},
+    ])("can cancel while the timeline runs and resubmit with $limit", async ({limit, expected}) => {
+        const cancellation = Promise.resolve();
+        vi.mocked(cancelQuery).mockReturnValueOnce(cancellation);
         handleQueryCancel(1);
         expect(cancelQuery).toHaveBeenCalledWith(1);
         expect(useSearchStore.getState().searchUiState).toBe(SEARCH_UI_STATE.QUERYING);
-        await Promise.resolve();
-        expect(useSearchStore.getState().searchUiState).toBe(SEARCH_UI_STATE.CANCELLED);
+        await cancellation;
+        expect(useSearchStore.getState().searchUiState)
+            .toBe(SEARCH_UI_STATE.CANCELLATION_REQUESTED);
 
+        const submission = Promise.resolve(2);
+        vi.mocked(submitQuery).mockReturnValueOnce(submission);
         handleQuerySubmit({
             datasets: ["default"],
             ignoreCase: false,
-            maxNumResults: 1,
+            ...limit,
             queryString: "*",
             timeRangeBucketSizeMillis: 1,
             timestampBegin: null,
             timestampEnd: null,
         });
-        await Promise.resolve();
+        await submission;
         expect(useSearchStore.getState()).toMatchObject({
             aggregationJobId: "2",
-            hitsComplete: false,
+            hits: {status: "streaming", results: []},
+            numSearchResultsTable: 0,
             searchJobId: "2",
             searchUiState: SEARCH_UI_STATE.QUERYING,
+            submittedMaxNumResults: expected,
         });
     });
 
     it("ignores a cancellation response after another job becomes active", async () => {
-        handleQueryCancel(1);
-        useSearchStore.setState({
-            aggregationJobId: "2",
-            searchJobId: "2",
-            searchUiState: SEARCH_UI_STATE.QUERYING,
+        let resolveCancellation!: () => void;
+        const cancellation = new Promise<void>((resolve) => {
+            resolveCancellation = resolve;
         });
-        await Promise.resolve();
+
+        vi.mocked(cancelQuery).mockReturnValueOnce(cancellation);
+        handleQueryCancel(1);
+        useSearchStore.getState().setNativeSearchJob("2", 1);
+        resolveCancellation();
+        await cancellation;
         expect(useSearchStore.getState().searchUiState).toBe(SEARCH_UI_STATE.QUERYING);
     });
 });

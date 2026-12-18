@@ -48,7 +48,10 @@ enum SEARCH_UI_STATE {
      */
     FAILED,
 
-    CANCELLED,
+    /**
+     * The API accepted the cancellation request for a native query.
+     */
+    CANCELLATION_REQUESTED,
 }
 
 export {

@@ -96,8 +96,4 @@ const searchResultsTableColumns: NonNullable<TableProps<SearchResult>["columns"]
     },
 ];
 
-export {
-    formatResultAsJsonl,
-    formatTimestamp,
-    searchResultsTableColumns,
-};
+export {searchResultsTableColumns};

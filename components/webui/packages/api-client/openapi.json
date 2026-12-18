@@ -75,7 +75,7 @@
     },
     "/metadata/column_metadata/{dataset_name}/timestamp": {
       "get": {
-        "description": "Gets the timestamp column names for a given dataset (CLP-S only).",
+        "description": "Gets the timestamp column names for a given dataset.",
         "operationId": "timestamp_column_names",
         "parameters": [
           {
@@ -106,7 +106,7 @@
             "description": "Invalid dataset name"
           },
           "404": {
-            "description": "Dataset not found"
+            "description": "Dataset not found or marked as deleted"
           },
           "500": {
             "description": ""
@@ -140,7 +140,7 @@
     },
     "/metadata/datasets": {
       "get": {
-        "description": "Gets the names of all datasets. Returns an empty list for the CLP storage engine, which has no datasets.",
+        "description": "Gets the names of all live datasets.",
         "operationId": "datasets",
         "responses": {
           "200": {
@@ -162,13 +162,13 @@
         }
       }
     },
-    "/metadata/ingestion_details": {
+    "/metadata/ingested_time_range": {
       "get": {
-        "description": "Gets ingestion details (timestamp range, file count, message count) across all datasets. Returns `null` when no data has been ingested yet.",
-        "operationId": "ingestion_details",
+        "description": "Gets the earliest and latest log entry timestamps across all live datasets.",
+        "operationId": "ingested_time_range",
         "responses": {
           "200": {
-            "description": "",
+            "description": "The time range, or `null` when no data has been ingested yet.",
             "content": {
               "application/json": {
                 "schema": {
@@ -177,67 +177,12 @@
                       "type": "null"
                     },
                     {
-                      "$ref": "#/components/schemas/IngestionDetails"
+                      "$ref": "#/components/schemas/ArchiveTimestampRange"
                     }
                   ]
                 }
               }
             }
-          },
-          "500": {
-            "description": ""
-          }
-        }
-      }
-    },
-    "/metadata/query_speed": {
-      "get": {
-        "description": "Gets the query speed (total uncompressed bytes scanned and job duration) for a query job across the given datasets. For the CLP storage engine, the dataset names are validated but otherwise ignored. Returns `null` when the job doesn't exist, the job has no tasks over the datasets' archives, the job hasn't finished yet, or no datasets are given for CLP-S. Returns 404 when any of the datasets doesn't exist for CLP-S.",
-        "operationId": "query_speed",
-        "parameters": [
-          {
-            "name": "datasets",
-            "in": "query",
-            "description": "Comma-separated list of dataset names. For the CLP storage engine, the names are validated\nbut otherwise ignored.",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "query_job_id",
-            "in": "query",
-            "description": "The query job ID whose scan speed should be computed.",
-            "required": true,
-            "schema": {
-              "type": "integer",
-              "format": "int32"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "The query speed, or `null` when the job doesn't exist, has no tasks over the datasets' archives, or hasn't finished yet, or when no datasets are given for CLP-S.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "oneOf": [
-                    {
-                      "type": "null"
-                    },
-                    {
-                      "$ref": "#/components/schemas/QuerySpeed"
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Invalid dataset name, missing or malformed `query_job_id`, or unknown query parameter"
-          },
-          "404": {
-            "description": "Dataset not found (CLP-S only)"
           },
           "500": {
             "description": ""
@@ -247,7 +192,7 @@
     },
     "/metadata/space_savings": {
       "get": {
-        "description": "Gets aggregated space-savings statistics (total uncompressed and compressed sizes) across all datasets.",
+        "description": "Gets aggregated space-savings statistics (total uncompressed and compressed sizes) across all live datasets.",
         "operationId": "space_savings",
         "responses": {
           "200": {
@@ -268,13 +213,13 @@
     },
     "/metadata/time_range": {
       "get": {
-        "description": "Gets the earliest and latest log entry timestamps across the given datasets. For the CLP storage engine, the dataset names are validated but otherwise ignored. Returns `null` when the datasets have no archives, including when no datasets are given for CLP-S. Returns 404 when any of the datasets doesn't exist for CLP-S.",
+        "description": "Gets the earliest and latest log entry timestamps across the given datasets.",
         "operationId": "time_range",
         "parameters": [
           {
             "name": "datasets",
             "in": "query",
-            "description": "Comma-separated list of dataset names. For the CLP storage engine, the names are validated\nbut otherwise ignored.",
+            "description": "Comma-separated list of dataset names.",
             "required": false,
             "schema": {
               "type": "string"
@@ -283,7 +228,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The time range, or `null` when the datasets have no archives, including when no datasets are given for CLP-S.",
+            "description": "The time range, or `null` when the datasets have no archives, including when no datasets are given.",
             "content": {
               "application/json": {
                 "schema": {
@@ -292,7 +237,7 @@
                       "type": "null"
                     },
                     {
-                      "$ref": "#/components/schemas/TimeRange"
+                      "$ref": "#/components/schemas/ArchiveTimestampRange"
                     }
                   ]
                 }
@@ -303,7 +248,7 @@
             "description": "Invalid dataset name, or unknown query parameter"
           },
           "404": {
-            "description": "Dataset not found (CLP-S only)"
+            "description": "Dataset not found or marked as deleted"
           },
           "500": {
             "description": ""
@@ -576,7 +521,7 @@
     "/query_results/{query_job_id}": {
       "get": {
         "tags": [],
-        "description": "Streams the results of a previously submitted query as Server-Sent Events (SSE).",
+        "description": "Streams the results of a previously submitted query as Server-Sent Events (SSE). For results-cache queries with a limit and a timeline, final hits may arrive before the timeline finishes. Receiving hits does not imply that the job succeeded. Published hits remain available if the job fails or is cancelled.",
         "operationId": "query_results",
         "parameters": [
           {
@@ -595,16 +540,6 @@
             "required": false,
             "schema": {
               "type": "boolean"
-            }
-          },
-          {
-            "name": "early_hits",
-            "in": "query",
-            "description": "When `true`, a limited results-cache query with a timeline can return its published hits\nbefore the timeline finishes. Published hits remain readable if the job fails or is\ncancelled.",
-            "required": false,
-            "schema": {
-              "type": "boolean",
-              "default": false
             }
           },
           {
@@ -631,7 +566,7 @@
             }
           },
           "400": {
-            "description": "The query job ID is invalid, a query parameter has an invalid value, or the request contains an unknown query parameter.",
+            "description": "The query job ID or query parameters are invalid.",
             "content": {
               "text/plain": {
                 "schema": {
@@ -745,82 +680,6 @@
           }
         }
       }
-    },
-    "/usage/compression": {
-      "get": {
-        "tags": [],
-        "description": "Gets resource usage statistics for compression jobs within the given time range.",
-        "operationId": "compression_usage",
-        "parameters": [
-          {
-            "name": "time_range_begin_millisecs",
-            "in": "query",
-            "description": "Start of usage window (epoch milliseconds, inclusive).",
-            "required": true,
-            "schema": {
-              "type": "integer",
-              "format": "int64"
-            }
-          },
-          {
-            "name": "time_range_end_millisecs",
-            "in": "query",
-            "description": "End of usage window (epoch milliseconds, exclusive).",
-            "required": true,
-            "schema": {
-              "type": "integer",
-              "format": "int64"
-            }
-          },
-          {
-            "name": "job_status",
-            "in": "query",
-            "description": "Job statuses to include as a comma-separated list (e.g. `job_status=succeeded,failed`).\nRecognized values (case-insensitive): `PENDING`, `RUNNING`, `SUCCEEDED`, `FAILED`. Defaults\nto `SUCCEEDED,FAILED` (all terminal states).",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "limit",
-            "in": "query",
-            "description": "Maximum number of jobs to return. Must be > 0; defaults to 1000.",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "format": "int64"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/CompressionUsage"
-                  }
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Invalid query parameters (e.g., time_range_begin_millisecs > time_range_end_millisecs, missing required fields)",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "500": {
-            "description": ""
-          }
-        }
-      }
     }
   },
   "components": {
@@ -851,6 +710,24 @@
           }
         ],
         "description": "An aggregation over a query job's results."
+      },
+      "ArchiveTimestampRange": {
+        "type": "object",
+        "description": "An inclusive range of log event timestamps, in Unix epoch milliseconds.",
+        "required": [
+          "begin_timestamp_millisecs",
+          "end_timestamp_millisecs"
+        ],
+        "properties": {
+          "begin_timestamp_millisecs": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "end_timestamp_millisecs": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
       },
       "CompressionJob": {
         "type": "object",
@@ -905,15 +782,6 @@
           }
         },
         "additionalProperties": false
-      },
-      "CompressionJobStatus": {
-        "type": "string",
-        "enum": [
-          "Pending",
-          "Running",
-          "Succeeded",
-          "Failed"
-        ]
       },
       "CompressionMetadata": {
         "type": "object",
@@ -1109,71 +977,6 @@
           }
         }
       },
-      "CompressionUsage": {
-        "type": "object",
-        "description": "Resource usage statistics for the compression job with the specified ID.",
-        "required": [
-          "id",
-          "job_status",
-          "time_creation_millisecs",
-          "time_begin_millisecs",
-          "uncompressed_size_bytes",
-          "compressed_size_bytes",
-          "num_tasks"
-        ],
-        "properties": {
-          "compressed_size_bytes": {
-            "type": "integer",
-            "format": "int64",
-            "description": "Total compressed archive size, in bytes."
-          },
-          "duration_secs": {
-            "type": [
-              "number",
-              "null"
-            ],
-            "format": "double",
-            "description": "Wall-clock duration the job ran, in seconds. Absent if the job hasn't finished."
-          },
-          "id": {
-            "type": "integer",
-            "format": "int32",
-            "description": "Compression job ID."
-          },
-          "job_status": {
-            "$ref": "#/components/schemas/CompressionJobStatus",
-            "description": "Current status of the job."
-          },
-          "num_tasks": {
-            "type": "integer",
-            "format": "int32",
-            "description": "Number of tasks the job was split into."
-          },
-          "tasks_duration_secs": {
-            "type": [
-              "number",
-              "null"
-            ],
-            "format": "double",
-            "description": "Sum of all task durations, in seconds. Absent if no tasks reported a duration."
-          },
-          "time_begin_millisecs": {
-            "type": "integer",
-            "format": "int64",
-            "description": "Time the job started executing (epoch milliseconds)."
-          },
-          "time_creation_millisecs": {
-            "type": "integer",
-            "format": "int64",
-            "description": "Time the job was created (epoch milliseconds)."
-          },
-          "uncompressed_size_bytes": {
-            "type": "integer",
-            "format": "int64",
-            "description": "Total uncompressed size of input files, in bytes."
-          }
-        }
-      },
       "DirEntry": {
         "type": "object",
         "description": "An entry of a directory in the logs input.",
@@ -1194,38 +997,6 @@
           "parent_path": {
             "type": "string",
             "description": "The logs-input path of the directory that contains the entry."
-          }
-        }
-      },
-      "IngestionDetails": {
-        "type": "object",
-        "description": "Ingestion details statistics.",
-        "required": [
-          "begin_timestamp",
-          "end_timestamp",
-          "num_files",
-          "num_messages"
-        ],
-        "properties": {
-          "begin_timestamp": {
-            "type": "integer",
-            "format": "int64",
-            "description": "Earliest log entry timestamp (epoch milliseconds)."
-          },
-          "end_timestamp": {
-            "type": "integer",
-            "format": "int64",
-            "description": "Latest log entry timestamp (epoch milliseconds)."
-          },
-          "num_files": {
-            "type": "integer",
-            "format": "int64",
-            "description": "Number of distinct ingested files."
-          },
-          "num_messages": {
-            "type": "integer",
-            "format": "int64",
-            "description": "Total number of ingested messages."
           }
         }
       },
@@ -1330,26 +1101,6 @@
         },
         "additionalProperties": false
       },
-      "QuerySpeed": {
-        "type": "object",
-        "description": "Query-speed statistics for a query job.",
-        "required": [
-          "bytes",
-          "duration"
-        ],
-        "properties": {
-          "bytes": {
-            "type": "number",
-            "format": "double",
-            "description": "Total uncompressed size of the archives the job scanned, in bytes."
-          },
-          "duration": {
-            "type": "number",
-            "format": "float",
-            "description": "Wall-clock duration the job ran, in seconds."
-          }
-        }
-      },
       "SearchQuery": {
         "type": "object",
         "description": "The search a query job runs.",
@@ -1408,21 +1159,23 @@
       },
       "SpaceSavings": {
         "type": "object",
-        "description": "Aggregated space-savings statistics.",
+        "description": "The uncompressed and compressed sizes summed over a set of archives.",
         "required": [
-          "total_uncompressed_size",
-          "total_compressed_size"
+          "num_uncompressed_bytes",
+          "num_compressed_bytes"
         ],
         "properties": {
-          "total_compressed_size": {
+          "num_compressed_bytes": {
             "type": "integer",
             "format": "int64",
-            "description": "Total compressed size of all archives, in bytes."
+            "description": "The compressed size summed over the archives, in bytes.",
+            "minimum": 0
           },
-          "total_uncompressed_size": {
+          "num_uncompressed_bytes": {
             "type": "integer",
             "format": "int64",
-            "description": "Total uncompressed size of all archives, in bytes."
+            "description": "The uncompressed size summed over the archives, in bytes.",
+            "minimum": 0
           }
         }
       },
@@ -1596,26 +1349,6 @@
           }
         },
         "additionalProperties": false
-      },
-      "TimeRange": {
-        "type": "object",
-        "description": "Earliest and latest log entry timestamps across the selected datasets.",
-        "required": [
-          "begin_timestamp",
-          "end_timestamp"
-        ],
-        "properties": {
-          "begin_timestamp": {
-            "type": "integer",
-            "format": "int64",
-            "description": "Earliest log entry timestamp (epoch milliseconds)."
-          },
-          "end_timestamp": {
-            "type": "integer",
-            "format": "int64",
-            "description": "Latest log entry timestamp (epoch milliseconds)."
-          }
-        }
       },
       "TimelineBucket": {
         "type": "object",
