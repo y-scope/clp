@@ -188,11 +188,11 @@ async fn query_duration(
     State(client): State<WebuiClient>,
     Query(params): Query<QueryDurationParams>,
 ) -> Result<Json<Option<f32>>, HandlerError> {
-    let duration = client
-        .get_query_duration(params.query_job_id)
+    let duration_secs = client
+        .get_query_duration_secs(params.query_job_id)
         .await
         .inspect_err(|err| log_unexpected_error("query_duration", err))?;
-    Ok(Json(duration))
+    Ok(Json(duration_secs))
 }
 
 #[utoipa::path(

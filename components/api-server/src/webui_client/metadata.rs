@@ -238,26 +238,29 @@ impl WebuiClient {
         Ok(time_range)
     }
 
+    /// Fetches the query job's execution time, excluding queueing and planning in the coordinator.
+    ///
     /// # Returns
     ///
-    /// The query job's duration in seconds on success, or `None` if the job doesn't exist or has no
-    /// recorded duration.
+    /// The duration in seconds on success, or `None` if the job doesn't exist or has no recorded
+    /// duration.
     ///
     /// # Errors
     ///
     /// ## Forwarded from calls
     ///
     /// * [`sqlx::query::QueryScalar::fetch_optional`]'s errors.
-    pub async fn get_query_duration(
+    pub async fn get_query_duration_secs(
         &self,
         query_job_id: QueryJobId,
     ) -> Result<Option<f32>, ClientError> {
-        let sql = format!("SELECT duration FROM `{QUERY_JOBS_TABLE_NAME}` WHERE id = ?");
-        Ok(sqlx::query_scalar::<_, Option<f32>>(&sql)
-            .bind(query_job_id)
-            .fetch_optional(&self.sql_pool)
-            .await?
-            .flatten())
+        let duration_secs = sqlx::query_scalar::<_, Option<f32>>(&format!(
+            "SELECT duration FROM `{QUERY_JOBS_TABLE_NAME}` WHERE id = ?"
+        ))
+        .bind(query_job_id)
+        .fetch_optional(&self.sql_pool)
+        .await?;
+        Ok(duration_secs.flatten())
     }
 
     /// Fetches the timestamp column names of a given live dataset.
