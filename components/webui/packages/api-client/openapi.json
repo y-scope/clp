@@ -568,7 +568,7 @@
     "/query_results/{query_job_id}": {
       "get": {
         "tags": [],
-        "description": "Streams the results of a previously submitted query as Server-Sent Events (SSE).",
+        "description": "Streams the results of a previously submitted query as Server-Sent Events (SSE). For results-cache queries with a limit and a timeline, final hits may arrive before the timeline finishes. Receiving hits does not imply that the job succeeded. Published hits remain available if the job fails or is cancelled.",
         "operationId": "query_results",
         "parameters": [
           {
@@ -583,7 +583,7 @@
           {
             "name": "sorted",
             "in": "query",
-            "description": "When `true`, results buffered in `MongoDB` are streamed sorted by timestamp descending;\notherwise, they're streamed in insertion order. Only applies to query jobs with results\nbuffered in `MongoDB`.",
+            "description": "When `true`, streams `MongoDB` results by descending timestamp and ascending event ID.\nOtherwise, the results are streamed without sorting.",
             "required": false,
             "schema": {
               "type": "boolean"

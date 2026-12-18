@@ -231,7 +231,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Streams the results of a previously submitted query as Server-Sent Events (SSE). */
+        /** @description Streams the results of a previously submitted query as Server-Sent Events (SSE). For results-cache queries with a limit and a timeline, final hits may arrive before the timeline finishes. Receiving hits does not imply that the job succeeded. Published hits remain available if the job fails or is cancelled. */
         get: operations["query_results"];
         put?: never;
         post?: never;
@@ -1214,9 +1214,8 @@ export interface operations {
                  */
                 raw_docs?: boolean;
                 /**
-                 * @description When `true`, results buffered in `MongoDB` are streamed sorted by timestamp descending;
-                 *     otherwise, they're streamed in insertion order. Only applies to query jobs with results
-                 *     buffered in `MongoDB`.
+                 * @description When `true`, streams `MongoDB` results by descending timestamp and ascending event ID.
+                 *     Otherwise, the results are streamed without sorting.
                  */
                 sorted?: boolean;
             };

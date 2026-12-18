@@ -109,13 +109,24 @@ const QueryStatus = () => {
                     >
                         Failure
                     </Text>
-                    <Text type={"secondary"}>
-                        {` - search job ${searchJobId}`}
-                    </Text>
+                    {null !== searchJobId && (
+                        <Text type={"secondary"}>
+                            {` - search job ${searchJobId}`}
+                        </Text>
+                    )}
                 </>
             )}
-            {(searchUiState === SEARCH_UI_STATE.DEFAULT) && (
+            {(searchUiState === SEARCH_UI_STATE.DEFAULT ||
+                searchUiState === SEARCH_UI_STATE.CANCELLATION_REQUESTED) && (
                 <>
+                    {searchUiState === SEARCH_UI_STATE.CANCELLATION_REQUESTED && (
+                        <>
+                            <Text strong={true}>Cancellation requested</Text>
+                            <Text type={"secondary"}>
+                                {" · "}
+                            </Text>
+                        </>
+                    )}
                     <Results/>
                     {" "}
                     <Text type={"secondary"}>results</Text>
