@@ -1,8 +1,8 @@
 import {useQuery} from "@tanstack/react-query";
+import {createApiError} from "@webui/api-client";
 import dayjs from "dayjs";
 
 import {apiClient} from "../../../api/search";
-import {createApiError} from "../../../api/utils";
 import QueryErrorAlert from "../QueryErrorAlert";
 import styles from "./index.module.css";
 import TimeRange from "./TimeRange";

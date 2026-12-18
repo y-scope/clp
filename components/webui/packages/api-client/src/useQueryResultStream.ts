@@ -6,7 +6,11 @@ import {
 
 import {EventSourceParserStream} from "eventsource-parser/stream";
 
-import type {ApiClient} from "./index.js";
+import {
+    type ApiClient,
+    type components,
+    createApiError,
+} from "./index.js";
 
 
 /**
@@ -14,6 +18,8 @@ import type {ApiClient} from "./index.js";
  * bursts of SSE events into a single state update to avoid excessive re-renders.
  */
 const RESULTS_FLUSH_INTERVAL_MILLIS = 100;
+
+type Problem = components["schemas"]["Problem"];
 
 /**
  * Options for `useQueryResultStream`.
@@ -44,7 +50,7 @@ interface UseQueryResultStreamOptions<T> {
         apiClient: ApiClient,
         jobId: string,
         signal: AbortSignal
-    ) => Promise<Response>;
+    ) => Promise<{error?: Problem; response: Response}>;
 }
 
 /**
@@ -103,15 +109,17 @@ const useQueryResultStream = <T>(
         };
 
         const streamResults = async (): Promise<void> => {
-            const response = await optionsRef.current.fetchResponse(
+            const {error, response} = await optionsRef.current.fetchResponse(
                 apiClient,
                 jobId,
                 abortController.signal
             );
 
             if (false === response.ok || null === response.body) {
-                throw new Error(
-                    `Failed to fetch results for query job ${jobId}: HTTP ${response.status}`
+                throw createApiError(
+                    `Failed to fetch results for query job ${jobId}`,
+                    response,
+                    error
                 );
             }
 

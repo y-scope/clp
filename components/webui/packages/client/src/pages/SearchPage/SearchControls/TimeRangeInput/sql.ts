@@ -1,7 +1,7 @@
+import {createApiError} from "@webui/api-client";
 import dayjs, {Dayjs} from "dayjs";
 
 import {apiClient} from "../../../../api/search";
-import {createApiError} from "../../../../api/utils";
 import {DEFAULT_TIME_RANGE} from "./utils";
 
 

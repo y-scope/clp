@@ -23,6 +23,7 @@ use clp_rust_utils::api_server::streaming_query::StreamingQueryErrorEvent;
 use clp_rust_utils::api_server::streaming_query::StreamingQueryJobEvent;
 use clp_rust_utils::clp_config::package::config::ApiServer;
 use clp_rust_utils::dataset::DatasetName;
+use clp_rust_utils::http::Problem;
 use clp_rust_utils::job_config::QueryJobStatus;
 use non_empty_string::NonEmptyString;
 use reqwest::Url;
@@ -619,7 +620,7 @@ async fn search(
 ///
 /// * [`EventReader::next_event`]'s errors.
 /// * [`reqwest::RequestBuilder::send`]'s errors, as [`Failure::ApiServer`].
-/// * [`reqwest::Response::text`]'s errors, as [`Failure::ApiServer`].
+/// * [`reqwest::Response::json`]'s errors, as [`Failure::ApiServer`].
 ///
 /// # Cancel safety
 ///
@@ -640,13 +641,16 @@ async fn submit(
         .map_err(Failure::ApiServer)?;
     let status = response.status();
     if !status.is_success() {
-        let body = response
-            .text()
+        let problem = response
+            .json::<Problem>()
             .await
-            .context("failed to read the API server's response")
+            .with_context(|| {
+                format!("failed to read the API server's error response (HTTP {status})")
+            })
             .map_err(Failure::ApiServer)?;
         return Err(Failure::ApiServer(anyhow::anyhow!(
-            "the API server responded with status {status}: {body}"
+            "the API server responded with status {status}: {}",
+            problem.detail
         )));
     }
     let mut events = EventReader::new(response);

@@ -1,6 +1,7 @@
 import {
     type components,
     createApiClient,
+    createApiError,
     type paths,
 } from "@webui/api-client";
 
@@ -24,9 +25,9 @@ const submitQuery = async (queryConfig: QueryConfig): Promise<number> => {
     console.log("Submitting query:", JSON.stringify(queryConfig));
 
     // eslint-disable-next-line new-cap
-    const {data, response} = await apiClient.POST("/query", {body: queryConfig});
+    const {data, error, response} = await apiClient.POST("/query", {body: queryConfig});
     if ("undefined" === typeof data) {
-        throw new Error(`Failed to submit query: HTTP ${response.status}`);
+        throw createApiError("Failed to submit query", response, error);
     }
 
     const jobId = Number(data.query_results_uri.split("/").pop());
@@ -47,12 +48,12 @@ const cancelQuery = async (queryJobId: number): Promise<void> => {
     console.log("Cancelling query job:", queryJobId);
 
     // eslint-disable-next-line new-cap
-    const {response} = await apiClient.DELETE("/query/{query_job_id}", {
+    const {error, response} = await apiClient.DELETE("/query/{query_job_id}", {
         params: {path: {query_job_id: queryJobId}},
     });
 
     if (false === response.ok) {
-        throw new Error(`Failed to cancel query job ${queryJobId}: HTTP ${response.status}`);
+        throw createApiError(`Failed to cancel query job ${queryJobId}`, response, error);
     }
 };
 

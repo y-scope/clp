@@ -1,9 +1,13 @@
-import type {components} from "@webui/api-client";
+import {
+    type components,
+    createApiError,
+} from "@webui/api-client";
 import {Nullable} from "@webui/common/utility-types";
 
 import {apiClient} from "../search";
-import {createApiError} from "../utils";
 
+
+const HTTP_STATUS_GATEWAY_TIMEOUT = 504;
 
 type StreamFileMetadata = components["schemas"]["StreamFileMetadata"];
 
@@ -38,6 +42,9 @@ const submitExtractStreamJob = async ({
         },
     });
 
+    if (HTTP_STATUS_GATEWAY_TIMEOUT === response.status) {
+        throw new Error("Failed to extract stream file: Request timed out. Try again later.");
+    }
     if ("undefined" === typeof data) {
         throw createApiError("Failed to extract stream file", response, error);
     }

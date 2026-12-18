@@ -25,7 +25,7 @@ pub(super) fn router() -> OpenApiRouter<AppState> {
 }
 
 /// Logs `error` as a failure of `operation`, unless it converts to a 4xx
-/// [`HandlerError`](crate::routes::HandlerError) (i.e., the request itself is invalid).
+/// [`Problem`](clp_rust_utils::http::Problem) (i.e., the request itself is invalid).
 ///
 /// The variants that aren't logged must be kept in sync with that conversion.
 fn log_unexpected_error(operation: &str, error: &ClientError) {

@@ -2,13 +2,13 @@
 
 use std::collections::HashSet;
 
-use axum::Json;
-use axum::extract::Path;
-use axum::extract::Query;
 use axum::extract::State;
 use clp_db::SpaceSavings;
 use clp_rust_utils::archive::ArchiveTimestampRange;
 use clp_rust_utils::dataset::DatasetName;
+use clp_rust_utils::http::Json;
+use clp_rust_utils::http::Path;
+use clp_rust_utils::http::Problem;
 use serde::Deserialize;
 use serde::Deserializer;
 use serde::de::Error as _;
@@ -17,7 +17,8 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 use crate::routes::AppState;
-use crate::routes::HandlerError;
+use crate::routes::NoQueryParams;
+use crate::routes::Query;
 use crate::routes::webui::log_unexpected_error;
 use crate::webui_client::CompressionMetadata;
 use crate::webui_client::WebuiClient;
@@ -69,12 +70,15 @@ struct TimestampColumnNamesPath {
     description = "Gets the names of all live datasets.",
     responses(
         (status = OK, body = Vec<String>),
-        (status = INTERNAL_SERVER_ERROR)
+        (status = BAD_REQUEST, body = Problem, content_type = Problem::CONTENT_TYPE,
+            description = "Unknown query parameter."),
+        (status = INTERNAL_SERVER_ERROR, body = Problem, content_type = Problem::CONTENT_TYPE)
     )
 )]
 async fn datasets(
     State(client): State<WebuiClient>,
-) -> Result<Json<Vec<DatasetName>>, HandlerError> {
+    _: Query<NoQueryParams>,
+) -> Result<Json<Vec<DatasetName>>, Problem> {
     let names = client
         .get_dataset_names()
         .await
@@ -94,15 +98,17 @@ async fn datasets(
             description = "The time range, or `null` when the datasets have no archives, including \
                 when no datasets are given."
         ),
-        (status = BAD_REQUEST, description = "Invalid dataset name, or unknown query parameter"),
-        (status = NOT_FOUND, description = "Dataset not found or marked as deleted"),
-        (status = INTERNAL_SERVER_ERROR)
+        (status = BAD_REQUEST, body = Problem, content_type = Problem::CONTENT_TYPE,
+            description = "Invalid dataset name, or unknown query parameter"),
+        (status = NOT_FOUND, body = Problem, content_type = Problem::CONTENT_TYPE,
+            description = "Dataset not found or marked as deleted"),
+        (status = INTERNAL_SERVER_ERROR, body = Problem, content_type = Problem::CONTENT_TYPE)
     )
 )]
 async fn time_range(
     State(client): State<WebuiClient>,
     Query(params): Query<TimeRangeParams>,
-) -> Result<Json<Option<ArchiveTimestampRange>>, HandlerError> {
+) -> Result<Json<Option<ArchiveTimestampRange>>, Problem> {
     let time_range = client
         .get_time_range(&params.datasets)
         .await
@@ -117,12 +123,15 @@ async fn time_range(
         sizes) across all live datasets.",
     responses(
         (status = OK, body = SpaceSavings),
-        (status = INTERNAL_SERVER_ERROR)
+        (status = BAD_REQUEST, body = Problem, content_type = Problem::CONTENT_TYPE,
+            description = "Unknown query parameter."),
+        (status = INTERNAL_SERVER_ERROR, body = Problem, content_type = Problem::CONTENT_TYPE)
     )
 )]
 async fn space_savings(
     State(client): State<WebuiClient>,
-) -> Result<Json<SpaceSavings>, HandlerError> {
+    _: Query<NoQueryParams>,
+) -> Result<Json<SpaceSavings>, Problem> {
     let space_savings = client
         .get_space_savings()
         .await
@@ -140,12 +149,15 @@ async fn space_savings(
             body = Option<ArchiveTimestampRange>,
             description = "The time range, or `null` when no data has been ingested yet."
         ),
-        (status = INTERNAL_SERVER_ERROR)
+        (status = BAD_REQUEST, body = Problem, content_type = Problem::CONTENT_TYPE,
+            description = "Unknown query parameter."),
+        (status = INTERNAL_SERVER_ERROR, body = Problem, content_type = Problem::CONTENT_TYPE)
     )
 )]
 async fn ingested_time_range(
     State(client): State<WebuiClient>,
-) -> Result<Json<Option<ArchiveTimestampRange>>, HandlerError> {
+    _: Query<NoQueryParams>,
+) -> Result<Json<Option<ArchiveTimestampRange>>, Problem> {
     let ingested_time_range = client
         .get_ingested_time_range()
         .await
@@ -160,15 +172,18 @@ async fn ingested_time_range(
     params(TimestampColumnNamesPath),
     responses(
         (status = OK, body = Vec<String>),
-        (status = BAD_REQUEST, description = "Invalid dataset name"),
-        (status = NOT_FOUND, description = "Dataset not found or marked as deleted"),
-        (status = INTERNAL_SERVER_ERROR)
+        (status = BAD_REQUEST, body = Problem, content_type = Problem::CONTENT_TYPE,
+            description = "Invalid dataset name, or unknown query parameter"),
+        (status = NOT_FOUND, body = Problem, content_type = Problem::CONTENT_TYPE,
+            description = "Dataset not found or marked as deleted"),
+        (status = INTERNAL_SERVER_ERROR, body = Problem, content_type = Problem::CONTENT_TYPE)
     )
 )]
 async fn timestamp_column_names(
     State(client): State<WebuiClient>,
+    _: Query<NoQueryParams>,
     Path(TimestampColumnNamesPath { dataset_name }): Path<TimestampColumnNamesPath>,
-) -> Result<Json<Vec<String>>, HandlerError> {
+) -> Result<Json<Vec<String>>, Problem> {
     let names = client
         .get_timestamp_column_names(&dataset_name)
         .await
@@ -185,12 +200,15 @@ async fn timestamp_column_names(
         config, one of its sections, or one of its display fields has an unexpected type.",
     responses(
         (status = OK, body = Vec<CompressionMetadata>),
-        (status = INTERNAL_SERVER_ERROR)
+        (status = BAD_REQUEST, body = Problem, content_type = Problem::CONTENT_TYPE,
+            description = "Unknown query parameter."),
+        (status = INTERNAL_SERVER_ERROR, body = Problem, content_type = Problem::CONTENT_TYPE)
     )
 )]
 async fn compression_metadata(
     State(client): State<WebuiClient>,
-) -> Result<Json<Vec<CompressionMetadata>>, HandlerError> {
+    _: Query<NoQueryParams>,
+) -> Result<Json<Vec<CompressionMetadata>>, Problem> {
     let compression_metadata = client
         .get_compression_metadata()
         .await
