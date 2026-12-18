@@ -179,6 +179,8 @@ async fn ingested_time_range(
         ),
         (
             status = BAD_REQUEST,
+            body = String,
+            content_type = "text/plain",
             description = "Missing or malformed `query_job_id` or unknown query parameter"
         ),
         (status = INTERNAL_SERVER_ERROR)

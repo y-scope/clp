@@ -222,7 +222,14 @@
             }
           },
           "400": {
-            "description": "Missing or malformed `query_job_id` or unknown query parameter"
+            "description": "Missing or malformed `query_job_id` or unknown query parameter",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "500": {
             "description": ""
