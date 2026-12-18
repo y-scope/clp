@@ -3,6 +3,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -18,8 +19,8 @@ namespace clp_s::search {
 /**
  * This class describes the set of columns that should be included in the projected results.
  *
- * After adding columns and before calling matches_node the caller is responsible for calling
- * resolve_columns.
+ * After adding columns and before calling matches_node or get_matched_nodes, the caller is
+ * responsible for calling resolve_columns.
  */
 class Projection {
 public:
@@ -163,6 +164,21 @@ public:
     }
 
     [[nodiscard]] auto get_mode() const -> Mode { return m_projection_mode; }
+
+    /**
+     * Gets the matched nodes corresponding to a given target column, indexed by the order
+     * columns were added to this projection by add_column.
+     *
+     * @param column_idx
+     * @return The matched nodes for the target column.
+     * @throws OperationFailed if `column_idx` is out of bounds.
+     */
+    [[nodiscard]] auto get_matched_nodes(size_t column_idx) const -> std::span<mpt_node_id_t const>;
+
+    /**
+     * @return The number of projected columns added via `add_column`.
+     */
+    [[nodiscard]] auto get_num_projected_columns() const -> size_t { return m_columns.size(); }
 
 private:
     // Types
