@@ -107,8 +107,7 @@ impl Client {
     /// ## Returned directly
     ///
     /// * [`ClientError::QueryJobNotFound`] if the job doesn't exist.
-    /// * [`ClientError::QueryJobAlreadyTerminated`] if the job has already succeeded, failed, or
-    ///   been killed.
+    /// * [`ClientError::QueryJobAlreadyTerminated`] if the job has already succeeded or failed.
     ///
     /// ## Forwarded from calls
     ///
@@ -283,8 +282,7 @@ const fn query_success_poll_result(status: QueryJobStatus) -> ControlFlow<Result
         QueryJobStatus::Failed
         | QueryJobStatus::CancelRequested
         | QueryJobStatus::Cancelling
-        | QueryJobStatus::Cancelled
-        | QueryJobStatus::Killed => ControlFlow::Break(Err(ClientError::QueryNotSucceeded)),
+        | QueryJobStatus::Cancelled => ControlFlow::Break(Err(ClientError::QueryNotSucceeded)),
         QueryJobStatus::Running | QueryJobStatus::Pending => ControlFlow::Continue(()),
     }
 }
@@ -343,7 +341,6 @@ mod tests {
             (Status::CancelRequested, ControlFlow::Continue(())),
             (Status::Cancelling, ControlFlow::Continue(())),
             (Status::Cancelled, ControlFlow::Break(())),
-            (Status::Killed, ControlFlow::Break(())),
         ] {
             assert_eq!(
                 query_termination_poll_result(status)
@@ -365,7 +362,6 @@ mod tests {
             (Status::CancelRequested, not_succeeded),
             (Status::Cancelling, not_succeeded),
             (Status::Cancelled, not_succeeded),
-            (Status::Killed, not_succeeded),
         ] {
             let result = query_success_poll_result(status).map_break(|result| {
                 result.map_err(|error| {

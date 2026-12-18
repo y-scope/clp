@@ -444,7 +444,7 @@ export interface components {
          * @description The status of a query job.
          * @enum {string}
          */
-        QueryJobStatus: "Pending" | "Running" | "Succeeded" | "Failed" | "CancelRequested" | "Cancelling" | "Cancelled" | "Killed";
+        QueryJobStatus: "Pending" | "Running" | "Succeeded" | "Failed" | "CancelRequested" | "Cancelling" | "Cancelled";
         /** @description Defines where a submitted query job's results are buffered. */
         QueryOutputConfig: {
             aggregation?: null | components["schemas"]["Aggregation"];
@@ -1308,7 +1308,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description The extraction job failed, was killed, was cancelled, or disappeared from the query jobs table before it finished; or a database, results-cache, or S3 request failed */
+            /** @description The extraction job failed, was cancelled, or disappeared from the query jobs table before it finished; or a database, results-cache, or S3 request failed */
             500: {
                 headers: {
                     [name: string]: unknown;

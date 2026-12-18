@@ -140,7 +140,7 @@ class ClpConnector:
             QueryJobStatus.CANCEL_REQUESTED,
             QueryJobStatus.CANCELLING,
         }
-        error_states = {QueryJobStatus.FAILED, QueryJobStatus.CANCELLED, QueryJobStatus.KILLED}
+        error_states = {QueryJobStatus.FAILED, QueryJobStatus.CANCELLED}
         event_loop = asyncio.get_running_loop()
         start_time = event_loop.time()
 

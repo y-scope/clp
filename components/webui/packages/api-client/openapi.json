@@ -673,7 +673,7 @@
             "description": "The request body doesn't match the schema, including when a field has the wrong JSON type, `archive_id` isn't a UUID, `log_event_idx` is negative, `dataset` isn't a valid dataset name, or the body has an unknown field (e.g., `extract_job_type`)"
           },
           "500": {
-            "description": "The extraction job failed, was killed, was cancelled, or disappeared from the query jobs table before it finished; or a database, results-cache, or S3 request failed"
+            "description": "The extraction job failed, was cancelled, or disappeared from the query jobs table before it finished; or a database, results-cache, or S3 request failed"
           },
           "504": {
             "description": "The extraction job didn't finish within `api_server.stream_file_extraction_timeout_secs`"
@@ -1029,8 +1029,7 @@
           "Failed",
           "CancelRequested",
           "Cancelling",
-          "Cancelled",
-          "Killed"
+          "Cancelled"
         ]
       },
       "QueryOutputConfig": {
