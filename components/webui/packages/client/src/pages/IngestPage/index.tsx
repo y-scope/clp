@@ -12,6 +12,7 @@ import Compress from "./Compress";
 import Details from "./Details";
 import styles from "./index.module.css";
 import Jobs from "./Jobs";
+import IngestionJobs from "./Jobs/IngestionJobs";
 import S3Scanner from "./S3Scanner";
 import SpaceSavings from "./SpaceSavings";
 
@@ -22,6 +23,9 @@ import SpaceSavings from "./SpaceSavings";
  * @return
  */
 const IngestPage = () => {
+    const showIngestionJobs = STORAGE_TYPE.S3 === SETTINGS_LOGS_INPUT_TYPE &&
+        SETTINGS_LOG_INGESTOR_ENABLED;
+
     return (
         <div className={styles["ingestPageGrid"]}>
             <SpaceSavings/>
@@ -32,13 +36,15 @@ const IngestPage = () => {
                     <Compress/>
                 </div>
             )}
-            {STORAGE_TYPE.S3 === SETTINGS_LOGS_INPUT_TYPE && SETTINGS_LOG_INGESTOR_ENABLED && (
+            {showIngestionJobs && (
                 <div className={styles["fullRow"] || ""}>
                     <S3Scanner/>
                 </div>
             )}
             <div className={styles["fullRow"] || ""}>
-                <Jobs/>
+                {showIngestionJobs ?
+                    <IngestionJobs/> :
+                    <Jobs/>}
             </div>
         </div>
     );

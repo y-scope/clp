@@ -11,6 +11,10 @@ use clp_rust_utils::dataset::DatasetId;
 use clp_rust_utils::dataset::DatasetName;
 use clp_rust_utils::job_config::COMPRESSION_JOBS_TABLE_NAME;
 use clp_rust_utils::job_config::CompressionJobId;
+use clp_rust_utils::job_config::CompressionJobStatus;
+use clp_rust_utils::job_config::ingestion::INGESTED_S3_OBJECT_METADATA_TABLE_NAME;
+use clp_rust_utils::job_config::ingestion::INGESTION_JOB_TABLE_NAME;
+use clp_rust_utils::job_config::ingestion::JobId as IngestionJobId;
 use clp_rust_utils::serde::ZstdMsgpack;
 use serde::Deserialize;
 use serde::Serialize;
@@ -18,6 +22,59 @@ use utoipa::ToSchema;
 
 use crate::error::ClientError;
 use crate::webui_client::WebuiClient;
+
+/// The source fields displayed for an ingestion job.
+#[derive(Debug, Deserialize, Serialize, ToSchema)]
+pub struct IngestionSource {
+    pub bucket_name: String,
+    pub key_prefix: String,
+    #[serde(default)]
+    #[schema(value_type = String, required = true)]
+    pub dataset: DatasetName,
+}
+
+/// Display fields of the stored S3 ingestion config.
+#[derive(Debug, Deserialize, Serialize, ToSchema)]
+pub enum IngestionDisplayConfig {
+    S3Scanner(IngestionSource),
+    SqsListener(IngestionSource),
+}
+
+/// An ingestion job and the state of the files and compression jobs it has produced.
+#[derive(Debug, Serialize, ToSchema, sqlx::FromRow)]
+pub struct IngestionMetadata {
+    #[schema(value_type = u64)]
+    pub id: IngestionJobId,
+    #[sqlx(json)]
+    pub config: IngestionDisplayConfig,
+    pub status: String,
+    pub status_msg: Option<String>,
+    pub num_files_compressed: u64,
+    pub num_files_buffered: i64,
+    pub oldest_buffered_ts: Option<DateTime<Utc>>,
+    pub num_failed_batches: i64,
+    pub has_compression_jobs: bool,
+}
+
+/// One compression job submitted by an ingestion job.
+#[derive(Debug, Serialize, ToSchema, sqlx::FromRow)]
+pub struct CompressionBatch {
+    #[schema(value_type = i32)]
+    pub id: CompressionJobId,
+    pub status: i32,
+    pub status_msg: String,
+    pub start_time: Option<DateTime<Utc>>,
+    pub duration: Option<f32>,
+    pub uncompressed_size: i64,
+    pub compressed_size: i64,
+}
+
+/// A page of compression jobs, newest first.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct CompressionBatchPage {
+    pub jobs: Vec<CompressionBatch>,
+    pub has_more: bool,
+}
 
 /// The metadata of a compression job, with the display fields of its config.
 #[derive(Debug, Serialize, ToSchema)]
@@ -272,6 +329,85 @@ impl WebuiClient {
         Ok(column_names)
     }
 
+    /// # Returns
+    ///
+    /// Ingestion jobs in descending ID order, including those without compression jobs.
+    ///
+    /// # Errors
+    ///
+    /// ## Forwarded from calls
+    ///
+    /// * [`sqlx::query::QueryAs::fetch_all`]'s errors.
+    pub async fn get_ingestion_metadata(&self) -> Result<Vec<IngestionMetadata>, ClientError> {
+        let rows = sqlx::query_as(&format!(
+            "SELECT j.id, j.config, j.status, j.status_msg, j.num_files_compressed,
+                    COALESCE(b.num_files, 0) AS num_files_buffered, b.oldest_buffered_ts,
+                    COALESCE(f.num_failed_batches, 0) AS num_failed_batches,
+                    EXISTS (SELECT 1 FROM {INGESTED_S3_OBJECT_METADATA_TABLE_NAME} o
+                            WHERE o.ingestion_job_id = j.id AND o.compression_job_id IS NOT NULL)
+                        AS has_compression_jobs
+             FROM {INGESTION_JOB_TABLE_NAME} j
+             LEFT JOIN (
+                 SELECT ingestion_job_id, COUNT(*) AS num_files,
+                        MIN(creation_ts) AS oldest_buffered_ts
+                 FROM {INGESTED_S3_OBJECT_METADATA_TABLE_NAME}
+                 WHERE compression_job_id IS NULL AND status = 'buffered'
+                 GROUP BY ingestion_job_id
+             ) b ON b.ingestion_job_id = j.id
+             LEFT JOIN (
+                 SELECT o.ingestion_job_id, COUNT(DISTINCT c.id) AS num_failed_batches
+                 FROM {COMPRESSION_JOBS_TABLE_NAME} c
+                 JOIN {INGESTED_S3_OBJECT_METADATA_TABLE_NAME} o ON o.compression_job_id = c.id
+                 WHERE c.status = ?
+                 GROUP BY o.ingestion_job_id
+             ) f ON f.ingestion_job_id = j.id
+             ORDER BY j.id DESC"
+        ))
+        .bind(CompressionJobStatus::Failed)
+        .fetch_all(&self.sql_pool)
+        .await?;
+        Ok(rows)
+    }
+
+    /// # Returns
+    ///
+    /// The next page of compression jobs for `ingestion_job_id`, strictly before `before_id` when
+    /// supplied.
+    ///
+    /// # Errors
+    ///
+    /// ## Forwarded from calls
+    ///
+    /// * [`sqlx::query::QueryAs::fetch_all`]'s errors.
+    pub async fn get_compression_batches(
+        &self,
+        ingestion_job_id: IngestionJobId,
+        before_id: Option<CompressionJobId>,
+    ) -> Result<CompressionBatchPage, ClientError> {
+        const PAGE_SIZE: usize = 50;
+        let mut jobs = sqlx::query_as(&format!(
+            "SELECT c.id, c.status, c.status_msg, c.start_time, c.duration, c.uncompressed_size,
+                    c.compressed_size
+             FROM {COMPRESSION_JOBS_TABLE_NAME} c
+             JOIN (
+                 SELECT DISTINCT compression_job_id FROM {INGESTED_S3_OBJECT_METADATA_TABLE_NAME}
+                 WHERE ingestion_job_id = ? AND compression_job_id IS NOT NULL
+                       AND (? IS NULL OR compression_job_id < ?)
+                 ORDER BY compression_job_id DESC LIMIT ?
+             ) batches ON batches.compression_job_id = c.id
+             ORDER BY c.id DESC"
+        ))
+        .bind(ingestion_job_id)
+        .bind(before_id)
+        .bind(before_id)
+        .bind((PAGE_SIZE + 1) as u64)
+        .fetch_all(&self.sql_pool)
+        .await?;
+        let has_more = jobs.len() > PAGE_SIZE;
+        jobs.truncate(PAGE_SIZE);
+        Ok(CompressionBatchPage { jobs, has_more })
+    }
+
     /// Fetches the metadata of the most recent compression jobs, with the display fields of each
     /// job's config.
     ///
@@ -384,6 +520,7 @@ mod tests {
 
     use super::CompressionMetadata;
     use super::CompressionMetadataRowProjection;
+    use super::IngestionDisplayConfig;
     use super::resolve_dataset_ids;
     use crate::webui_client::WebuiClient;
 
@@ -463,6 +600,47 @@ mod tests {
             matches!(result, Err(clp_db::Error::DatasetNotFound)),
             "unexpected result: {result:?}"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn ingestion_metadata_uses_the_default_dataset_when_unspecified() -> anyhow::Result<()> {
+        for source in [
+            serde_json::json!({"bucket_name": "logs", "key_prefix": "app/", "dataset": null}),
+            serde_json::json!({"bucket_name": "logs", "key_prefix": "app/"}),
+        ] {
+            let displayed: IngestionDisplayConfig =
+                serde_json::from_value(serde_json::json!({"S3Scanner": source}))?;
+            assert_eq!(
+                serde_json::to_value(displayed)?["S3Scanner"]["dataset"],
+                DatasetName::default_name()
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn ingestion_metadata_exposes_only_the_source_and_dataset() -> anyhow::Result<()> {
+        let source = serde_json::json!({
+            "bucket_name": "logs",
+            "key_prefix": "app/",
+            "dataset": "prod",
+        });
+        for kind in ["S3Scanner", "SqsListener"] {
+            let mut config = source.clone();
+            config["region"] = "us-east-1".into();
+            if kind == "SqsListener" {
+                config["queue_url"] = "https://example.com/queue".into();
+            }
+            let stored: clp_rust_utils::job_config::ingestion::s3::S3IngestionJobConfig =
+                serde_json::from_value(serde_json::json!({kind: config}))?;
+            let displayed: IngestionDisplayConfig =
+                serde_json::from_value(serde_json::to_value(stored)?)?;
+            assert_eq!(
+                serde_json::to_value(displayed)?,
+                serde_json::json!({kind: source})
+            );
+        }
         Ok(())
     }
 

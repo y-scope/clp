@@ -243,6 +243,9 @@ pub mod s3 {
     }
 }
 
+pub const INGESTION_JOB_TABLE_NAME: &str = "ingestion_job";
+pub const INGESTED_S3_OBJECT_METADATA_TABLE_NAME: &str = "ingested_s3_object_metadata";
+
 /// Represents the unique identifier for an ingestion job in CLP DB.
 pub type JobId = u64;
 

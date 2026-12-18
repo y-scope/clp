@@ -1,15 +1,49 @@
 import {CLP_STORAGE_ENGINES} from "@webui/common/config";
 import {CompressionJobInputType} from "@webui/common/schemas/compression";
 import dayjs from "dayjs";
+import relativeTime from "dayjs/plugin/relativeTime";
 
 import type {
     CompressionMetadata,
     CompressionMetadataDisplayConfig,
 } from "../../../api/compress-metadata";
+import type {
+    CompressionBatch,
+    IngestionMetadata,
+} from "../../../api/ingest";
 import {SETTINGS_STORAGE_ENGINE} from "../../../config";
 import {JobData} from "../Jobs/typings";
 import {formatSizeInBytes} from "./units";
 
+
+dayjs.extend(relativeTime);
+
+/**
+ * Formats the source and buffer age as of the last successful refresh.
+ *
+ * @param job
+ * @param updatedAt
+ * @return
+ */
+const mapIngestionJobResponseToTableData = (job: IngestionMetadata, updatedAt: number) => {
+    const {config, id, oldest_buffered_ts: oldest} = job;
+    const scanner = "S3Scanner" in config;
+    const source = scanner ?
+        config.S3Scanner :
+        config.SqsListener;
+
+    return {
+        ...job,
+        dataset: source.dataset,
+        jobName: `${scanner ?
+            "S3 scanner" :
+            "SQS listener"} #${id}`,
+        path: `s3://${source.bucket_name}/${source.key_prefix}`,
+        waitTime: oldest ?
+            dayjs(oldest).from(updatedAt, true) :
+            null,
+    };
+};
 
 /**
  * Remove the provided prefix from a path if present.
@@ -73,28 +107,21 @@ const extractDataFromIoConfig = (clpIoConfig: CompressionMetadataDisplayConfig):
 };
 
 /**
- * Convert a compression job API item to JobData
+ * Uses elapsed time for jobs still running.
  *
  * @param props
- * @param props._id
  * @param props.compressed_size
  * @param props.duration
- * @param props.clp_config
  * @param props.start_time
- * @param props.status
  * @param props.uncompressed_size
- * @return
+ * @return Display sizes and throughput for a compression job.
  */
-const mapCompressionJobResponseToTableData = ({
-    _id: id,
+const formatCompressionStats = ({
     compressed_size: compressedSize,
     duration,
-    clp_config: clpIoConfig,
     start_time: startTime,
-    status,
     uncompressed_size: uncompressedSize,
-}: CompressionMetadata): JobData => {
-    const {dataset, paths} = extractDataFromIoConfig(clpIoConfig);
+}: Pick<CompressionBatch, "compressed_size" | "duration" | "start_time" | "uncompressed_size">) => {
     let uncompressedSizeText = "";
     let compressedSizeText = "";
     let speedText = "";
@@ -127,13 +154,27 @@ const mapCompressionJobResponseToTableData = ({
     return {
         compressedSize: compressedSizeText,
         dataIngested: uncompressedSizeText,
-        dataset: dataset,
-        jobId: String(id),
-        key: String(id),
-        paths: paths,
         speed: speedText,
-        status: status,
     };
 };
 
-export {mapCompressionJobResponseToTableData};
+/**
+ * Converts compression metadata to a table row.
+ *
+ * @param job
+ * @return The compression job table row.
+ */
+const mapCompressionJobResponseToTableData = (job: CompressionMetadata): JobData => ({
+    ...extractDataFromIoConfig(job.clp_config),
+    ...formatCompressionStats(job),
+    jobId: String(job._id),
+    key: String(job._id),
+    status: job.status,
+    statusMessage: job.status_msg,
+});
+
+export {
+    formatCompressionStats,
+    mapCompressionJobResponseToTableData,
+    mapIngestionJobResponseToTableData,
+};

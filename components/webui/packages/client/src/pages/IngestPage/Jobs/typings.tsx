@@ -1,13 +1,17 @@
+import {QuestionCircleOutlined} from "@ant-design/icons";
 import {
     CLP_STORAGE_ENGINES,
     STORAGE_TYPE,
 } from "@webui/common/config";
 import {
     Badge,
+    Button,
     type TableProps,
+    Tooltip,
     Typography,
 } from "antd";
 
+import type {IngestionMetadata} from "../../../api/ingest";
 import {
     SETTINGS_LOGS_INPUT_TYPE,
     SETTINGS_STORAGE_ENGINE,
@@ -34,6 +38,7 @@ enum CompressionJobStatus {
 interface JobData {
     key: string;
     status: CompressionJobStatus;
+    statusMessage: string;
     jobId: string;
     speed: string;
     dataIngested: string;
@@ -51,6 +56,112 @@ const showDatasetColumn = CLP_STORAGE_ENGINES.CLP_S === SETTINGS_STORAGE_ENGINE;
 const showPathsColumn = STORAGE_TYPE.FS === SETTINGS_LOGS_INPUT_TYPE;
 const PATHS_COLUMN_WIDTH = 360;
 
+/**
+ * Keeps the failure reason accessible without changing the row height.
+ *
+ * @param reason
+ * @return
+ */
+const renderFailedStatus = (reason?: string | null) => (
+    <>
+        <Badge
+            status={"error"}
+            text={"failed"}/>
+        {reason && (
+            <Tooltip
+                title={reason}
+                styles={{container: {
+                    maxHeight: "40vh",
+                    overflowWrap: "anywhere",
+                    overflowY: "auto",
+                    userSelect: "text",
+                    whiteSpace: "pre-wrap",
+                }}}
+                trigger={["hover",
+                    "focus"]}
+            >
+                <Button
+                    aria-label={"Failure reason"}
+                    color={"danger"}
+                    icon={<QuestionCircleOutlined/>}
+                    size={"small"}
+                    variant={"text"}/>
+            </Tooltip>
+        )}
+    </>
+);
+
+/**
+ * Renders the compression status shared by both job tables.
+ *
+ * @param status
+ * @param reason
+ * @return
+ */
+const renderCompressionStatus = (status: CompressionJobStatus, reason?: string) => {
+    switch (status) {
+        case CompressionJobStatus.PENDING:
+            return (
+                <Badge
+                    status={"warning"}
+                    text={"submitted"}/>
+            );
+        case CompressionJobStatus.RUNNING:
+            return (
+                <Badge
+                    status={"processing"}
+                    text={"running"}/>
+            );
+        case CompressionJobStatus.SUCCEEDED:
+            return (
+                <Badge
+                    status={"success"}
+                    text={"succeeded"}/>
+            );
+        case CompressionJobStatus.FAILED:
+            return renderFailedStatus(reason);
+        default:
+            return null;
+    }
+};
+
+/**
+ * Keeps compression failures visible when the ingestion job is collapsed.
+ *
+ * @param job
+ * @return
+ */
+const renderIngestionStatus = (job: IngestionMetadata) => {
+    const {status, num_failed_batches: failed} = job;
+    const running = "running" === status;
+    const waiting = running && !job.has_compression_jobs && 0 === job.num_files_buffered;
+    return (
+        <>
+            {"failed" === status ?
+                renderFailedStatus(job.status_msg) :
+                <Badge
+                    text={status}
+                    status={running ?
+                        "processing" :
+                        "default"}/>}
+            {waiting && (
+                <div>
+                    <Text type={"secondary"}>No files yet</Text>
+                </div>
+            )}
+            {0 < failed && (
+                <div>
+                    <Text type={"danger"}>
+                        {`${failed} failed ${1 === failed ?
+                            "batch" :
+                            "batches"}`}
+                    </Text>
+                </div>
+            )}
+        </>
+    );
+};
+
 const jobColumns: NonNullable<TableProps<JobData>["columns"]> = [
     {
         dataIndex: "jobId",
@@ -60,36 +171,7 @@ const jobColumns: NonNullable<TableProps<JobData>["columns"]> = [
     {
         dataIndex: "status",
         key: "status",
-        render: (status: CompressionJobStatus) => {
-            switch (status) {
-                case CompressionJobStatus.PENDING:
-                    return (
-                        <Badge
-                            status={"warning"}
-                            text={"submitted"}/>
-                    );
-                case CompressionJobStatus.RUNNING:
-                    return (
-                        <Badge
-                            status={"processing"}
-                            text={"running"}/>
-                    );
-                case CompressionJobStatus.SUCCEEDED:
-                    return (
-                        <Badge
-                            status={"success"}
-                            text={"succeeded"}/>
-                    );
-                case CompressionJobStatus.FAILED:
-                    return (
-                        <Badge
-                            status={"error"}
-                            text={"failed"}/>
-                    );
-                default:
-                    return null;
-            }
-        },
+        render: (_, job) => renderCompressionStatus(job.status, job.statusMessage),
         title: "Status",
     },
     ...(showDatasetColumn ?
@@ -142,4 +224,6 @@ export type {JobData};
 export {
     CompressionJobStatus,
     jobColumns,
+    renderCompressionStatus,
+    renderIngestionStatus,
 };
