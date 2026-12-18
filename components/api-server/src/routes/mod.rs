@@ -24,7 +24,6 @@ use serde::Serialize;
 use thiserror::Error;
 use tower_http::cors::Any;
 use tower_http::cors::CorsLayer;
-use utoipa::IntoParams;
 use utoipa::OpenApi;
 use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
@@ -33,6 +32,7 @@ use utoipa_axum::routes;
 use crate::client::Client;
 use crate::client::ClientError;
 use crate::client::QueryConfig;
+use crate::client::QueryResultsParams;
 pub use crate::sse::SseEncoding;
 use crate::sse::SseResponse;
 use crate::webui_client::WebuiClient;
@@ -142,24 +142,6 @@ pub use api_doc::*;
 struct QueryResultsUri {
     /// The uri to get the query results.
     query_results_uri: String,
-}
-
-/// Query parameters for the query results endpoint.
-#[derive(Deserialize, IntoParams)]
-#[into_params(parameter_in = Query)]
-struct QueryResultsParams {
-    /// When `true`, each SSE event contains the raw result document from the results cache
-    /// serialized as JSON (including metadata such as the timestamp and the original file path);
-    /// otherwise, each event contains only the log message. Only applies to query jobs whose
-    /// results are buffered in `MongoDB`.
-    #[serde(default)]
-    raw_docs: bool,
-
-    /// When `true`, results buffered in `MongoDB` are streamed sorted by timestamp descending;
-    /// otherwise, they're streamed in insertion order. Only applies to query jobs with results
-    /// buffered in `MongoDB`.
-    #[serde(default)]
-    sorted: bool,
 }
 
 /// Generic errors for request handlers.
@@ -426,10 +408,7 @@ async fn query_results(
     Query(params): Query<QueryResultsParams>,
 ) -> Result<Sse<impl Stream<Item = Result<Event, HandlerError>>>, HandlerError> {
     tracing::info!("Fetching results for query job ID: {}", query_job_id);
-    let results_stream = match client
-        .fetch_results(query_job_id, params.raw_docs, params.sorted)
-        .await
-    {
+    let results_stream = match client.fetch_results(query_job_id, params).await {
         Ok(stream) => {
             tracing::info!(
                 "Successfully initiated result stream for query job ID {}",
