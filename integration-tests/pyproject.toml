@@ -23,6 +23,8 @@ clp = [
     "job-orchestration",
 ]
 dev = [
+    "httpx>=0.28.1",
+    "httpx-sse>=0.4.3",
     "mypy>=1.16.0",
     "ruff>=0.11.12",
     "pytest>=9.0.2",
