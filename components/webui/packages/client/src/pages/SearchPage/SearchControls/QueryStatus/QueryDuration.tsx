@@ -34,6 +34,8 @@ const QueryDuration = ({jobId}: QueryDurationProps) => {
 
             return data;
         },
+        refetchInterval: false,
+        staleTime: Infinity,
     });
 
     if (false === isSuccess || null === duration) {
