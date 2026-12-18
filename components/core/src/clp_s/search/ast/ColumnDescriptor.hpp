@@ -3,13 +3,10 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <map>
 #include <memory>
 #include <optional>
-#include <set>
 #include <string>
 #include <string_view>
-#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -125,20 +122,13 @@ auto tokenize_descriptor(std::vector<std::string> const& descriptors) -> Descrip
  * descriptors can be a wildcard, but individual descriptors can not mix wildcards with other
  * characters.
  *
- * A column starts unbound: its token path is matched against the MPT during column resolution. A
- * column is bound once it targets a single MPT node; its token path is then no longer matched, and
- * evaluation uses the bound node to locate column readers. Every column other than a pure wildcard
- * is bound before evaluation.
+ * A column of a query is unbound: column resolution matches its token path against the MPT without
+ * modifying it. The filters schema matching builds for each schema use bound columns, each
+ * targeting a single MPT node that evaluation uses to locate column readers.
  *
- * A column bound to a leaf node within a StructurizedText may additionally be pinned to one of that
+ * A column bound to an unstructured array may carry the key path left to follow inside the array,
+ * and one bound to a leaf node within a StructurizedText may be pinned to one of that
  * StructurizedText's leaf rule placeholder positions.
- *
- * Column resolution records the nodes it matches on the column as `ResolvedNodes`, which are only
- * read during resolution. `copy()` keeps them, so the copy stands for the same logical column. The
- * other copying methods drop them, so their copies stand for new logical columns:
- * - `copy_unbound()`: an unbound copy, e.g. to resolve against another MPT node.
- * - `copy_bound_to()`: a copy bound to a given MPT node, e.g. the column as resolved for one
- *   schema.
  */
 class ColumnDescriptor : public Literal {
 public:
@@ -162,18 +152,6 @@ public:
 
     private:
         std::string m_message;
-    };
-
-    /**
-     * The MPT nodes a logical column matched when resolved against an archive.
-     */
-    struct ResolvedNodes {
-        // The MPT nodes this column resolves to in each schema that contains it, in schema order.
-        // A schema holds several nodes for one column when the same key appears with different
-        // types within one structurized array's elements.
-        std::map<int32_t, std::vector<mpt_node_id_t>> schema_to_node_ids;
-        // For a column with wildcard tokens: the MPT nodes its token path matched.
-        std::set<mpt_node_id_t> wildcard_node_ids;
     };
 
     /**
@@ -253,20 +231,14 @@ public:
     }
 
     /**
-     * @return A copy of this column, including its resolved nodes.
+     * @return A copy of this column.
      */
     [[nodiscard]] auto copy() const -> std::shared_ptr<ColumnDescriptor>;
 
     /**
-     * @return A copy of this column without its resolved nodes, bound node and leaf position.
-     */
-    [[nodiscard]] auto copy_unbound() const -> std::shared_ptr<ColumnDescriptor>;
-
-    /**
      * @param node_id The MPT node to bind the copy to.
      * @param type The type of `node_id`.
-     * @return A copy of this column without its resolved nodes, bound to `node_id` and matching
-     * only `type`. The copy keeps this column's leaf position.
+     * @return A copy of this column bound to `node_id` and matching only `type`.
      */
     [[nodiscard]] auto copy_bound_to(mpt_node_id_t node_id, LiteralType type) const
             -> std::shared_ptr<ColumnDescriptor>;
@@ -286,12 +258,38 @@ public:
     auto get_descriptor_list() -> DescriptorList& { return m_descriptors; }
 
     /**
-     * Set the unresolved tokens for this column descriptor to a suffix of the descriptor list.
-     * Used for array searches.
-     * FIXME: this is incredibly confusing to use
-     * @param it the iterator to start from when setting unresolved tokens to the suffix
+     * @return The list of descriptors.
      */
-    auto add_unresolved_tokens(DescriptorList::iterator it) -> void;
+    [[nodiscard]] auto get_descriptor_list() const -> DescriptorList const& {
+        return m_descriptors;
+    }
+
+    /**
+     * Sets the key path left to resolve inside the unstructured array this column is bound to.
+     * @param tokens The keys to follow from the array's elements; empty to match the elements
+     * themselves, or a single wildcard token to match every value nested in the array.
+     */
+    auto set_unresolved_tokens(DescriptorList tokens) -> void {
+        m_unresolved_tokens = std::move(tokens);
+    }
+
+    /**
+     * @return Whether this column matches every value nested at any depth in the unstructured
+     * array it is bound to.
+     */
+    [[nodiscard]] auto matches_any_array_value() const -> bool {
+        return 1 == m_unresolved_tokens.size() && m_unresolved_tokens.front().wildcard();
+    }
+
+    /**
+     * Pins this column to one leaf placeholder of one StructurizedText occurrence.
+     * @param occurrence_idx The same-node StructurizedText occurrence index in document order.
+     * @param leaf_position The StructurizedText-relative leaf placeholder position.
+     */
+    auto pin_to_leaf(size_t occurrence_idx, size_t leaf_position) -> void {
+        m_pinned_leaf
+                = LeafPosition{.occurrence_idx = occurrence_idx, .leaf_position = leaf_position};
+    }
 
     /**
      * Set types this column can match
@@ -401,16 +399,6 @@ public:
         m_namespace = descriptor_namespace;
     }
 
-    /**
-     * @return The nodes this column resolved to.
-     */
-    [[nodiscard]] auto resolved_nodes() -> ResolvedNodes& { return m_resolved_nodes; }
-
-    /**
-     * @return The nodes this column resolved to.
-     */
-    [[nodiscard]] auto resolved_nodes() const -> ResolvedNodes const& { return m_resolved_nodes; }
-
     [[nodiscard]] auto get_subtree_type() const -> std::optional<std::string> const& {
         return m_subtree_type;
     }
@@ -430,7 +418,7 @@ public:
     [[nodiscard]] auto is_shape_query() const -> bool { return Function::Shape == m_function; }
 
     /**
-     * @return The leaf placeholder position this column is pinned to by decomposition.
+     * @return The leaf placeholder position this column is pinned to (see `pin_to_leaf`).
      * @return std::nullopt if the column matches any occurrence of its MPT node.
      */
     [[nodiscard]] auto get_leaf_position() const -> std::optional<size_t> {
@@ -441,7 +429,9 @@ public:
     }
 
     /**
-     * @return The same-node StructurizedText occurrence pinned by decomposition, if any.
+     * @return The same-node StructurizedText occurrence this column is pinned to (see
+     * `pin_to_leaf`).
+     * @return std::nullopt if the column isn't pinned.
      */
     [[nodiscard]] auto get_structurized_text_occurrence_idx() const -> std::optional<size_t> {
         if (m_pinned_leaf.has_value()) {
@@ -460,45 +450,6 @@ public:
      * @throws OperationFailed if this column is unbound.
      */
     [[nodiscard]] auto get_bound_node_id() const -> mpt_node_id_t;
-
-    /**
-     * @return Whether this column's binding and schema mapping were fixed by query decomposition
-     * (see `bind_as_decomposed_leaf`). Column resolution must neither re-resolve such a column nor
-     * recompute its schema mapping.
-     */
-    [[nodiscard]] auto is_bound_by_decomposition() const -> bool {
-        return m_bound_by_decomposition;
-    }
-
-    /**
-     * @return Whether this column must not resolve to decomposable nodes (`StructurizedText` and
-     * `ParentRule`), i.e. its filter has already been expanded over them.
-     */
-    [[nodiscard]] auto excludes_decomposable_nodes() const -> bool {
-        return m_excludes_decomposable_nodes;
-    }
-
-    /**
-     * Marks this column as not resolving to decomposable nodes.
-     */
-    auto set_excludes_decomposable_nodes() -> void { m_excludes_decomposable_nodes = true; }
-
-    /**
-     * Makes this column a leaf rule column created by query decomposition: bound to `node_id` at
-     * leaf position `leaf_position`, and resolved to `node_id` in exactly `schema_ids`. The schemas
-     * are chosen by shape matching rather than by which schemas contain `node_id`, so column
-     * resolution leaves the mapping untouched.
-     * @param node_id The MPT node to bind this column to.
-     * @param leaf_position The StructurizedText-relative leaf placeholder position of this column.
-     * @param occurrence_idx The same-node StructurizedText occurrence index in document order.
-     * @param schema_ids The schemas to map this column to.
-     */
-    auto bind_as_decomposed_leaf(
-            mpt_node_id_t node_id,
-            size_t leaf_position,
-            size_t occurrence_idx,
-            std::unordered_set<int32_t> const& schema_ids
-    ) -> void;
 
 private:
     // Types
@@ -525,12 +476,7 @@ private:
             Function function
     );
 
-    /**
-     * Copies `other` except for its resolved nodes, which are left empty. Use the public copying
-     * methods instead, which state what they copy.
-     * @param other
-     */
-    ColumnDescriptor(ColumnDescriptor const& other);
+    ColumnDescriptor(ColumnDescriptor const& other) = default;
 
     // Methods
     /**
@@ -557,9 +503,6 @@ private:
     // The single MPT node this column has been bound to, if any.
     std::optional<mpt_node_id_t> m_bound_node_id;
     std::optional<LeafPosition> m_pinned_leaf;
-    bool m_bound_by_decomposition{false};
-    bool m_excludes_decomposable_nodes{false};
-    ResolvedNodes m_resolved_nodes;
 };
 }  // namespace clp_s::search::ast
 

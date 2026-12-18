@@ -12,6 +12,7 @@ if(CLP_BUILD_CLP_S_CLP_DEPENDENCIES)
                 ParentRuleShapes.hpp
                 ParsingSpec.cpp
                 ParsingSpec.hpp
+                ParsingSpecCache.hpp
                 TextShape.hpp
         )
         add_library(clpp::core ALIAS clpp_core)

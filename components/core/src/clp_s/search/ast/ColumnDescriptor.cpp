@@ -112,33 +112,8 @@ auto ColumnDescriptor::create_from_descriptors(
     );
 }
 
-ColumnDescriptor::ColumnDescriptor(ColumnDescriptor const& other)
-        : m_descriptors{other.m_descriptors},
-          m_unresolved_tokens{other.m_unresolved_tokens},
-          m_namespace{other.m_namespace},
-          m_flags{other.m_flags},
-          m_id{other.m_id},
-          m_unresolved_descriptors{other.m_unresolved_descriptors},
-          m_pure_wildcard{other.m_pure_wildcard},
-          m_subtree_type{other.m_subtree_type},
-          m_function{other.m_function},
-          m_bound_node_id{other.m_bound_node_id},
-          m_pinned_leaf{other.m_pinned_leaf},
-          m_bound_by_decomposition{other.m_bound_by_decomposition},
-          m_excludes_decomposable_nodes{other.m_excludes_decomposable_nodes} {}
-
 auto ColumnDescriptor::copy() const -> std::shared_ptr<ColumnDescriptor> {
-    std::shared_ptr<ColumnDescriptor> copied{new ColumnDescriptor{*this}};
-    copied->m_resolved_nodes = m_resolved_nodes;
-    return copied;
-}
-
-auto ColumnDescriptor::copy_unbound() const -> std::shared_ptr<ColumnDescriptor> {
-    std::shared_ptr<ColumnDescriptor> unbound{new ColumnDescriptor{*this}};
-    unbound->m_bound_node_id.reset();
-    unbound->m_pinned_leaf.reset();
-    unbound->m_bound_by_decomposition = false;
-    return unbound;
+    return std::shared_ptr<ColumnDescriptor>{new ColumnDescriptor{*this}};
 }
 
 auto ColumnDescriptor::copy_bound_to(mpt_node_id_t node_id, LiteralType type) const
@@ -147,21 +122,6 @@ auto ColumnDescriptor::copy_bound_to(mpt_node_id_t node_id, LiteralType type) co
     bound->m_bound_node_id = node_id;
     bound->m_flags = type;
     return bound;
-}
-
-auto ColumnDescriptor::bind_as_decomposed_leaf(
-        mpt_node_id_t node_id,
-        size_t leaf_position,
-        size_t occurrence_idx,
-        std::unordered_set<int32_t> const& schema_ids
-) -> void {
-    m_bound_by_decomposition = true;
-    m_bound_node_id = node_id;
-    m_pinned_leaf = LeafPosition{.occurrence_idx = occurrence_idx, .leaf_position = leaf_position};
-    m_resolved_nodes = {};
-    for (int32_t const schema_id : schema_ids) {
-        m_resolved_nodes.schema_to_node_ids.emplace(schema_id, std::vector{node_id});
-    }
 }
 
 auto ColumnDescriptor::get_bound_node_id() const -> mpt_node_id_t {
@@ -236,16 +196,11 @@ auto ColumnDescriptor::print() const -> void {
     os << "])";
 }
 
-auto ColumnDescriptor::add_unresolved_tokens(DescriptorList::iterator it) -> void {
-    m_unresolved_tokens.assign(it, descriptor_end());
-}
-
 auto ColumnDescriptor::operator==(ColumnDescriptor const& rhs) const -> bool {
     return m_bound_node_id == rhs.m_bound_node_id && m_descriptors == rhs.m_descriptors
            && m_flags == rhs.m_flags && m_function == rhs.m_function && m_id == rhs.m_id
            && m_pinned_leaf == rhs.m_pinned_leaf && m_namespace == rhs.m_namespace
            && m_pure_wildcard == rhs.m_pure_wildcard && m_subtree_type == rhs.m_subtree_type
-           && m_excludes_decomposable_nodes == rhs.m_excludes_decomposable_nodes
            && m_unresolved_descriptors == rhs.m_unresolved_descriptors
            && m_unresolved_tokens == rhs.m_unresolved_tokens;
 }

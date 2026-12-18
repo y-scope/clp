@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <exception>
@@ -43,8 +44,8 @@
 #include "../src/clp_s/search/ast/Expression.hpp"
 #include "../src/clp_s/search/ast/FilterExpr.hpp"
 #include "../src/clp_s/search/ast/NarrowTypes.hpp"
+#include "../src/clp_s/search/ast/NegationNormalForm.hpp"
 #include "../src/clp_s/search/ast/OrExpr.hpp"
-#include "../src/clp_s/search/ast/OrOfAndForm.hpp"
 #include "../src/clp_s/search/ast/ValueLiteral.hpp"
 #include "../src/clp_s/search/EvaluateRangeIndexFilters.hpp"
 #include "../src/clp_s/search/EvaluateTimestampIndex.hpp"
@@ -125,7 +126,7 @@ auto search_archive(
  * Runs schema matching for `query` on every archive in `cTestSearchArchiveDirectory`, and checks
  * that, for every matched schema:
  * - every filter pinned to a leaf position is bound to the node the schema stores at that position;
- * - every column reported as searched is a node the schema contains.
+ * - every filter bound to a node is bound to one the schema contains.
  * @param query
  */
 auto check_decomposed_leaf_bindings(std::string const& query) -> void;
@@ -306,7 +307,7 @@ auto standardize_query(std::shared_ptr<clp_s::search::ast::Expression> expr)
     REQUIRE(nullptr != expr);
     REQUIRE(nullptr == std::dynamic_pointer_cast<clp_s::search::ast::EmptyExpr>(expr));
 
-    clp_s::search::ast::OrOfAndForm standardize_pass;
+    clp_s::search::ast::NegationNormalForm standardize_pass;
     expr = standardize_pass.run(expr);
     REQUIRE(nullptr != expr);
 
@@ -398,10 +399,11 @@ auto check_decomposed_leaf_bindings(std::string const& query) -> void {
                         schema_node_ids.insert(node_id);
                     }
             );
-            for (auto const& node : schema_tree->get_nodes()) {
-                if (match_pass->schema_searches_against_column(schema_id, node.get_id())) {
-                    CAPTURE(node.get_id());
-                    CHECK(schema_node_ids.contains(node.get_id()));
+            for (auto const& filter : collect_filters(schema_expr)) {
+                auto const& column{*filter->get_column()};
+                if (column.is_bound()) {
+                    CAPTURE(column.get_bound_node_id());
+                    CHECK(schema_node_ids.contains(column.get_bound_node_id()));
                 }
             }
 
@@ -448,13 +450,8 @@ auto search_archive(
     auto [match_pass, archive_expr]{run_schema_match(expr, ignore_case, archive_reader)};
 
     auto output_handler = std::make_unique<clp_s::VectorOutputHandler>(results);
-    clp_s::search::Output output_pass(
-            match_pass,
-            archive_expr,
-            archive_reader,
-            std::move(output_handler),
-            ignore_case
-    );
+    clp_s::search::Output
+            output_pass(match_pass, archive_reader, std::move(output_handler), ignore_case);
     output_pass.filter();
 }
 
@@ -878,6 +875,13 @@ TEST_CASE("clp-s-search", "[clp-s][search]") {
             {R"aa(arr.b > 1000)aa", {7, 8}},
             {R"aa(NOT arr.b: *)aa", {0, 1, 2, 3, 4, 5, 6, 9, 10, 11, 12, 13, 14}},
             {R"aa(NOT arr.a: *)aa", {0, 1, 2, 3, 4, 5, 6, 9, 10, 11, 12, 13, 14}},
+            {R"aa(arr: *)aa", {7, 8}},
+            {R"aa(NOT arr: *)aa", {0, 1, 2, 3, 4, 5, 6, 9, 10, 11, 12, 13, 14}},
+            {R"aa(object: *)aa", {9}},
+            {R"aa(NOT object: *)aa", {0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14}},
+            {R"aa(array: *)aa", {9}},
+            {R"aa(NOT array: *)aa", {0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14}},
+            {R"aa(NOT absent_key: *)aa", {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14}},
             {R"aa(var_string: *)aa", {9}},
             {R"aa(clp_string: *)aa", {9}},
             {fmt::format(
@@ -913,15 +917,11 @@ TEST_CASE("clp-s-search", "[clp-s][search]") {
     auto structurize_arrays = GENERATE(true, false);
     auto single_file_archive = GENERATE(true, false);
 
-    // Records 7 (`arr: [{"a": 999}, {"b": 1001}]`) and 14 (`o: [0, 5]`) have arrays with no element
-    // compatible with a string, so the filter is undefined on them and `NOT` doesn't match. With
-    // structurized arrays their schemas resolve `*` to no string-compatible node and are still
-    // folded to a match under inversion.
+    // Records 7, 8, 13 and 14 have no value compatible with a string, whether their arrays are
+    // structurized or not, so the filter is undefined on them and `NOT` doesn't match.
     queries_and_results.emplace_back(
             R"aa(NOT *: "zzz")aa",
-            structurize_arrays
-                    ? std::vector<int64_t>{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14}
-                    : std::vector<int64_t>{0, 1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 12, 13}
+            std::vector<int64_t>{0, 1, 2, 3, 4, 5, 6, 9, 10, 11, 12}
     );
 
     TestOutputCleaner const test_cleanup{{std::string{cTestSearchArchiveDirectory}}};
@@ -1041,13 +1041,12 @@ TEST_CASE("clp-s-search-unstructured-array", "[clp-s][search]") {
 }
 
 // Pins the semantics of existence queries on the pure wildcard key `*`:
-// - An unrestricted `*` may match zero kv-pairs, so `*: *` matches every record and `NOT *: *`
-//   matches none.
-// - A `*` restricted to some types behaves like any other key: `*: null` matches records with a
-//   null kv-pair and `NOT *: null` matches records with a non-null kv-pair.
-// Every record here has a non-null `idx`, so `NOT *: null` matches all of them. That `*: *` also
-// matches a record without any kv-pairs (e.g. `{}`) can't be tested with this harness, which
-// identifies records by `idx`.
+// - `*` matches zero or more keys and with zero keys denotes the record itself, so `*: *` matches
+//   every record and `NOT *: *` matches none.
+// - `*: null` matches records with a null kv-pair and `NOT *: null` matches records with a non-null
+//   kv-pair.
+// Every record here has a non-null `idx`, so `NOT *: null` matches all of them. A record without
+// any kv-pair is covered by "clp-s-search-pure-wildcard-empty-record".
 TEST_CASE("clp-s-search-multiple-archives-in-one-process", "[clp-s][search]") {
     // The queries avoid the timestamp key, since the `search` helper requires the timestamp index
     // to accept every archive.
@@ -1161,6 +1160,90 @@ TEST_CASE("clp-s-search-pure-wildcard-existence", "[clp-s][search]") {
     REQUIRE_NOTHROW(
             std::ignore = compress_archive(
                     get_test_input_local_path(cTestSearchPureWildcardFile),
+                    std::string{cTestSearchArchiveDirectory},
+                    std::string{cTestIdxKey},
+                    false,
+                    single_file_archive,
+                    structurize_arrays
+            )
+    );
+
+    for (auto const& [query, expected_results] : queries_and_results) {
+        CAPTURE(query);
+        REQUIRE_NOTHROW(search(query, false, expected_results));
+    }
+}
+
+// `*` matches zero or more keys, and with zero keys it denotes the record itself, so `*: *` matches
+// a record without any kv-pair and `NOT *: *` matches nothing. The record only counts for
+// existence: it is no occurrence for `NOT *: null`. The records are compared as JSON, since the
+// empty record has no `idx`.
+TEST_CASE("clp-s-search-pure-wildcard-empty-record", "[clp-s][search]") {
+    constexpr std::string_view cInputFile{"test_search_empty_record.jsonl"};
+    // Copy-initialized, since brace-initializing a `nlohmann::json` from another wraps it in an
+    // array.
+    auto const record_with_idx = nlohmann::json{{std::string{cTestIdxKey}, 0}};
+    auto const empty_record = nlohmann::json::object();
+    std::vector<std::pair<std::string, std::vector<nlohmann::json>>> const queries_and_records{
+            {R"aa(*: *)aa", {empty_record, record_with_idx}},
+            {R"aa(NOT *: *)aa", {}},
+            {R"aa(NOT *: null)aa", {record_with_idx}},
+            {R"aa(NOT idx: *)aa", {empty_record}},
+            {R"aa(NOT idx: * AND *: *)aa", {empty_record}},
+    };
+    auto const structurize_arrays = GENERATE(true, false);
+    auto const single_file_archive = GENERATE(true, false);
+
+    TestOutputCleaner const test_cleanup{{std::string{cTestSearchArchiveDirectory}}};
+
+    REQUIRE_NOTHROW(
+            std::ignore = compress_archive(
+                    get_test_input_local_path(cInputFile),
+                    std::string{cTestSearchArchiveDirectory},
+                    std::nullopt,
+                    false,
+                    single_file_archive,
+                    structurize_arrays
+            )
+    );
+
+    for (auto const& [query, expected_records] : queries_and_records) {
+        CAPTURE(query);
+        auto const expr{standardize_query(parse_query(query))};
+        std::vector<clp_s::VectorOutputHandler::QueryResult> results;
+        for (auto const& entry : std::filesystem::directory_iterator(cTestSearchArchiveDirectory)) {
+            search_archive(expr, false, open_archive_reader(entry.path()), results);
+        }
+        std::vector<nlohmann::json> records;
+        for (auto const& result : results) {
+            records.push_back(nlohmann::json::parse(result.message));
+        }
+        std::ranges::sort(records);
+        REQUIRE(expected_records == records);
+    }
+}
+
+// For `null` and existence filters every value at the key is an occurrence, including an object or
+// an array, empty or not. Such a value isn't null, so `NOT k: null` matches it however the array is
+// stored.
+TEST_CASE("clp-s-search-null-against-containers", "[clp-s][search]") {
+    constexpr std::string_view cInputFile{"test_search_null_containers.jsonl"};
+    std::vector<std::pair<std::string, std::vector<int64_t>>> const queries_and_results{
+            {R"aa(k: null)aa", {0}},
+            {R"aa(NOT k: null)aa", {1, 2, 3, 4, 5}},
+            {R"aa(k: *)aa", {0, 1, 2, 3, 4, 5}},
+            {R"aa(NOT k: *)aa", {6}},
+            {R"aa(k.*: *)aa", {0, 1, 2, 3, 4, 5}},
+            {R"aa(NOT k.*: null)aa", {1, 2, 3, 4, 5}},
+    };
+    auto const structurize_arrays = GENERATE(true, false);
+    auto const single_file_archive = GENERATE(true, false);
+
+    TestOutputCleaner const test_cleanup{{std::string{cTestSearchArchiveDirectory}}};
+
+    REQUIRE_NOTHROW(
+            std::ignore = compress_archive(
+                    get_test_input_local_path(cInputFile),
                     std::string{cTestSearchArchiveDirectory},
                     std::string{cTestIdxKey},
                     false,
@@ -1318,13 +1401,19 @@ TEST_CASE("clp-s-search-clpp", "[clp-s][search][clpp]") {
             {R"aa(NOT msg: *)aa", {0, 7, 8, 9, 10, 11, 12, 13, 14}},
             {R"aa(shape(msg): *)aa", {1, 2, 3, 4, 5, 6}},
             {R"aa(NOT shape(msg): "xxx")aa", {1, 2, 3, 4, 5, 6}},
+            // A column that is structurized nowhere has no shape, so a `shape()` filter on it is
+            // undefined for every record.
+            {R"aa(shape(idx): *)aa", {}},
+            {R"aa(NOT shape(idx): *)aa", {}},
+            {R"aa(shape(absent_key): *)aa", {}},
+            {R"aa(idx: 0 OR NOT shape(idx): *)aa", {0}},
             // A wildcard-free query the parsing spec wouldn't structurize can't match a
             // StructurizedText, so it is resolved without decomposition.
             {R"aa(msg: "xxx")aa", {}},
             {R"aa(NOT msg: "xxx")aa", {1, 2, 3, 4, 5, 6}},
-            // Records 7 and 14 have unstructured arrays with no element compatible with a string,
-            // so the filter is undefined on them and `NOT` doesn't match.
-            {R"aa(NOT *: "zzz")aa", {0, 1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 12, 13}},
+            // Records 7, 8, 13 and 14 have no value compatible with a string, so the filter is
+            // undefined on them and `NOT` doesn't match.
+            {R"aa(NOT *: "zzz")aa", {0, 1, 2, 3, 4, 5, 6, 9, 10, 11, 12}},
             {R"aa(idx: 0 OR NOT msg: "xxx")aa", {0, 1, 2, 3, 4, 5, 6}}
     };
     std::vector<std::pair<std::string, std::vector<int64_t>>> const decomposed_queries_and_results{
@@ -1393,11 +1482,12 @@ TEST_CASE("clp-s-search-clpp-mixed-type-columns", "[clp-s][search][clpp]") {
             {R"aa(NOT (msg: "Msg 0*" OR msg: "Msg 1*"))aa", {6, 7}},
             {R"aa(NOT msg: "two words")aa", {0, 6}},
             {R"aa(NOT *.msg: "Msg 0*")aa", {3, 6, 7}},
-            // idx 5's only `msg`-shaped occurrence is an unstructured array with no string
-            // element, so a string-pattern filter is undefined on it and `NOT *: ...` drops it.
-            {R"aa(NOT *: "Msg 0*")aa", {1, 2, 3, 4, 6, 7}},
-            {R"aa(NOT *: plain)aa", {0, 1, 2, 3, 4, 7}},
-            {R"aa(NOT *: "two words")aa", {0, 1, 2, 3, 4, 6}},
+            // idx 1, 4 and 5 have no value compatible with a string (idx 5's array has no string
+            // element), so a string-pattern filter is undefined on them and `NOT *: ...` drops
+            // them.
+            {R"aa(NOT *: "Msg 0*")aa", {2, 3, 6, 7}},
+            {R"aa(NOT *: plain)aa", {0, 2, 3, 7}},
+            {R"aa(NOT *: "two words")aa", {0, 2, 3, 6}},
     };
     auto const single_file_archive = GENERATE(true, false);
     TestOutputCleaner const test_cleanup{{std::string{cTestSearchArchiveDirectory}}};
@@ -1425,7 +1515,7 @@ TEST_CASE("clp-s-search-clpp-structurized-array-mixed-types", "[clp-s][search][c
             {R"aa(arr.k: *)aa", {0, 1, 2, 3, 4, 5}},
             {R"aa(NOT arr.k: *)aa", {6}},
             {R"aa(shape(arr.k): *)aa", {0, 1, 5}},
-            {R"aa(NOT shape(arr.k): *)aa", {2, 3, 4, 6}},
+            {R"aa(NOT shape(arr.k): *)aa", {}},
             {R"aa(NOT arr.k: plain)aa", {3, 4, 5}},
             {R"aa(NOT arr.k: x)aa", {0, 1, 2, 5}},
             {R"aa(NOT arr.k: 5)aa", {0, 1, 2}},
@@ -1462,7 +1552,7 @@ TEST_CASE("clp-s-search-clpp-structurization-decision", "[clp-s][search][clpp]")
     constexpr std::string_view cInputFile{"test_search_clpp_delimiters.jsonl"};
     std::vector<std::pair<std::string, std::vector<int64_t>>> const queries_and_results{
             {R"aa(shape(kv): *)aa", {0, 1}},
-            {R"aa(NOT shape(kv): *)aa", {2}},
+            {R"aa(NOT shape(kv): *)aa", {}},
             {R"aa(kv: plain)aa", {2}},
             {R"aa(NOT kv: plain)aa", {0, 1}},
             {R"aa(shape(word): *)aa", {2}},
@@ -1536,7 +1626,7 @@ TEST_CASE("clp-s-search-clpp-spec-without-space-delimiter", "[clp-s][search][clp
             {R"aa(NOT kv: "key:value")aa", {1, 2}},
             {R"aa(arr: "key:value")aa", {0}},
             {R"aa(shape(kv): *)aa", {1}},
-            {R"aa(NOT shape(kv): *)aa", {0, 2}},
+            {R"aa(NOT shape(kv): *)aa", {}},
             {R"aa(*: "with space")aa", {2}},
             {R"aa(NOT *: "with space")aa", {0, 1}},
     };
@@ -1947,7 +2037,6 @@ TEST_CASE("clp-s-search-reads-only-required-dictionaries", "[clp-s][search]") {
 
             clp_s::search::Output output_pass(
                     match_pass,
-                    archive_expr,
                     archive_reader,
                     std::make_unique<clp_s::VectorOutputHandler>(results),
                     false

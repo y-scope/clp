@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <optional>
 #include <ranges>
 #include <stdexcept>
@@ -23,6 +24,7 @@
 #include <clpp/Defs.hpp>
 #include <clpp/Interpretation.hpp>
 #include <clpp/ParsingSpec.hpp>
+#include <clpp/ParsingSpecCache.hpp>
 
 namespace clp_s::search {
 namespace {
@@ -40,9 +42,14 @@ auto erase_unconstrained_leaves(std::vector<clpp::LeafQuery>& leaf_queries) -> v
 }
 }  // namespace
 
-ClppMatcher::ClppMatcher(ArchiveReader* archive_reader, bool case_sensitive)
+ClppMatcher::ClppMatcher(
+        ArchiveReader* archive_reader,
+        bool case_sensitive,
+        std::shared_ptr<clpp::ParsingSpecCache> parsing_spec_cache
+)
         : m_archive_reader{archive_reader},
-          m_case_sensitive{case_sensitive} {
+          m_case_sensitive{case_sensitive},
+          m_parsing_spec_cache{std::move(parsing_spec_cache)} {
     if (ClpFlavour::Clpp != m_archive_reader->flavour()) {
         return;
     }
@@ -178,11 +185,16 @@ auto ClppMatcher::should_structurize(std::string_view value)
 }
 
 auto ClppMatcher::ensure_parsing_spec() -> ystdlib::error_handling::Result<void> {
-    if (m_parsing_spec.has_value()) {
+    if (nullptr != m_parsing_spec) {
         return ystdlib::error_handling::success();
     }
     auto const spec_text{YSTDLIB_ERROR_HANDLING_TRYX(m_archive_reader->read_parsing_spec())};
-    m_parsing_spec.emplace(
+    if (nullptr != m_parsing_spec_cache) {
+        m_parsing_spec
+                = YSTDLIB_ERROR_HANDLING_TRYX(m_parsing_spec_cache->get_or_create(spec_text));
+        return ystdlib::error_handling::success();
+    }
+    m_parsing_spec = std::make_shared<clpp::ParsingSpec const>(
             YSTDLIB_ERROR_HANDLING_TRYX(clpp::ParsingSpec::create_from_text(std::string{spec_text}))
     );
     return ystdlib::error_handling::success();

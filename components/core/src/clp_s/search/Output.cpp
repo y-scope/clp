@@ -14,7 +14,6 @@
 #include "ast/FilterExpr.hpp"
 #include "ast/FilterOperation.hpp"
 #include "ast/OrExpr.hpp"
-#include "EvaluateTimestampIndex.hpp"
 
 using clp_s::search::ast::AndExpr;
 using clp_s::search::ast::ColumnDescriptor;
@@ -44,6 +43,8 @@ bool Output::filter() {
     auto const& schema_ids = m_archive_reader->get_schema_ids();
     m_result_metrics.num_archive_schemas = schema_ids.size();
     m_result_metrics.num_clpp_interpretations = m_match->get_num_clpp_interpretations();
+    m_result_metrics.num_clpp_decompositions = m_match->get_num_clpp_decompositions();
+    m_result_metrics.num_schema_filters = m_match->get_num_schema_filters();
     for (auto schema_id : schema_ids) {
         m_result_metrics.num_archive_records
                 += m_archive_reader->get_num_messages_for_schema(schema_id);
@@ -62,16 +63,6 @@ bool Output::filter() {
         return true;
     }
 
-    // Skip decompressing the rest of the archive if it won't match based on the timestamp range
-    // index. This check happens a second time here because some ambiguous columns may now match the
-    // timestamp column after column resolution.
-    EvaluateTimestampIndex timestamp_index(m_archive_reader->get_timestamp_dictionary());
-    if (EvaluatedValue::False == timestamp_index.run(m_expr)) {
-        m_termination_stage = cTerminationStageTimeRangeMatchingAfterColumnResolution;
-        return true;
-    }
-
-    m_query_runner.global_init();
     m_archive_reader->open_packed_streams();
 
     std::string message;
