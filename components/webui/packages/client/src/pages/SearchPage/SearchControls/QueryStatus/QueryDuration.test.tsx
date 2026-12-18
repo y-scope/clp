@@ -14,30 +14,34 @@ import QueryDuration from "./QueryDuration";
 
 
 describe("QueryDuration", () => {
-    it("shows recorded seconds, including zero, and hides missing durations", () => {
+    const renderDuration = (durationSeconds?: number | null) => {
         const client = new QueryClient();
-        const duration = 1.234;
-        const setDuration = (jobId: string, seconds: number | null) => client.setQueryData(
-            [
+        const jobId = "1";
+        if ("undefined" !== typeof durationSeconds) {
+            client.setQueryData([
                 "query-duration",
                 jobId,
-            ],
-            seconds
-        );
+            ], durationSeconds);
+        }
 
-        setDuration("1", duration);
-        setDuration("2", 0);
-        setDuration("3", null);
-
-        const render = (jobId: string) => renderToStaticMarkup(
+        return renderToStaticMarkup(
             <QueryClientProvider client={client}>
                 <QueryDuration jobId={jobId}/>
             </QueryClientProvider>
         );
+    };
 
-        expect(render("1")).toContain(" in 1.234 seconds<");
-        expect(render("2")).toContain(" in 0.000 seconds<");
-        expect(render("3")).toBe("");
-        expect(render("4")).toBe("");
+    it("rounds the duration to three decimal places", () => {
+        const durationSeconds = 1.23456;
+        expect(renderDuration(durationSeconds)).toBe(" in 1.235 seconds");
+    });
+
+    it("shows a recorded duration of zero", () => {
+        expect(renderDuration(0)).toBe(" in 0.000 seconds");
+    });
+
+    it("shows nothing while loading or when no duration was recorded", () => {
+        expect(renderDuration()).toBe("");
+        expect(renderDuration(null)).toBe("");
     });
 });

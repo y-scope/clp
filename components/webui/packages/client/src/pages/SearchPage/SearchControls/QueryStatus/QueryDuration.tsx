@@ -1,5 +1,7 @@
+import {useEffect} from "react";
+
 import {useQuery} from "@tanstack/react-query";
-import {Typography} from "antd";
+import {message} from "antd";
 
 import {apiClient} from "../../../../api/search";
 import {createApiError} from "../../../../api/utils";
@@ -17,7 +19,8 @@ interface QueryDurationProps {
  * @return
  */
 const QueryDuration = ({jobId}: QueryDurationProps) => {
-    const {data: duration, isSuccess} = useQuery({
+    const [messageApi, contextHolder] = message.useMessage();
+    const {data: durationSeconds, error: durationError} = useQuery({
         queryKey: [
             "query-duration",
             jobId,
@@ -38,14 +41,21 @@ const QueryDuration = ({jobId}: QueryDurationProps) => {
         staleTime: Infinity,
     });
 
-    if (false === isSuccess || null === duration) {
-        return null;
-    }
+    useEffect(() => {
+        if (durationError) {
+            console.error(durationError);
+            messageApi.error(durationError.message);
+        }
+    }, [
+        durationError,
+        messageApi,
+    ]);
 
     return (
-        <Typography.Text type={"secondary"}>
-            {` in ${duration.toFixed(3)} seconds`}
-        </Typography.Text>
+        <>
+            {contextHolder}
+            {"number" === typeof durationSeconds && ` in ${durationSeconds.toFixed(3)} seconds`}
+        </>
     );
 };
 
