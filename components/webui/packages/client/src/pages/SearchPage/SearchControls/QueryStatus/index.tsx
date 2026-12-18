@@ -15,7 +15,7 @@ import Results from "./Results";
 const {Text} = Typography;
 
 /**
- * Displays the search status, result count, and available query duration.
+ * Displays the search status, job ID, result count, and available query duration.
  *
  * @return
  */
@@ -88,10 +88,11 @@ const QueryStatus = () => {
                     </Text>
                     <Results/>
                     {" "}
-                    <Text type={"secondary"}>results</Text>
-                    {CLP_QUERY_ENGINES.PRESTO !== SETTINGS_QUERY_ENGINE && null !== searchJobId && (
-                        <QueryDuration jobId={searchJobId}/>
-                    )}
+                    <Text type={"secondary"}>
+                        results
+                        {SETTINGS_QUERY_ENGINE !== CLP_QUERY_ENGINES.PRESTO &&
+                            null !== searchJobId && <QueryDuration jobId={searchJobId}/>}
+                    </Text>
                 </>
             )}
             {searchUiState === SEARCH_UI_STATE.FAILED && (
