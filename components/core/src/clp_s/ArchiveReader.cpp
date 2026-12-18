@@ -3,8 +3,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <exception>
+#include <limits>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string_view>
 #include <system_error>
 #include <utility>
@@ -190,19 +192,6 @@ auto ArchiveReader::read_metadata() -> ystdlib::error_handling::Result<void> {
 
     YSTDLIB_ERROR_HANDLING_TRYV(m_stream_reader.read_metadata(m_table_metadata_decompressor));
 
-    uint64_t num_separate_column_schemas{0};
-    if (auto const error{
-                m_table_metadata_decompressor.try_read_numeric_value(num_separate_column_schemas)
-        };
-        ErrorCodeSuccess != error)
-    {
-        throw OperationFailed(error, __FILENAME__, __LINE__);
-    }
-
-    if (0 != num_separate_column_schemas) {
-        throw OperationFailed(ErrorCodeUnsupported, __FILENAME__, __LINE__);
-    }
-
     uint64_t num_schemas{0};
     if (auto const error{m_table_metadata_decompressor.try_read_numeric_value(num_schemas)};
         ErrorCodeSuccess != error)
@@ -215,11 +204,34 @@ auto ArchiveReader::read_metadata() -> ystdlib::error_handling::Result<void> {
 
     auto [prev_schema_id,
           prev_metadata]{YSTDLIB_ERROR_HANDLING_TRYX(read_single_schema_metadata())};
+
+    // Each separate-column stream must hold exactly one schema table, at offset zero.
+    std::set<size_t> separate_column_streams_with_tables;
+    auto const validate_separate_column_stream_table{
+            [&](
+                    SchemaReader::SchemaMetadata const& metadata
+            ) -> ystdlib::error_handling::Result<void> {
+                if (false == m_stream_reader.is_separate_column_stream(metadata.stream_id())) {
+                    return ystdlib::error_handling::success();
+                }
+                if (0 != metadata.stream_offset()) {
+                    return std::errc::illegal_byte_sequence;
+                }
+                if (false
+                    == separate_column_streams_with_tables.insert(metadata.stream_id()).second) {
+                    return std::errc::illegal_byte_sequence;
+                }
+                return ystdlib::error_handling::success();
+            }
+    };
+    YSTDLIB_ERROR_HANDLING_TRYV(validate_separate_column_stream_table(prev_metadata));
+
     m_schema_ids.push_back(prev_schema_id);
     for (uint64_t i{1}; i < num_schemas; ++i) {
         auto const [schema_id, metadata]{
                 YSTDLIB_ERROR_HANDLING_TRYX(read_single_schema_metadata())
         };
+        YSTDLIB_ERROR_HANDLING_TRYV(validate_separate_column_stream_table(metadata));
         m_schema_ids.push_back(schema_id);
 
         if (metadata.stream_id() != prev_metadata.stream_id()) {
@@ -244,6 +256,13 @@ auto ArchiveReader::read_metadata() -> ystdlib::error_handling::Result<void> {
             - prev_metadata.stream_offset()
     );
     m_id_to_schema_metadata[prev_schema_id] = prev_metadata;
+
+    if (separate_column_streams_with_tables.size()
+        != m_stream_reader.get_num_separate_column_streams())
+    {
+        return std::errc::illegal_byte_sequence;
+    }
+
     m_table_metadata_decompressor.close();
 
     m_archive_reader_adaptor->checkin_reader_for_section(constants::cArchiveTableMetadataFile);
@@ -351,6 +370,33 @@ SchemaReader& ArchiveReader::read_schema_table(
     );
 
     auto const& schema_metadata = m_id_to_schema_metadata[schema_id];
+    if (m_stream_reader.is_separate_column_stream(schema_metadata.stream_id())) {
+        auto const stream_id{schema_metadata.stream_id()};
+        m_stream_reader.read_separate_column_stream(
+                stream_id,
+                m_compressed_stream_buffer,
+                m_compressed_stream_buffer_size
+        );
+
+        auto const& packed_frames{m_stream_reader.get_separate_column_stream_frames(stream_id)};
+
+        if (m_stream_buffer_size < schema_metadata.uncompressed_size()) {
+            m_stream_buffer
+                    = std::make_unique_for_overwrite<char[]>(schema_metadata.uncompressed_size());
+            m_stream_buffer_size = schema_metadata.uncompressed_size();
+        }
+        // The decompressed buffer no longer caches a shared stream, so invalidate the shared-stream
+        // cache.
+        m_cur_stream_id = std::numeric_limits<size_t>::max();
+        m_schema_reader.load_lazy(
+                m_stream_buffer,
+                m_compressed_stream_buffer,
+                packed_frames,
+                m_column_frame_decompressor
+        );
+        return m_schema_reader;
+    }
+
     auto stream_buffer = read_stream(schema_metadata.stream_id(), true);
     m_schema_reader.load(
             stream_buffer,

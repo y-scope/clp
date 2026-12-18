@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <span>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -101,7 +102,7 @@ public:
     virtual ~ColumnScan() = default;
 
     // Methods
-    auto init(SchemaReader*, std::vector<BaseColumnReader*> const&) -> void override {}
+    auto init(SchemaReader*, std::span<ColumnHandle const>) -> void override {}
 
     /**
      * @param cur_message

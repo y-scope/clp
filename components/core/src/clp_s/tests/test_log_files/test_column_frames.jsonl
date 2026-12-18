@@ -1,0 +1,20 @@
+{"message": "message value 0", "value": 1000}
+{"only": 0}
+{"other": 0}
+{"idx": 0, "a": 1, "b": 2}
+{"message": "message value 1", "value": 1001}
+{"only": 1}
+{"other": 7}
+{"message": "message value 2", "value": 1002}
+{"only": 2}
+{"other": 14}
+{"message": "message value 3", "value": 1003}
+{"only": 3}
+{"other": 21}
+{"message": "message value 4", "value": 1004}
+{"only": 4}
+{"message": "message value 5", "value": 1005}
+{"only": 5}
+{"message": "message value 6", "value": 1006}
+{"only": 6}
+{"message": "message value 7", "value": 1007}

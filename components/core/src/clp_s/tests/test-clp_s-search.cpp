@@ -6,6 +6,7 @@
 #include <memory>
 #include <optional>
 #include <set>
+#include <span>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -25,6 +26,7 @@
 #include <clp_s/ArchiveWriter.hpp>
 #include <clp_s/Defs.hpp>
 #include <clp_s/ErrorCode.hpp>
+#include <clp_s/SchemaReader.hpp>
 #include <clp_s/SchemaTree.hpp>
 #include <clp_s/search/ast/FilterOperation.hpp>
 #include <clp_s/search/ast/Literal.hpp>
@@ -139,13 +141,11 @@ public:
     // Methods
     using clp_s::FilterClass::init;
 
-    auto init(
-            clp_s::SchemaReader* /*reader*/,
-            std::vector<clp_s::BaseColumnReader*> const& column_readers
-    ) -> void override {
+    auto init(clp_s::SchemaReader* /*reader*/, std::span<clp_s::ColumnHandle const> column_handles)
+            -> void override {
         m_column_ids.clear();
-        for (auto const* column_reader : column_readers) {
-            m_column_ids.push_back(column_reader->get_id());
+        for (auto const& column_handle : column_handles) {
+            m_column_ids.push_back(column_handle.node_id);
         }
     }
 
@@ -912,6 +912,10 @@ TEST_CASE("clp-s-search", "[clp-s][search]") {
     };
     auto structurize_arrays = GENERATE(true, false);
     auto single_file_archive = GENERATE(true, false);
+    auto const separate_column_min_size{
+            GENERATE(std::optional<size_t>{}, std::optional<size_t>{1})
+    };
+    CAPTURE(separate_column_min_size);
 
     // Records 7 (`arr: [{"a": 999}, {"b": 1001}]`) and 14 (`o: [0, 5]`) have arrays with no element
     // compatible with a string, so the filter is undefined on them and `NOT` doesn't match. With
@@ -933,7 +937,10 @@ TEST_CASE("clp-s-search", "[clp-s][search]") {
                     std::string{cTestIdxKey},
                     false,
                     single_file_archive,
-                    structurize_arrays
+                    structurize_arrays,
+                    std::nullopt,
+                    std::nullopt,
+                    separate_column_min_size
             )
     );
 
