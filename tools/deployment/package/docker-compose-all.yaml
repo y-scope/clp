@@ -7,7 +7,7 @@ x-service-defaults: &service_defaults
     driver: "local"
   stop_grace_period: "60s"
   user: "${CLP_FIRST_PARTY_SERVICE_UID_GID:-1000:1000}"
-  restart: "${CLP_RESTART_POLICY:-on-failure:3}"
+  restart: "${CLP_RESTART_POLICY:-on-failure}"
   extra_hosts:
     - "${CLP_EXTRA_HOST_DATABASE_NAME:-noop-db}=${CLP_EXTRA_HOST_DATABASE_ADDR:-127.0.0.2}"
     - "${CLP_EXTRA_HOST_RESULTS_CACHE_NAME:-noop-rc}=\
