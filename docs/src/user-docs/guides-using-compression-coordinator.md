@@ -21,15 +21,15 @@ the `compression-coordinator`-based architecture (which uses Spider) provides th
 user-experience, reliability, and performance improvements:
 
 * **Improved all-or-nothing semantics**: Compression jobs coordinated by `compression-coordinator`
-  publish all archive metadata to the `clp_<dataset>_archives` table in a single commit operation.
-  The commit operation is both transactional and idempotent, so:
+  publish all archive metadata to the `clp_archives` and `clp_long_span_archives` tables in a single
+  commit operation. The commit operation is both transactional and idempotent, so:
   * a job-level failure doesn't result in partial updates.
   * internal task retries don't result in duplicate updates.
 
   :::{warning}
   The **all-or-nothing semantics** do not apply to the column metadata table
-  (`clp_<dataset>_column_metadata`), since it's still updated during compression job execution. So
-  if a compression job fails, this table may contain partial updates. This limitation is tracked in
+  (`clp_column_metadata`), since it's still updated during compression job execution. So if a
+  compression job fails, this table may contain partial updates. This limitation is tracked in
   [y-scope/clp#2480][column-metadata-issue].
   :::
 
@@ -62,6 +62,24 @@ user-experience, reliability, and performance improvements:
   * To configure the maximum number of compression jobs that `compression-coordinator` submits to
     Spider concurrently, set `max_concurrent_jobs` in the `compression-coordinator` configuration.
 
+## Datasets
+
+Each compression job targets a dataset, which is `default` if the job doesn't specify one.
+
+* **Creation**: The `default` dataset is created when CLP starts. Any other dataset is created when
+  `compression-coordinator` starts the first compression job that targets it.
+* **Deletion**: Compression jobs that target a dataset marked as deleted fail, since the name of a
+  deleted dataset can't be reused. See [dataset-manager.sh][dataset-manager] for details about
+  deleting datasets.
+* **Archive storage location**: The location where a dataset's archives are stored is fixed when the
+  dataset is created.
+
+  :::{warning}
+  If you change the S3 `key_prefix` in `archive_output.storage`, or switch between filesystem and
+  object storage, compression jobs that target an existing dataset, including `default`, will fail
+  until you restore the original setting.
+  :::
+
 ## Limitations
 
 `compression-coordinator` currently has the following limitations.
@@ -81,5 +99,6 @@ Currently, `compression-coordinator` can be deployed via Kubernetes and not via 
 Support for Docker Compose is planned for a future release.
 
 [column-metadata-issue]: https://github.com/y-scope/clp/issues/2480
+[dataset-manager]: reference-sbin-scripts/admin-tools.md#dataset-managersh
 [spider]: https://github.com/y-scope/spider
 [using-spider-scheduler]: guides-using-spider-scheduler.md

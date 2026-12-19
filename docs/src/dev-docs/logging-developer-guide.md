@@ -62,9 +62,13 @@ console.error("Failed to submit query:", err);
 
 * Native core binaries (`clp`, `clp-s`, `glt`, native `reducer_server`) should continue using
   [`spdlog`][spdlog] and the `spdlog` initialization already defined in each binary's startup code.
-* Package/setup tools (DB initialization scripts, package controllers) should use the
-  [standard Python logger][std-logger].
+* Python package/setup tools (the results cache initialization script, package controllers) should
+  use the [standard Python logger][std-logger].
+* Rust package tools (`archive-manager`, `clp-search`, `dataset-manager`, `db-table-creator`) should
+  initialize `tracing` using [`clp_package_cli::set_up_logging`][clp-package-cli-logging], which
+  logs unstructured text to `stderr`.
 
+[clp-package-cli-logging]: https://github.com/y-scope/clp/blob/DOCS_VAR_CLP_GIT_REF/components/clp-package-cli/src/lib.rs
 [clp-rust-logging]: https://github.com/y-scope/clp/blob/DOCS_VAR_CLP_GIT_REF/components/clp-rust-libs/clp-rust-utils/src/logging.rs
 [spdlog]: https://github.com/gabime/spdlog
 [std-logger]: https://docs.python.org/3/library/logging.html
