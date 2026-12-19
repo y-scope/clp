@@ -15,3 +15,8 @@
   padding-inline: 15%;
   padding-block: 16px;
 }
+
+.mainLayout .supportButton {
+  position: sticky;
+  top: calc(100dvh - var(--ant-layout-trigger-height) - var(--ant-control-height-lg));
+}
