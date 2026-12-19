@@ -190,6 +190,53 @@
         }
       }
     },
+    "/metadata/query_duration": {
+      "get": {
+        "description": "Gets the recorded duration of a query job in seconds.",
+        "operationId": "query_duration",
+        "parameters": [
+          {
+            "name": "query_job_id",
+            "in": "query",
+            "description": "The ID of the query job.",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The duration in seconds, or `null` if the job doesn't exist or has no recorded duration.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": [
+                    "number",
+                    "null"
+                  ],
+                  "format": "float"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Missing or malformed `query_job_id` or unknown query parameter",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": ""
+          }
+        }
+      }
+    },
     "/metadata/space_savings": {
       "get": {
         "description": "Gets aggregated space-savings statistics (total uncompressed and compressed sizes) across all live datasets.",
