@@ -339,6 +339,13 @@ data:
     http-server.http.port=8889
     query.max-memory={{ .coordinator.query_max_memory_gb }}GB
     query.max-memory-per-node={{ .coordinator.query_max_memory_per_node_gb }}GB
+    {{- with .coordinator.query_max_total_memory_per_node_gb }}
+    query.max-total-memory-per-node={{ . | int }}GB
+    {{- end }}
+    {{- with .coordinator.max_concurrent_queries }}
+    query.max-concurrent-queries={{ . | int }}
+    {{- end }}
+    query.max-history={{ .coordinator.max_history | default 50000 | int }}
     discovery-server.enabled=true
     discovery.uri=http://{{ include "clp.fullname" $ }}-presto-coordinator:8889
     optimizer.optimize-hash-generation=false
@@ -347,10 +354,15 @@ data:
     inline-sql-functions=false
     nested-data-serialization-enabled=false
     native-execution-enabled=true
+    use-connector-provided-serialization-codecs=true
 
   presto-coordinator-config-jvm.config: |
     -server
-    -Xmx4G
+    {{- $maxHeapSize := .coordinator.max_heap_size | default "4G" | toString }}
+    {{- if not (regexMatch "^[0-9]+[kKmMgG]?$" $maxHeapSize) }}
+    {{- fail (printf "presto.coordinator.max_heap_size must be a JVM size such as \"1536M\" (got %q)" $maxHeapSize) }}
+    {{- end }}
+    -Xmx{{ $maxHeapSize }}
     -XX:+UseG1GC
     -XX:G1HeapRegionSize=32M
     -XX:+UseGCOverheadLimit
@@ -368,6 +380,15 @@ data:
 
   presto-coordinator-config-split-filter.json: |
     {{ .split_filter | toJson }}
+
+  presto-coordinator-config-session-property-config.properties: |
+    session-property-config.configuration-manager=file
+    session-property-manager.config-file=/opt/presto-server/etc/session-property-config.json
+
+  presto-coordinator-config-session-property-config.json: |
+    [{"sessionProperties": {
+      "preferred_output_batch_rows": "{{ .worker.preferred_output_batch_rows | default 8192 | int }}"
+    }}]
 
   presto-worker-catalog-clp.properties: |
     connector.name=clp
@@ -392,8 +413,12 @@ data:
     query-memory-gb={{ .worker.query_memory_gb }}
     shutdown-onset-sec=1
     system-memory-gb={{ .worker.system_memory_gb }}
+    {{- with .worker.max_drivers_per_task }}
+    task.max-drivers-per-task={{ . | int }}
+    {{- end }}
     register-test-functions=false
     runtime-metrics-collection-enabled=false
+    plugin.dir=/opt/presto-server/plugin/clp
 
   presto-worker-config-node.properties: |
     node.environment=production
