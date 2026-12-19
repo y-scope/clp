@@ -117,6 +117,12 @@ resources:
   prestoWorkerSetupConfigs: {}
   resultsCacheIndicesCreator: {}
 
+storage:
+  resultsCache:
+    type: "persistentVolumeClaim"
+    size: "10Gi"
+    storageClassName: null
+
 clpConfig:
   # List of third-party services bundled (deployed) as part of the chart.
   # Remove a service from this list to use an external instance instead, and configure its host/port
