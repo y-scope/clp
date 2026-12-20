@@ -1,12 +1,15 @@
 //! Routes that extract stream files for the `WebUI`'s log viewer.
 
-use axum::Json;
 use axum::extract::State;
+use clp_rust_utils::http::Json;
+use clp_rust_utils::http::JsonBodyErrors;
+use clp_rust_utils::http::Problem;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 use crate::routes::AppState;
-use crate::routes::HandlerError;
+use crate::routes::NoQueryParams;
+use crate::routes::Query;
 use crate::routes::webui::log_unexpected_error;
 use crate::webui_client::StreamFileExtraction;
 use crate::webui_client::StreamFileMetadata;
@@ -35,34 +38,32 @@ pub(super) fn router() -> OpenApiRouter<AppState> {
     responses(
         (status = OK, body = StreamFileMetadata),
         (
-            status = BAD_REQUEST,
-            description = "The request body isn't valid JSON, the package's storage engine isn't \
-                clp-s, or `log_event_idx` exceeds `i64::MAX`"
+            status = BAD_REQUEST, body = Problem, content_type = Problem::CONTENT_TYPE,
+            description = "The request contains an unknown query parameter, the body is not valid \
+                JSON or could not be read, the storage engine isn't clp-s, or `log_event_idx` \
+                exceeds `i64::MAX`."
         ),
         (
-            status = NOT_FOUND,
+            status = NOT_FOUND, body = Problem, content_type = Problem::CONTENT_TYPE,
             description = "The extraction job succeeded, but none of the archive's stream files \
                 contains the log event"
         ),
+        JsonBodyErrors,
         (
-            status = UNSUPPORTED_MEDIA_TYPE,
-            description = "The request's `Content-Type` isn't `application/json`"
-        ),
-        (
-            status = UNPROCESSABLE_ENTITY,
+            status = UNPROCESSABLE_ENTITY, body = Problem, content_type = Problem::CONTENT_TYPE,
             description = "The request body doesn't match the schema, including when a field has \
                 the wrong JSON type, `archive_id` isn't a UUID, `log_event_idx` is negative, \
                 `dataset` isn't a valid dataset name, or the body has an unknown field (e.g., \
                 `extract_job_type`)"
         ),
         (
-            status = INTERNAL_SERVER_ERROR,
+            status = INTERNAL_SERVER_ERROR, body = Problem, content_type = Problem::CONTENT_TYPE,
             description = "The extraction job failed, was killed, was cancelled, or disappeared \
                 from the query jobs table before it finished; or a database, results-cache, or S3 \
                 request failed"
         ),
         (
-            status = GATEWAY_TIMEOUT,
+            status = GATEWAY_TIMEOUT, body = Problem, content_type = Problem::CONTENT_TYPE,
             description = "The extraction job didn't finish within \
                 `api_server.stream_file_extraction_timeout_secs`"
         )
@@ -70,8 +71,9 @@ pub(super) fn router() -> OpenApiRouter<AppState> {
 )]
 async fn extract_stream_file(
     State(client): State<WebuiClient>,
+    _: Query<NoQueryParams>,
     Json(extraction): Json<StreamFileExtraction>,
-) -> Result<Json<StreamFileMetadata>, HandlerError> {
+) -> Result<Json<StreamFileMetadata>, Problem> {
     let metadata = client
         .extract_stream_file(extraction)
         .await

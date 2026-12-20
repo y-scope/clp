@@ -40,9 +40,9 @@ const useQueryResults = <T>(
     options: UseQueryResultsOptions<T>
 ): T[] | null => useQueryResultStream(apiClient, jobId, {
     ...options,
-    fetchResponse: async (client, id, signal) => {
+    fetchResponse: (client, id, signal) => {
         // eslint-disable-next-line new-cap
-        const {response} = await client.GET("/query_results/{query_job_id}", {
+        return client.GET("/query_results/{query_job_id}", {
             headers: {Accept: "text/event-stream"},
             params: {
                 path: {query_job_id: Number(id)},
@@ -54,8 +54,6 @@ const useQueryResults = <T>(
             parseAs: "stream",
             signal: signal,
         });
-
-        return response;
     },
 });
 

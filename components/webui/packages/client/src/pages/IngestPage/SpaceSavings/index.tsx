@@ -1,8 +1,8 @@
 import {useQuery} from "@tanstack/react-query";
+import {createApiError} from "@webui/api-client";
 import {theme} from "antd";
 
 import {apiClient} from "../../../api/search";
-import {createApiError} from "../../../api/utils";
 import {DashboardCard} from "../../../components/DashboardCard";
 import Stat from "../../../components/Stat";
 import QueryErrorAlert from "../QueryErrorAlert";
