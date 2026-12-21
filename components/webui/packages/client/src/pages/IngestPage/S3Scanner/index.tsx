@@ -70,16 +70,17 @@ const S3Scanner = () => {
                     </Form.Item>
                 ))}
                 <Form.Item
-                    label={"Buffer Timeout (seconds)"}
+                    label={"Buffer Timeout"}
                     name={"bufferTimeoutSec"}
                     tooltip={"Maximum time an object stays buffered before a compression job " +
-                        "is created. Defaults to 300 seconds."}
+                        "is created. If left empty, 300 seconds will be used."}
                 >
                     <InputNumber
                         min={1}
                         placeholder={"300"}
                         precision={0}
-                        style={{width: "100%"}}/>
+                        style={{width: "100%"}}
+                        suffix={"seconds"}/>
                 </Form.Item>
                 <ClpSFormItems/>
                 <Form.Item>
