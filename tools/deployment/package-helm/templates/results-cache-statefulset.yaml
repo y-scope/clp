@@ -94,44 +94,18 @@ spec:
         - name: "config"
           configMap:
             name: {{ include "clp.fullname" . }}-config
-        {{- if eq .Values.storage.resultsCache.type "ephemeral" }}
         - name: {{ include "clp.volumeName" (dict
             "component_category" "results-cache"
             "name" "data"
           ) | quote }}
           ephemeral:
             volumeClaimTemplate:
-              metadata:
-                labels:
-                  {{- include "clp.labels" . | nindent 18 }}
-                  app.kubernetes.io/component: "results-cache"
               spec:
                 accessModes: ["ReadWriteOnce"]
-                {{- with .Values.storage.resultsCache.storageClassName }}
-                storageClassName: {{ . | quote }}
+                {{- if kindIs "string" .Values.storage.resultsCache.storageClassName }}
+                storageClassName: {{ .Values.storage.resultsCache.storageClassName | quote }}
                 {{- end }}
                 resources:
                   requests:
-                    storage: {{ .Values.storage.resultsCache.size | default "10Gi" | quote }}
-        {{- else if ne .Values.storage.resultsCache.type "persistentVolumeClaim" }}
-        {{- fail (printf
-          "storage.resultsCache.type must be \"persistentVolumeClaim\" or \"ephemeral\", not %q"
-          .Values.storage.resultsCache.type) }}
-        {{- end }}
-  {{- if eq .Values.storage.resultsCache.type "persistentVolumeClaim" }}
-  volumeClaimTemplates:
-    - metadata:
-        name: {{ include "clp.volumeName" (dict
-            "component_category" "results-cache"
-            "name" "data"
-          ) | quote }}
-      spec:
-        accessModes: ["ReadWriteOnce"]
-        {{- with .Values.storage.resultsCache.storageClassName }}
-        storageClassName: {{ . | quote }}
-        {{- end }}
-        resources:
-          requests:
-            storage: {{ .Values.storage.resultsCache.size | default "10Gi" | quote }}
-  {{- end }}
+                    storage: {{ .Values.storage.resultsCache.size | quote }}
 {{- end }}

@@ -119,9 +119,8 @@ resources:
 
 storage:
   resultsCache:
-    type: "persistentVolumeClaim"
     size: "10Gi"
-    storageClassName: null
+    storageClassName: null  # `null` uses the cluster's default StorageClass
 
 clpConfig:
   # List of third-party services bundled (deployed) as part of the chart.
