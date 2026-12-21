@@ -35,41 +35,31 @@ const QueryInput = () => {
         updateQueryString(ev.target.value);
     }, []);
 
-    useEffect(() => {
-        if (searchUiState === SEARCH_UI_STATE.QUERY_ID_PENDING) {
-            start();
-        } else if (
-            searchUiState === SEARCH_UI_STATE.DONE ||
-            searchUiState === SEARCH_UI_STATE.FAILED
-        ) {
-            stop();
-        }
-    }, [searchUiState,
-        start,
-        stop]);
+    const isQueryInProgress = searchUiState === SEARCH_UI_STATE.QUERY_ID_PENDING ||
+        searchUiState === SEARCH_UI_STATE.QUERYING;
 
     useEffect(() => {
-        if (
-            searchUiState === SEARCH_UI_STATE.DEFAULT ||
-            searchUiState === SEARCH_UI_STATE.DONE ||
-            searchUiState === SEARCH_UI_STATE.FAILED
-        ) {
+        if (isQueryInProgress) {
+            start();
+        } else {
+            stop();
             inputRef.current?.focus();
         }
-    }, [searchUiState]);
+    }, [
+        isQueryInProgress,
+        start,
+        stop,
+    ]);
 
     return (
         <QueryBox
+            disabled={isQueryInProgress}
             isCaseSensitive={queryIsCaseSensitive}
             placeholder={"Enter your query"}
             progress={pseudoProgress}
             ref={inputRef}
             size={"middle"}
             value={queryString}
-            disabled={
-                searchUiState === SEARCH_UI_STATE.QUERY_ID_PENDING ||
-                searchUiState === SEARCH_UI_STATE.QUERYING
-            }
             onCaseSensitiveChange={handleCaseSensitiveChange}
             onChange={handleChange}/>
     );

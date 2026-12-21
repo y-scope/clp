@@ -1,4 +1,4 @@
-//! Retrieval of the results of completed query jobs.
+//! Retrieval of buffered query results.
 
 use std::num::NonZeroU32;
 use std::pin::Pin;
@@ -12,6 +12,8 @@ use clp_rust_utils::search_results::search_document_filter;
 use clp_rust_utils::search_results::search_document_sort;
 use futures::Stream;
 use futures::StreamExt;
+use mongodb::Collection;
+use mongodb::bson::Document;
 use pin_project_lite::pin_project;
 use serde::Deserialize;
 
@@ -19,7 +21,9 @@ use crate::client::Client;
 use crate::error::ClientError;
 
 impl Client {
-    /// Asynchronously fetches the results of a completed query job.
+    /// Fetches buffered query results. For results-cache queries with a limit and a timeline, final
+    /// hits can be read before the timeline finishes. Published hits remain available if the job
+    /// fails or is cancelled.
     ///
     /// # Returns
     ///
@@ -39,6 +43,7 @@ impl Client {
     /// ## Forwarded from calls
     ///
     /// * [`Client::wait_for_query_success`]'s errors.
+    /// * [`Client::wait_for_published_hits`]'s errors.
     /// * [`Client::get_job_config`]'s errors.
     /// * [`Client::fetch_results_from_mongo`]'s errors.
     /// * [`Client::fetch_results_from_s3`]'s errors.
@@ -55,13 +60,36 @@ impl Client {
         >,
         ClientError,
     > {
+        use mongodb::options::CollectionOptions;
+        use mongodb::options::ReadConcern;
+        use mongodb::options::ReadPreference;
+        use mongodb::options::SelectionCriteria;
+
         let output = self.get_job_config(query_job_id).await?.output;
         match output {
             QueryOutput::ResultsCache(ResultsCacheOutput {
                 max_num_results, ..
             }) => {
-                self.wait_for_query_success(query_job_id).await?;
-                self.fetch_results_from_mongo(query_job_id, max_num_results, raw_docs, sorted)
+                let database = self
+                    .mongodb_client
+                    .database(&self.config.results_cache.db_name);
+                let name = query_job_id.to_string();
+                let collection = if max_num_results.is_some() && output.has_timeline() {
+                    let options = CollectionOptions::builder()
+                        .selection_criteria(SelectionCriteria::ReadPreference(
+                            ReadPreference::Primary,
+                        ))
+                        .read_concern(ReadConcern::local())
+                        .build();
+                    let collection = database.collection_with_options(&name, options);
+                    self.wait_for_published_hits(query_job_id, &collection)
+                        .await?;
+                    collection
+                } else {
+                    self.wait_for_query_success(query_job_id).await?;
+                    database.collection(&name)
+                };
+                Self::fetch_results_from_mongo(&collection, max_num_results, raw_docs, sorted)
                     .await
                     .map(|inner| SearchResultStream::Mongo { inner })
             }
@@ -226,7 +254,7 @@ impl Client {
         })
     }
 
-    /// Asynchronously fetches results of a completed query job from `MongoDB`.
+    /// Fetches published search results from `MongoDB`.
     ///
     /// When `max_num_results` is set, the query is limited to at most that many documents.
     ///
@@ -234,7 +262,7 @@ impl Client {
     /// document's "message" field is extracted. Only search event documents are returned.
     ///
     /// When `sorted` is `true`, documents are returned sorted by `timestamp` descending (then `_id`
-    /// ascending); otherwise, they're returned in insertion order.
+    /// ascending); otherwise, no sort is applied.
     ///
     /// # Returns
     ///
@@ -266,17 +294,11 @@ impl Client {
     ///
     /// * [`mongodb::Collection::find`]'s errors.
     async fn fetch_results_from_mongo(
-        &self,
-        query_job_id: u64,
+        collection: &Collection<Document>,
         max_num_results: Option<NonZeroU32>,
         raw_docs: bool,
         sorted: bool,
     ) -> Result<impl Stream<Item = Result<String, ClientError>> + use<>, ClientError> {
-        let database = self
-            .mongodb_client
-            .database(&self.config.results_cache.db_name);
-        let collection: mongodb::Collection<mongodb::bson::Document> =
-            database.collection(&query_job_id.to_string());
         let mut find_options = mongodb::options::FindOptions::default();
         if let Some(limit) = max_num_results {
             find_options.limit = Some(i64::from(limit.get()));

@@ -17,5 +17,5 @@ keywords:
   - "search"
 dependencies:
   - name: "spider"
-    version: "0.2.0-dev.8"
+    version: "0.2.0-dev.9"
     repository: "https://github.com/y-scope/spider/raw/gh-pages"

@@ -3,18 +3,21 @@ import {message} from "antd";
 import {Dayjs} from "dayjs";
 import {create} from "zustand";
 
-import {TimelineConfig} from "../../../components/ResultsTimeline/typings";
+import type {
+    TimelineBucket,
+    TimelineConfig,
+} from "../../../components/ResultsTimeline/typings";
 import {downloadTextFile} from "../../../utils/download";
 import {
     DEFAULT_TIME_RANGE,
     DEFAULT_TIME_RANGE_OPTION,
     TIME_RANGE_OPTION,
 } from "../SearchControls/TimeRangeInput/utils";
+import type {SearchResult} from "../SearchResults/SearchResultsTable/Native/typings";
 import {
+    formatExportFilenameTimestamp,
     formatResultAsJsonl,
-    SearchResult,
-} from "../SearchResults/SearchResultsTable/Native/SearchResultsVirtualTable/typings";
-import {formatExportFilenameTimestamp} from "../SearchResults/SearchResultsTable/Native/utils";
+} from "../SearchResults/SearchResultsTable/Native/utils";
 import {computeTimelineConfig} from "../SearchResults/SearchResultsTimeline/utils";
 import {SEARCH_UI_STATE} from "./typings";
 
@@ -24,6 +27,7 @@ import {SEARCH_UI_STATE} from "./typings";
  */
 const SEARCH_STATE_DEFAULT = Object.freeze({
     aggregationJobId: null,
+    hits: null,
     maxNumResults: DEFAULT_MAX_NUM_SEARCH_RESULTS,
     numSearchResultsMetadata: 0,
     numSearchResultsTable: 0,
@@ -31,20 +35,33 @@ const SEARCH_STATE_DEFAULT = Object.freeze({
     queryIsCaseSensitive: false,
     queryString: "",
     searchJobId: null,
-    searchResults: null as SearchResult[] | null,
     searchUiState: SEARCH_UI_STATE.DEFAULT,
     selectedDatasets: [],
     submittedMaxNumResults: DEFAULT_MAX_NUM_SEARCH_RESULTS,
     timeRange: DEFAULT_TIME_RANGE,
     timeRangeOption: DEFAULT_TIME_RANGE_OPTION,
+    timeline: null,
     timelineConfig: computeTimelineConfig(DEFAULT_TIME_RANGE),
 });
+
+type NativeTimelineResult =
+    {status: "done"; results: TimelineBucket[]} | {status: "failed"};
+
+type NativeQueryOutput =
+    {hits: {status: "done" | "failed"; results: SearchResult[]}} | {timeline: NativeTimelineResult};
+
+interface NativeSearchHits {
+    status: "streaming" | "done" | "failed";
+    results: SearchResult[];
+}
 
 interface SearchState {
     /**
      * Unique ID from the database for the aggregation job.
      */
     aggregationJobId: string | null;
+
+    hits: NativeSearchHits | null;
 
     /**
      * Maximum number of search results to retrieve.
@@ -82,11 +99,6 @@ interface SearchState {
     searchJobId: string | null;
 
     /**
-     * Current search results from the cursor subscription.
-     */
-    searchResults: SearchResult[] | null;
-
-    /**
      * UI state of search page.
      */
     searchUiState: SEARCH_UI_STATE;
@@ -111,12 +123,16 @@ interface SearchState {
      */
     timeRangeOption: TIME_RANGE_OPTION;
 
+    timeline: NativeTimelineResult | null;
+
     /**
      * Time range and bucket duration for the timeline. The timeline config should
      * only be updated when queries are submitted and not when the range picker
      * selection is changed.
      */
     timelineConfig: TimelineConfig;
+
+    finishNativeStream: (jobId: string, output: NativeQueryOutput) => void;
 
     /**
      * Exports all search results as a JSONL file download.
@@ -126,18 +142,19 @@ interface SearchState {
      */
     handleSearchResultsExport: () => void;
 
+    setNativeSearchJob: (jobId: string, maxNumResults: number) => void;
+    startNativeSearch: () => void;
     updateAggregationJobId: (id: string | null) => void;
     updateMaxNumResults: (max: number) => void;
+    updateNativeHits: (jobId: string, results: SearchResult[]) => void;
     updateNumSearchResultsMetadata: (num: number) => void;
     updateNumSearchResultsTable: (num: number) => void;
     updateNumSearchResultsTimeline: (num: number) => void;
     updateQueryIsCaseSensitive: (newValue: boolean) => void;
     updateQueryString: (query: string) => void;
     updateSearchJobId: (id: string | null) => void;
-    updateSearchResults: (results: SearchResult[] | null) => void;
     updateSearchUiState: (state: SEARCH_UI_STATE) => void;
     updateSelectedDatasets: (datasets: string[]) => void;
-    updateSubmittedMaxNumResults: (max: number) => void;
     updateTimeRange: (range: [Dayjs, Dayjs]) => void;
     updateTimeRangeOption: (option: TIME_RANGE_OPTION) => void;
     updateTimelineConfig: (config: TimelineConfig) => void;
@@ -146,28 +163,93 @@ interface SearchState {
 const useSearchStore = create<SearchState>((set, get) => ({
     ...SEARCH_STATE_DEFAULT,
 
+    finishNativeStream: (jobId, output) => {
+        const state = get();
+        if (jobId !== state.searchJobId || null === state.hits) {
+            return;
+        }
+
+        let {hits, timeline, searchUiState} = state;
+        if ("hits" in output) {
+            const {status, results} = output.hits;
+            hits = "failed" === status && results.length <= hits.results.length ?
+                {...hits, status} :
+                output.hits;
+        } else {
+            ({timeline} = output);
+        }
+        if (
+            SEARCH_UI_STATE.QUERYING === searchUiState &&
+            "streaming" !== hits.status &&
+            null !== timeline
+        ) {
+            searchUiState = "failed" === hits.status || "failed" === timeline.status ?
+                SEARCH_UI_STATE.FAILED :
+                SEARCH_UI_STATE.DONE;
+        }
+
+        const numSearchResultsTable = hits.results.length;
+        set({hits, numSearchResultsTable, searchUiState, timeline});
+    },
     handleSearchResultsExport: () => {
-        const {searchResults} = get();
-        if (null === searchResults || 0 === searchResults.length) {
+        const {hits} = get();
+        if ("done" !== hits?.status || 0 === hits.results.length) {
             return;
         }
 
         try {
             downloadTextFile(
-                searchResults.map((r) => `${formatResultAsJsonl(r)}\n`),
+                hits.results.map((r) => `${formatResultAsJsonl(r)}\n`),
                 `clp-search-results-${formatExportFilenameTimestamp()}.jsonl`
             );
-            message.success(`Exported ${searchResults.length} results`);
+            message.success(`Exported ${hits.results.length} results`);
         } catch (e) {
             message.error("Failed to export results");
             console.error(e);
         }
+    },
+    setNativeSearchJob: (jobId, maxNumResults) => {
+        set({
+            aggregationJobId: jobId,
+            hits: {status: "streaming", results: []},
+            numSearchResultsTable: 0,
+            searchJobId: jobId,
+            searchUiState: SEARCH_UI_STATE.QUERYING,
+            submittedMaxNumResults: maxNumResults,
+        });
+    },
+    startNativeSearch: () => {
+        set({
+            aggregationJobId: SEARCH_STATE_DEFAULT.aggregationJobId,
+            hits: SEARCH_STATE_DEFAULT.hits,
+            numSearchResultsMetadata: SEARCH_STATE_DEFAULT.numSearchResultsMetadata,
+            numSearchResultsTable: SEARCH_STATE_DEFAULT.numSearchResultsTable,
+            numSearchResultsTimeline: SEARCH_STATE_DEFAULT.numSearchResultsTimeline,
+            searchJobId: SEARCH_STATE_DEFAULT.searchJobId,
+            searchUiState: SEARCH_UI_STATE.QUERY_ID_PENDING,
+            timeline: SEARCH_STATE_DEFAULT.timeline,
+        });
     },
     updateAggregationJobId: (id) => {
         set({aggregationJobId: id});
     },
     updateMaxNumResults: (max) => {
         set({maxNumResults: max});
+    },
+    updateNativeHits: (jobId, results) => {
+        const {searchJobId, hits} = get();
+        if (
+            jobId !== searchJobId ||
+            "streaming" !== hits?.status ||
+            results.length <= hits.results.length
+        ) {
+            return;
+        }
+
+        set({
+            hits: {status: "streaming", results: results},
+            numSearchResultsTable: results.length,
+        });
     },
     updateNumSearchResultsMetadata: (num) => {
         set({numSearchResultsMetadata: num});
@@ -187,17 +269,11 @@ const useSearchStore = create<SearchState>((set, get) => ({
     updateSearchJobId: (id) => {
         set({searchJobId: id});
     },
-    updateSearchResults: (results) => {
-        set({searchResults: results});
-    },
     updateSearchUiState: (state) => {
         set({searchUiState: state});
     },
     updateSelectedDatasets: (datasets) => {
         set({selectedDatasets: datasets});
-    },
-    updateSubmittedMaxNumResults: (max) => {
-        set({submittedMaxNumResults: max});
     },
     updateTimeRange: (range) => {
         set({timeRange: range});

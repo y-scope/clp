@@ -13,6 +13,8 @@ use clp_rust_utils::job_config::QueryJobStatus;
 use clp_rust_utils::job_config::QueryOutput;
 use clp_rust_utils::job_config::ResultsCacheOutput;
 use clp_rust_utils::job_config::SearchQuery;
+use mongodb::Collection;
+use mongodb::bson::Document;
 use serde::Deserialize;
 use serde::Serialize;
 use sqlx::Row;
@@ -169,7 +171,8 @@ impl Client {
             &self.get_api_server_config().query_job_polling,
             async move || query_job::get_status(&sql_pool, query_job_id).await,
             || ClientError::QueryJobNotFound(query_job_id),
-            query_termination_poll_result,
+            // yscope-linter: allow(errors-doc): a terminal status always returns `Ok(())`.
+            async |status| query_termination_poll_result(status),
         )
         .await
     }
@@ -180,11 +183,11 @@ impl Client {
     ///
     /// ## Forwarded from calls
     ///
-    /// * [`job_polling::wait_for_status`]'s errors, including:
-    ///   * [`ClientError::QueryJobNotFound`] if the job doesn't exist.
-    ///   * [`ClientError::QueryNotSucceeded`] if the query terminates unsuccessfully or
-    ///     cancellation has been requested.
+    /// * [`job_polling::wait_for_status`]'s errors, including [`ClientError::QueryJobNotFound`] if
+    ///   the job doesn't exist.
     /// * [`query_job::get_status`]'s errors.
+    /// * [`query_success_poll_result`]'s errors, including [`ClientError::QueryNotSucceeded`] if
+    ///   the query terminates unsuccessfully or cancellation has been requested.
     pub(super) async fn wait_for_query_success(
         &self,
         query_job_id: u64,
@@ -194,7 +197,47 @@ impl Client {
             &self.get_api_server_config().query_job_polling,
             async move || query_job::get_status(&sql_pool, query_job_id).await,
             || ClientError::QueryJobNotFound(query_job_id),
-            query_success_poll_result,
+            async |status| query_success_poll_result(status),
+        )
+        .await
+        .map(|_| ())
+    }
+
+    /// Waits for hit publication or query success.
+    ///
+    /// # Errors
+    ///
+    /// ## Forwarded from calls
+    ///
+    /// * [`job_polling::wait_for_status`]'s errors, including [`ClientError::QueryJobNotFound`] if
+    ///   the job doesn't exist and [`ClientError::QueryNotSucceeded`] if the job fails or is
+    ///   cancelled without published hits.
+    /// * [`query_job::get_status`]'s errors.
+    /// * [`Collection::find_one`]'s errors.
+    /// * [`published_hits_poll_result`]'s errors.
+    pub(super) async fn wait_for_published_hits(
+        &self,
+        query_job_id: u64,
+        collection: &Collection<Document>,
+    ) -> Result<(), ClientError> {
+        use clp_rust_utils::search_results::HITS_READY_MARKER_ID;
+        use mongodb::bson::doc;
+
+        let sql_pool = self.sql_pool.clone();
+        let collection = collection.clone();
+        job_polling::wait_for_status(
+            &self.get_api_server_config().query_job_polling,
+            async move || query_job::get_status(&sql_pool, query_job_id).await,
+            || ClientError::QueryJobNotFound(query_job_id),
+            async move |status| {
+                published_hits_poll_result(status, async {
+                    let marker = collection
+                        .find_one(doc! { "_id": HITS_READY_MARKER_ID })
+                        .await?;
+                    Ok(marker.is_some())
+                })
+                .await
+            },
         )
         .await
         .map(|_| ())
@@ -289,6 +332,34 @@ const fn query_success_poll_result(status: QueryJobStatus) -> ControlFlow<Result
     }
 }
 
+/// # Returns
+///
+/// [`ControlFlow::Break`] with `Ok(())` if the query succeeded or the hit marker exists. Otherwise,
+/// the query status determines whether polling continues.
+///
+/// # Errors
+///
+/// ## Forwarded from calls
+///
+/// * [`query_success_poll_result`]'s errors if the marker is absent.
+///
+/// ## Forwarded from values
+///
+/// * The error from `marker_lookup`, as [`ClientError::Mongo`].
+async fn published_hits_poll_result(
+    status: QueryJobStatus,
+    marker_lookup: impl Future<Output = Result<bool, mongodb::error::Error>> + Send,
+) -> ControlFlow<Result<(), ClientError>> {
+    if status == QueryJobStatus::Succeeded {
+        return ControlFlow::Break(Ok(()));
+    }
+    match marker_lookup.await {
+        Ok(true) => ControlFlow::Break(Ok(())),
+        Ok(false) => query_success_poll_result(status),
+        Err(error) => ControlFlow::Break(Err(ClientError::Mongo(error))),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::num::NonZeroU32;
@@ -300,6 +371,7 @@ mod tests {
     use clp_rust_utils::job_config::ResultsCacheOutput;
 
     use super::QueryOutputConfig;
+    use super::published_hits_poll_result;
     use super::query_success_poll_result;
     use super::query_termination_poll_result;
     use crate::error::ClientError;
@@ -377,5 +449,67 @@ mod tests {
             });
             assert_eq!(result, expected, "status: {status:?}");
         }
+    }
+
+    #[tokio::test]
+    async fn query_success_skips_the_hit_marker_lookup() {
+        let result = published_hits_poll_result(Status::Succeeded, async {
+            panic!("a successful query does not need a marker lookup")
+        })
+        .await;
+        assert!(matches!(result, ControlFlow::Break(Ok(()))));
+    }
+
+    #[tokio::test]
+    async fn active_queries_wait_for_hit_publication() {
+        for status in [Status::Pending, Status::Running] {
+            let unpublished = published_hits_poll_result(status, async { Ok(false) }).await;
+            assert!(
+                matches!(unpublished, ControlFlow::Continue(())),
+                "status: {status:?}"
+            );
+            let published = published_hits_poll_result(status, async { Ok(true) }).await;
+            assert!(
+                matches!(published, ControlFlow::Break(Ok(()))),
+                "status: {status:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn published_hits_remain_readable_after_failure_or_cancellation() {
+        for status in [
+            Status::Failed,
+            Status::CancelRequested,
+            Status::Cancelling,
+            Status::Cancelled,
+            Status::Killed,
+        ] {
+            let unpublished = published_hits_poll_result(status, async { Ok(false) }).await;
+            assert!(
+                matches!(
+                    unpublished,
+                    ControlFlow::Break(Err(ClientError::QueryNotSucceeded))
+                ),
+                "status: {status:?}"
+            );
+            let published = published_hits_poll_result(status, async { Ok(true) }).await;
+            assert!(
+                matches!(published, ControlFlow::Break(Ok(()))),
+                "status: {status:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn marker_lookup_errors_propagate_after_query_failure() {
+        let result = published_hits_poll_result(Status::Failed, async {
+            Err(mongodb::error::Error::custom("marker lookup failed"))
+        })
+        .await;
+        assert!(
+            matches!(result, ControlFlow::Break(Err(ClientError::Mongo(error)))
+            if error.get_custom::<&str>().copied() == Some("marker lookup failed"))
+        );
     }
 }

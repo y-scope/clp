@@ -785,7 +785,7 @@ class DockerComposeController(BaseController):
     """
 
     def __init__(
-        self, clp_config: ClpConfig, instance_id: str, restart_policy: str = "on-failure:3"
+        self, clp_config: ClpConfig, instance_id: str, restart_policy: str = "on-failure"
     ) -> None:
         """Initializes the DockerComposeController."""
         self._instance_id = instance_id

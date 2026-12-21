@@ -32,20 +32,20 @@ use crate::error::ClientError;
 ///
 /// # Cancel safety
 ///
-/// Dropping the future stops polling and drops any in-progress read future. It does not undo work
-/// already performed by the callbacks.
+/// Dropping the future stops polling and drops any in-progress status read or evaluation. It does
+/// not undo work already performed by the callbacks.
 pub async fn wait_for_status(
     config: &QueryJobPollingConfig,
     mut read_status: impl AsyncFnMut() -> Result<Option<QueryJobStatus>, clp_rust_utils::Error>,
     job_not_found: impl FnOnce() -> ClientError,
-    mut evaluate_status: impl FnMut(QueryJobStatus) -> ControlFlow<Result<(), ClientError>>,
+    mut evaluate_status: impl AsyncFnMut(QueryJobStatus) -> ControlFlow<Result<(), ClientError>>,
 ) -> Result<QueryJobStatus, ClientError> {
     let mut backoff = Backoff::new(config);
     loop {
         let Some(status) = read_status().await? else {
             return Err(job_not_found());
         };
-        if let ControlFlow::Break(result) = evaluate_status(status) {
+        if let ControlFlow::Break(result) = evaluate_status(status).await {
             // yscope-linter: allow(errors-doc-opaque): `result` is the `Result` that
             // `evaluate_status` breaks with, whose errors are documented
             return result.map(|()| status);
@@ -191,7 +191,7 @@ mod tests {
                     ))
                 },
                 || panic!("the scripted job should exist"),
-                |status| {
+                async |status| {
                     observed_statuses.push(status);
                     if status == QueryJobStatus::Succeeded {
                         ControlFlow::Break(Ok(()))
@@ -230,7 +230,7 @@ mod tests {
                         .expect("a missing job should not be read again")
                 },
                 || ClientError::ExtractionJobNotFound(JOB_ID),
-                |_| panic!("the policy should not run without a status"),
+                async |_| panic!("the policy should not run without a status"),
             ),
         )
         .await
@@ -255,7 +255,7 @@ mod tests {
                         .expect("a failed read should not be retried")
                 },
                 || panic!("a read error should not be mistaken for a missing job"),
-                |_| panic!("the policy should not run after a read error"),
+                async |_| panic!("the policy should not run after a read error"),
             ),
         )
         .await
