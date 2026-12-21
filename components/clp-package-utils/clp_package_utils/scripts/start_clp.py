@@ -59,7 +59,7 @@ TELEMETRY_PROMPT = "Enable anonymous telemetry to help improve CLP? [Y/n] "
 )
 @click.option(
     "--restart-policy",
-    default="on-failure:3",
+    default="on-failure",
     type=RESTART_POLICY,
     help=f"Docker restart policy ({RESTART_POLICY.VALID_POLICIES_STR}).",
 )

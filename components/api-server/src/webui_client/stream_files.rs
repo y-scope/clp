@@ -167,7 +167,7 @@ impl WebuiClient {
             &self.get_api_server_config().query_job_polling,
             async move || query_job::get_status(&sql_pool, job_id).await,
             || ClientError::ExtractionJobNotFound(job_id),
-            |status| extraction_poll_result(job_id, status),
+            async move |status| extraction_poll_result(job_id, status),
         )
         .await
         .map(|_| ())

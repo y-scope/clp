@@ -155,9 +155,8 @@ struct QueryResultsParams {
     #[serde(default)]
     raw_docs: bool,
 
-    /// When `true`, results buffered in `MongoDB` are streamed sorted by timestamp descending;
-    /// otherwise, they're streamed in insertion order. Only applies to query jobs with results
-    /// buffered in `MongoDB`.
+    /// When `true`, streams `MongoDB` results by descending timestamp and ascending event ID.
+    /// Otherwise, the results are streamed without sorting.
     #[serde(default)]
     sorted: bool,
 }
@@ -395,7 +394,9 @@ async fn stream_query(
     get,
     path = "/query_results/{query_job_id}",
     description = "Streams the results of a previously submitted query as Server-Sent Events \
-        (SSE).",
+        (SSE). For results-cache queries with a limit and a timeline, final hits may arrive \
+        before the timeline finishes. Receiving hits does not imply that the job succeeded. \
+        Published hits remain available if the job fails or is cancelled.",
     params(QueryResultsParams),
     responses(
         (
