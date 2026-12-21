@@ -5,9 +5,8 @@
 :::
 
 CLP stores the metadata of every `clp-json` dataset in a single set of tables, where each row refers
-to its dataset by the dataset's ID. External tools (e.g., a CLP Presto connector) can use these
-tables to [locate the archives](#locating-a-datasets-archives) that belong to a dataset. The tables
-are:
+to its dataset by the dataset's ID. These tables can be used to
+[locate the archives](#locating-a-datasets-archives) that belong to a dataset. The tables are:
 
 * `clp_datasets` has a row for each [dataset](#datasets-table).
 * `clp_archives` has a row for each archive, with the archive's UUID, time range, and sizes.
@@ -37,8 +36,8 @@ describes the columns that external tools need.
 A dataset's `archive_storage_path` is fixed when the dataset is created.
 
 Deleting a dataset only marks it as deleted. The dataset keeps its row, so its name can't be reused,
-and its archives are no longer searchable. External tools should ignore datasets that are marked as
-deleted.
+and its archives are no longer searchable. Datasets marked as deleted should be ignored for most
+operations.
 
 ## Locating a dataset's archives
 
