@@ -16,9 +16,9 @@ interface UseQueryResultsOptions<T> extends Omit<UseQueryResultStreamOptions<T>,
     rawDocs?: boolean;
 
     /**
-     * Whether to request results sorted by timestamp descending from the API server. Only
-     * applies to query jobs whose results are buffered in MongoDB. When `false`, the server
-     * streams results in insertion order and any `compareFn` is still applied client-side.
+     * Whether to request MongoDB results by descending timestamp and ascending event ID.
+     * When `false`, the server streams results without sorting. Any `compareFn` still applies
+     * client-side.
      */
     sorted?: boolean;
 }
