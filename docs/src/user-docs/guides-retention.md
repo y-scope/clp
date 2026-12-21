@@ -73,8 +73,8 @@ archive_output:
 By default, `archive_output.retention_period` is `null`, which means that archives will be retained
 indefinitely.
 
-The archive retention period applies to every dataset in the CLP package. It can't be configured for
-individual datasets.
+The archive retention period applies to every dataset in the CLP package. Per-dataset retention
+periods are planned, but aren't supported yet.
 
 :::{warning}
 If your log events use timestamps that *aren't* in the UTC time zone, you will need to adjust the
@@ -95,7 +95,8 @@ deleted the next time the garbage collector runs.
 :::
 
 Archives without timestamps (e.g., archives of JSON logs that were compressed without specifying
-`--timestamp-key`) never expire, so the garbage collector never deletes them.
+`--timestamp-key`) never expire, so the garbage collector never deletes them. This will change once
+retention is based on when an archive was created, rather than on its log events' timestamps.
 
 #### Archives of deleted datasets
 
