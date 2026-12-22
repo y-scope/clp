@@ -885,6 +885,8 @@ clp = [
     { name = "job-orchestration" },
 ]
 dev = [
+    { name = "httpx" },
+    { name = "httpx-sse" },
     { name = "mypy" },
     { name = "pytest" },
     { name = "pytest-env" },
@@ -903,6 +905,8 @@ clp = [
     { name = "job-orchestration", editable = "../components/job-orchestration" },
 ]
 dev = [
+    { name = "httpx", specifier = ">=0.28.1" },
+    { name = "httpx-sse", specifier = ">=0.4.3" },
     { name = "mypy", specifier = ">=1.16.0" },
     { name = "pytest", specifier = ">=9.0.2" },
     { name = "pytest-env", specifier = ">=1.2.0" },
