@@ -834,7 +834,7 @@ export interface operations {
                     "application/json": number | null;
                 };
             };
-            /** @description Missing or malformed `query_job_id` or unknown query parameter */
+            /** @description Missing or malformed `query_job_id`, or unknown query parameter */
             400: {
                 headers: {
                     [name: string]: unknown;
