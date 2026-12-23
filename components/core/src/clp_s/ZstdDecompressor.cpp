@@ -13,6 +13,7 @@ ZstdDecompressor::ZstdDecompressor()
           m_input_type(InputType::NotInitialized),
           m_decompression_stream(nullptr),
           m_file_reader(nullptr),
+          m_reader(nullptr),
           m_file_reader_initial_pos(0),
           m_file_read_buffer_length(0),
           m_file_read_buffer_capacity(0),
@@ -43,94 +44,72 @@ ZstdDecompressor::try_read(char const* buf, size_t num_bytes_to_read, size_t& nu
         throw OperationFailed(ErrorCodeBadParam, __FILENAME__, __LINE__);
     }
 
-    num_bytes_read = 0;
-
+    auto error_code{ErrorCodeSuccess};
     ZSTD_outBuffer decompressed_stream_block = {(void*)buf, num_bytes_to_read, 0};
     while (decompressed_stream_block.pos < num_bytes_to_read) {
-        // Check if there's data that can be decompressed
-        if (m_compressed_stream_block.pos == m_compressed_stream_block.size) {
+        if (m_compressed_stream_block.pos == m_compressed_stream_block.size
+            && false == m_zstd_frame_might_have_more_data)
+        {
             switch (m_input_type) {
                 case InputType::CompressedDataBuf:
-                    // Fall through
                 case InputType::MemoryMappedCompressedFile:
-                    num_bytes_read = decompressed_stream_block.pos;
-                    if (0 == decompressed_stream_block.pos) {
-                        return ErrorCodeEndOfFile;
-                    } else {
-                        return ErrorCodeSuccess;
-                    }
-                case InputType::File: {
-                    auto error_code = m_file_reader->try_read(
-                            reinterpret_cast<char*>(m_file_read_buffer.get()),
-                            m_file_read_buffer_capacity,
-                            m_file_read_buffer_length
-                    );
-                    if (ErrorCodeSuccess != error_code) {
-                        if (ErrorCodeEndOfFile == error_code) {
-                            num_bytes_read = decompressed_stream_block.pos;
-                            if (0 == decompressed_stream_block.pos) {
-                                return ErrorCodeEndOfFile;
-                            } else {
-                                return ErrorCodeSuccess;
-                            }
-                        } else {
-                            return error_code;
-                        }
-                    }
-
-                    m_compressed_stream_block.pos = 0;
-                    m_compressed_stream_block.size = m_file_read_buffer_length;
+                    error_code = ErrorCodeEndOfFile;
                     break;
-                }
-                case InputType::ClpReader: {
-                    auto error_code = m_reader->try_read(
-                            reinterpret_cast<char*>(m_file_read_buffer.get()),
+                case InputType::File:
+                    error_code = m_file_reader->try_read(
+                            m_file_read_buffer.get(),
                             m_file_read_buffer_capacity,
                             m_file_read_buffer_length
                     );
-                    if (clp::ErrorCode::ErrorCode_Success != error_code) {
-                        if (clp::ErrorCode::ErrorCode_EndOfFile == error_code) {
-                            num_bytes_read = decompressed_stream_block.pos;
-                            if (0 == decompressed_stream_block.pos) {
-                                return ErrorCodeEndOfFile;
-                            } else {
-                                return ErrorCodeSuccess;
-                            }
-                        } else {
-                            // TODO: attempt to translate clp error codes
-                            return ErrorCodeFailure;
-                        }
+                    break;
+                case InputType::ClpReader: {
+                    auto const reader_error{m_reader->try_read(
+                            m_file_read_buffer.get(),
+                            m_file_read_buffer_capacity,
+                            m_file_read_buffer_length
+                    )};
+                    if (clp::ErrorCode_EndOfFile == reader_error) {
+                        error_code = ErrorCodeEndOfFile;
+                    } else if (clp::ErrorCode_Success != reader_error) {
+                        // TODO: attempt to translate clp error codes
+                        error_code = ErrorCodeFailure;
                     }
-
-                    m_compressed_stream_block.pos = 0;
-                    m_compressed_stream_block.size = m_file_read_buffer_length;
                     break;
                 }
                 default:
                     throw OperationFailed(ErrorCodeUnsupported, __FILENAME__, __LINE__);
             }
+            if (ErrorCodeSuccess != error_code) {
+                break;
+            }
+            m_compressed_stream_block.pos = 0;
+            m_compressed_stream_block.size = m_file_read_buffer_length;
         }
 
-        // Decompress
-        size_t error = ZSTD_decompressStream(
+        auto const previous_pos{decompressed_stream_block.pos};
+        auto const result{ZSTD_decompressStream(
                 m_decompression_stream,
                 &decompressed_stream_block,
                 &m_compressed_stream_block
-        );
-        if (ZSTD_isError(error)) {
+        )};
+        if (ZSTD_isError(result)) {
             SPDLOG_ERROR(
                     "ZstdDecompressor: ZSTD_decompressStream() error: {}",
-                    ZSTD_getErrorName(error)
+                    ZSTD_getErrorName(result)
             );
-            return ErrorCodeFailure;
+            error_code = ErrorCodeFailure;
+            break;
         }
+        m_zstd_frame_might_have_more_data
+                = 0 != result && decompressed_stream_block.pos != previous_pos;
     }
 
-    // Update decompression stream position
-    m_decompressed_stream_pos += decompressed_stream_block.pos;
-
     num_bytes_read = decompressed_stream_block.pos;
-    return ErrorCodeSuccess;
+    m_decompressed_stream_pos += num_bytes_read;
+    if (ErrorCodeEndOfFile == error_code && num_bytes_read > 0) {
+        return ErrorCodeSuccess;
+    }
+    return error_code;
 }
 
 ErrorCode ZstdDecompressor::try_read_string(size_t str_length, std::string& str) {
@@ -237,6 +216,7 @@ void ZstdDecompressor::close_for_reuse() {
     }
     m_file_read_buffer_length = 0;
     m_file_reader = nullptr;
+    m_reader = nullptr;
     m_input_type = InputType::NotInitialized;
 }
 
@@ -292,6 +272,7 @@ void ZstdDecompressor::reset_stream() {
     }
 
     ZSTD_initDStream(m_decompression_stream);
+    m_zstd_frame_might_have_more_data = false;
     m_decompressed_stream_pos = 0;
 
     m_compressed_stream_block.pos = 0;

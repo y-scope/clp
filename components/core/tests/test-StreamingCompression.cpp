@@ -12,6 +12,7 @@
 #include <ystdlib/containers/Array.hpp>
 #include <zstd.h>
 
+#include "../src/clp/BufferReader.hpp"
 #include "../src/clp/ErrorCode.hpp"
 #include "../src/clp/FileWriter.hpp"
 #include "../src/clp/ReadOnlyMemoryMappedFile.hpp"
@@ -23,6 +24,8 @@
 #include "../src/clp/streaming_compression/passthrough/Decompressor.hpp"
 #include "../src/clp/streaming_compression/zstd/Compressor.hpp"
 #include "../src/clp/streaming_compression/zstd/Decompressor.hpp"
+#include "../src/clp_s/ErrorCode.hpp"
+#include "../src/clp_s/ZstdDecompressor.hpp"
 
 using clp::ErrorCode_Success;
 using clp::FileWriter;
@@ -141,4 +144,44 @@ TEST_CASE("StreamingCompression", "[StreamingCompression]") {
     }
 
     boost::filesystem::remove(string(cCompressedFilePath));
+}
+
+TEST_CASE("clp_s Zstd decompressor drains output at EOF", "[StreamingCompression]") {
+    constexpr string_view cInput{"buffered Zstandard output"};
+    std::unique_ptr<ZSTD_CCtx, decltype(&ZSTD_freeCCtx)> compressor{
+            ZSTD_createCCtx(),
+            ZSTD_freeCCtx
+    };
+    REQUIRE(compressor);
+
+    string compressed(ZSTD_compressBound(cInput.size()), '\0');
+    ZSTD_inBuffer input{cInput.data(), cInput.size(), 0};
+    ZSTD_outBuffer output{compressed.data(), compressed.size(), 0};
+    REQUIRE(0 == ZSTD_compressStream2(compressor.get(), &output, &input, ZSTD_e_flush));
+    auto const prefix_size{output.pos};
+    REQUIRE(0 == ZSTD_compressStream2(compressor.get(), &output, &input, ZSTD_e_end));
+
+    clp_s::ZstdDecompressor decompressor;
+    for (auto const compressed_size : {prefix_size, output.pos}) {
+        clp::BufferReader reader{compressed.data(), compressed_size};
+        decompressor.open(reader, compressed.size());
+        REQUIRE(0 == decompressor.get_pos());
+
+        std::array<char, cInput.size() + 1> decoded{};
+        size_t num_read{0};
+        REQUIRE(clp_s::ErrorCodeSuccess == decompressor.try_read(decoded.data(), 1, num_read));
+        REQUIRE(1 == num_read);
+        REQUIRE(compressed_size == reader.get_pos());
+
+        REQUIRE(clp_s::ErrorCodeSuccess
+                == decompressor.try_read(decoded.data() + 1, decoded.size() - 1, num_read));
+        REQUIRE(cInput.size() - 1 == num_read);
+        REQUIRE(cInput == string_view(decoded.data(), cInput.size()));
+        REQUIRE(cInput.size() == decompressor.get_pos());
+
+        REQUIRE(clp_s::ErrorCodeEndOfFile == decompressor.try_read(decoded.data(), 1, num_read));
+        REQUIRE(0 == num_read);
+        REQUIRE(cInput.size() == decompressor.get_pos());
+        decompressor.close_for_reuse();
+    }
 }
