@@ -9,6 +9,7 @@ use axum::extract::State;
 use clp_db::SpaceSavings;
 use clp_rust_utils::archive::ArchiveTimestampRange;
 use clp_rust_utils::dataset::DatasetName;
+use clp_rust_utils::job_config::QueryJobId;
 use serde::Deserialize;
 use serde::Deserializer;
 use serde::de::Error as _;
@@ -33,6 +34,7 @@ pub(super) fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(time_range))
         .routes(routes!(space_savings))
         .routes(routes!(ingested_time_range))
+        .routes(routes!(query_duration))
         .routes(routes!(timestamp_column_names))
         .routes(routes!(compression_metadata))
 }
@@ -46,6 +48,16 @@ struct TimeRangeParams {
     #[serde(default, deserialize_with = "deserialize_datasets")]
     #[param(value_type = Option<String>)]
     datasets: Vec<DatasetName>,
+}
+
+/// Query parameters for the query duration endpoint.
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+#[serde(deny_unknown_fields)]
+struct QueryDurationParams {
+    /// The ID of the query job.
+    #[param(value_type = i32)]
+    query_job_id: QueryJobId,
 }
 
 /// Path parameters for the timestamp column names endpoint.
@@ -151,6 +163,38 @@ async fn ingested_time_range(
         .await
         .inspect_err(|err| log_unexpected_error("ingested_time_range", err))?;
     Ok(Json(ingested_time_range))
+}
+
+#[utoipa::path(
+    get,
+    path = "/metadata/query_duration",
+    description = "Gets the recorded duration of a query job in seconds.",
+    params(QueryDurationParams),
+    responses(
+        (
+            status = OK,
+            body = Option<f32>,
+            description = "The duration in seconds, or `null` if the job doesn't exist or has no \
+                recorded duration."
+        ),
+        (
+            status = BAD_REQUEST,
+            body = String,
+            content_type = "text/plain",
+            description = "Missing or malformed `query_job_id`, or unknown query parameter"
+        ),
+        (status = INTERNAL_SERVER_ERROR)
+    )
+)]
+async fn query_duration(
+    State(client): State<WebuiClient>,
+    Query(params): Query<QueryDurationParams>,
+) -> Result<Json<Option<f32>>, HandlerError> {
+    let duration_secs = client
+        .get_query_duration_secs(params.query_job_id)
+        .await
+        .inspect_err(|err| log_unexpected_error("query_duration", err))?;
+    Ok(Json(duration_secs))
 }
 
 #[utoipa::path(
