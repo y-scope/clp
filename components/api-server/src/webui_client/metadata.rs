@@ -11,6 +11,8 @@ use clp_rust_utils::dataset::DatasetId;
 use clp_rust_utils::dataset::DatasetName;
 use clp_rust_utils::job_config::COMPRESSION_JOBS_TABLE_NAME;
 use clp_rust_utils::job_config::CompressionJobId;
+use clp_rust_utils::job_config::QUERY_JOBS_TABLE_NAME;
+use clp_rust_utils::job_config::QueryJobId;
 use clp_rust_utils::serde::ZstdMsgpack;
 use serde::Deserialize;
 use serde::Serialize;
@@ -234,6 +236,31 @@ impl WebuiClient {
         let time_range = transaction.get_timestamp_bounds(&dataset_ids).await?;
         transaction.commit().await?;
         Ok(time_range)
+    }
+
+    /// Fetches the query job's execution time, excluding queueing and planning in the coordinator.
+    ///
+    /// # Returns
+    ///
+    /// The duration in seconds on success, or `None` if the job doesn't exist or has no recorded
+    /// duration.
+    ///
+    /// # Errors
+    ///
+    /// ## Forwarded from calls
+    ///
+    /// * [`sqlx::query::QueryScalar::fetch_optional`]'s errors.
+    pub async fn get_query_duration_secs(
+        &self,
+        query_job_id: QueryJobId,
+    ) -> Result<Option<f32>, ClientError> {
+        let duration_secs = sqlx::query_scalar::<_, Option<f32>>(&format!(
+            "SELECT duration FROM `{QUERY_JOBS_TABLE_NAME}` WHERE id = ?"
+        ))
+        .bind(query_job_id)
+        .fetch_optional(&self.sql_pool)
+        .await?;
+        Ok(duration_secs.flatten())
     }
 
     /// Fetches the timestamp column names of a given live dataset.

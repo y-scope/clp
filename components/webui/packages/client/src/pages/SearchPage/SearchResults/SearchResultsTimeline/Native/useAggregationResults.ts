@@ -5,17 +5,21 @@ import useSearchStore from "../../../SearchState/index";
 
 
 /**
- * Custom hook to stream aggregation results for the current aggregationJobId from the API
- * server's SSE endpoint.
+ * Streams aggregation results from the API server.
  *
+ * @param aggregationJobId
  * @return
  */
-const useAggregationResults = () => {
-    const aggregationJobId = useSearchStore((state) => state.aggregationJobId);
-
+const useAggregationResults = (aggregationJobId: string | null) => {
     return useTimelineResults(apiClient, aggregationJobId, {
-        onError: (err) => {
+        onDone: (jobId, results) => {
+            useSearchStore.getState().finishNativeStream(jobId, {
+                timeline: {status: "done", results: results},
+            });
+        },
+        onError: (err, jobId) => {
             console.error("Failed to stream aggregation results:", err);
+            useSearchStore.getState().finishNativeStream(jobId, {timeline: {status: "failed"}});
         },
     });
 };

@@ -190,6 +190,53 @@
         }
       }
     },
+    "/metadata/query_duration": {
+      "get": {
+        "description": "Gets the recorded duration of a query job in seconds.",
+        "operationId": "query_duration",
+        "parameters": [
+          {
+            "name": "query_job_id",
+            "in": "query",
+            "description": "The ID of the query job.",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The duration in seconds, or `null` if the job doesn't exist or has no recorded duration.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": [
+                    "number",
+                    "null"
+                  ],
+                  "format": "float"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Missing or malformed `query_job_id`, or unknown query parameter",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": ""
+          }
+        }
+      }
+    },
     "/metadata/space_savings": {
       "get": {
         "description": "Gets aggregated space-savings statistics (total uncompressed and compressed sizes) across all live datasets.",
@@ -521,7 +568,7 @@
     "/query_results/{query_job_id}": {
       "get": {
         "tags": [],
-        "description": "Streams the results of a previously submitted query as Server-Sent Events (SSE).",
+        "description": "Streams the results of a previously submitted query as Server-Sent Events (SSE). For results-cache queries with a limit and a timeline, final hits may arrive before the timeline finishes. Receiving hits does not imply that the job succeeded. Published hits remain available if the job fails or is cancelled.",
         "operationId": "query_results",
         "parameters": [
           {
@@ -536,7 +583,7 @@
           {
             "name": "sorted",
             "in": "query",
-            "description": "When `true`, results buffered in `MongoDB` are streamed sorted by timestamp descending;\notherwise, they're streamed in insertion order. Only applies to query jobs with results\nbuffered in `MongoDB`.",
+            "description": "When `true`, streams `MongoDB` results by descending timestamp and ascending event ID.\nOtherwise, the results are streamed without sorting.",
             "required": false,
             "schema": {
               "type": "boolean"

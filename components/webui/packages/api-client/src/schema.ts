@@ -105,6 +105,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/metadata/query_duration": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Gets the recorded duration of a query job in seconds. */
+        get: operations["query_duration"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/metadata/space_savings": {
         parameters: {
             query?: never;
@@ -214,7 +231,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Streams the results of a previously submitted query as Server-Sent Events (SSE). */
+        /** @description Streams the results of a previously submitted query as Server-Sent Events (SSE). For results-cache queries with a limit and a timeline, final hits may arrive before the timeline finishes. Receiving hits does not imply that the job succeeded. Published hits remain available if the job fails or is cancelled. */
         get: operations["query_results"];
         put?: never;
         post?: never;
@@ -796,6 +813,44 @@ export interface operations {
             };
         };
     };
+    query_duration: {
+        parameters: {
+            query: {
+                /** @description The ID of the query job. */
+                query_job_id: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The duration in seconds, or `null` if the job doesn't exist or has no recorded duration. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": number | null;
+                };
+            };
+            /** @description Missing or malformed `query_job_id`, or unknown query parameter */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     space_savings: {
         parameters: {
             query?: never;
@@ -1159,9 +1214,8 @@ export interface operations {
                  */
                 raw_docs?: boolean;
                 /**
-                 * @description When `true`, results buffered in `MongoDB` are streamed sorted by timestamp descending;
-                 *     otherwise, they're streamed in insertion order. Only applies to query jobs with results
-                 *     buffered in `MongoDB`.
+                 * @description When `true`, streams `MongoDB` results by descending timestamp and ascending event ID.
+                 *     Otherwise, the results are streamed without sorting.
                  */
                 sorted?: boolean;
             };

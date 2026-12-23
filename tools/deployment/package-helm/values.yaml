@@ -318,9 +318,9 @@ spider:
   image:
     # Temporary pin: upcoming Spider `main` changes may break, and its next release is a while away.
     scheduler:
-      tag: "sha-5aa05b1"
+      tag: "sha-fc50d33"
     storage:
-      tag: "sha-5aa05b1"
+      tag: "sha-fc50d33"
     worker:
       repository: "ghcr.io/y-scope/clp/clp-spider-worker"
       tag: "main"

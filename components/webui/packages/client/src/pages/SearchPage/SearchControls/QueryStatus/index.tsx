@@ -8,13 +8,14 @@ import {PRESTO_SQL_INTERFACE} from "../../SearchState/Presto/typings";
 import {SEARCH_UI_STATE} from "../../SearchState/typings";
 import OpenQueryDrawerButton from "./OpenQueryDrawerButton";
 import QueryDrawer from "./QueryDrawer";
+import QueryDuration from "./QueryDuration";
 import Results from "./Results";
 
 
 const {Text} = Typography;
 
 /**
- * Displays the search job ID and the number of results found.
+ * Displays the search status, job ID, result count, and available query duration.
  *
  * @return
  */
@@ -87,7 +88,11 @@ const QueryStatus = () => {
                     </Text>
                     <Results/>
                     {" "}
-                    <Text type={"secondary"}>results</Text>
+                    <Text type={"secondary"}>
+                        results
+                        {SETTINGS_QUERY_ENGINE !== CLP_QUERY_ENGINES.PRESTO &&
+                            null !== searchJobId && <QueryDuration jobId={searchJobId}/>}
+                    </Text>
                 </>
             )}
             {searchUiState === SEARCH_UI_STATE.FAILED && (
@@ -104,13 +109,24 @@ const QueryStatus = () => {
                     >
                         Failure
                     </Text>
-                    <Text type={"secondary"}>
-                        {` - search job ${searchJobId}`}
-                    </Text>
+                    {null !== searchJobId && (
+                        <Text type={"secondary"}>
+                            {` - search job ${searchJobId}`}
+                        </Text>
+                    )}
                 </>
             )}
-            {(searchUiState === SEARCH_UI_STATE.DEFAULT) && (
+            {(searchUiState === SEARCH_UI_STATE.DEFAULT ||
+                searchUiState === SEARCH_UI_STATE.CANCELLATION_REQUESTED) && (
                 <>
+                    {searchUiState === SEARCH_UI_STATE.CANCELLATION_REQUESTED && (
+                        <>
+                            <Text strong={true}>Cancellation requested</Text>
+                            <Text type={"secondary"}>
+                                {" · "}
+                            </Text>
+                        </>
+                    )}
                     <Results/>
                     {" "}
                     <Text type={"secondary"}>results</Text>

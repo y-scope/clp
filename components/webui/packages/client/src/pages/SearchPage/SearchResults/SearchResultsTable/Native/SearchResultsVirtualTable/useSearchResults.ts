@@ -1,9 +1,10 @@
+import {useEffect} from "react";
+
 import {useQueryResults} from "@webui/api-client/useQueryResults";
 
 import {apiClient} from "../../../../../../api/search";
 import useSearchStore from "../../../../SearchState/index";
-import {SEARCH_UI_STATE} from "../../../../SearchState/typings";
-import {SearchResult} from "./typings";
+import type {SearchResult} from "../typings";
 
 
 interface ClpSearchResultId {
@@ -31,30 +32,28 @@ type RawSearchResult =
 
 
 /**
- * Custom hook to stream search results for the current searchJobId from the API server's SSE
- * endpoint. When the stream ends, the search UI state is updated to `DONE` (or `FAILED` if the
- * stream errors out), unless the query has already been cancelled.
+ * Streams native hits into the search store while the request is unfinished.
  *
- * @return
+ * @return The visible rows, including rows received before an interruption.
  */
 const useSearchResults = () => {
+    const hits = useSearchStore((state) => state.hits);
     const searchJobId = useSearchStore((state) => state.searchJobId);
+    const streamJobId = "streaming" === hits?.status ?
+        searchJobId :
+        null;
 
-    return useQueryResults<SearchResult>(apiClient, searchJobId, {
-        // Sort by timestamp (desc) to match the previous MongoDB cursor ordering.
-        compareFn: (a, b) => b.timestamp - a.timestamp,
-        onDone: () => {
-            const {searchUiState, updateSearchUiState} = useSearchStore.getState();
-            if (searchUiState === SEARCH_UI_STATE.QUERYING) {
-                updateSearchUiState(SEARCH_UI_STATE.DONE);
-            }
+    const snapshot = useQueryResults<SearchResult>(apiClient, streamJobId, {
+        onDone: (jobId, results) => {
+            useSearchStore.getState().finishNativeStream(jobId, {
+                hits: {status: "done", results: results},
+            });
         },
-        onError: (err) => {
+        onError: (err, jobId, results) => {
             console.error("Failed to stream search results:", err);
-            const {searchUiState, updateSearchUiState} = useSearchStore.getState();
-            if (searchUiState === SEARCH_UI_STATE.QUERYING) {
-                updateSearchUiState(SEARCH_UI_STATE.FAILED);
-            }
+            useSearchStore.getState().finishNativeStream(jobId, {
+                hits: {status: "failed", results: results},
+            });
         },
         parse: (data) => {
             const doc = JSON.parse(data) as RawSearchResult;
@@ -80,6 +79,17 @@ const useSearchResults = () => {
         rawDocs: true,
         sorted: true,
     });
+
+    useEffect(() => {
+        if (null !== streamJobId && null !== snapshot) {
+            useSearchStore.getState().updateNativeHits(streamJobId, snapshot);
+        }
+    }, [
+        streamJobId,
+        snapshot,
+    ]);
+
+    return hits?.results ?? [];
 };
 
 export {useSearchResults};
