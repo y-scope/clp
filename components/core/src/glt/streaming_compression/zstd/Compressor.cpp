@@ -101,21 +101,28 @@ void Compressor::flush() {
         return;
     }
 
-    m_compressed_stream_block.pos = 0;
-    auto end_stream_result = ZSTD_endStream(m_compression_stream, &m_compressed_stream_block);
-    if (end_stream_result) {
-        // Note: Output buffer is large enough that it is guaranteed to have enough room to be
-        // able to flush the entire buffer, so this can only be an error
-        SPDLOG_ERROR(
-                "streaming_compression::zstd::Compressor: ZSTD_endStream() error: {}",
-                ZSTD_getErrorName(end_stream_result)
-        );
-        throw OperationFailed(ErrorCode_Failure, __FILENAME__, __LINE__);
+    while (true) {
+        m_compressed_stream_block.pos = 0;
+        auto const end_stream_result{
+                ZSTD_endStream(m_compression_stream, &m_compressed_stream_block)
+        };
+        if (ZSTD_isError(end_stream_result)) {
+            SPDLOG_ERROR(
+                    "streaming_compression::zstd::Compressor: ZSTD_endStream() error: {}",
+                    ZSTD_getErrorName(end_stream_result)
+            );
+            throw OperationFailed(ErrorCode_Failure, __FILENAME__, __LINE__);
+        }
+        if (m_compressed_stream_block.pos) {
+            m_compressed_stream_file_writer->write(
+                    reinterpret_cast<char const*>(m_compressed_stream_block.dst),
+                    m_compressed_stream_block.pos
+            );
+        }
+        if (0 == end_stream_result) {
+            break;
+        }
     }
-    m_compressed_stream_file_writer->write(
-            reinterpret_cast<char const*>(m_compressed_stream_block.dst),
-            m_compressed_stream_block.pos
-    );
 
     m_compression_stream_contains_data = false;
 }
