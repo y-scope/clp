@@ -14,7 +14,7 @@
 #include "ConvertToExists.hpp"
 #include "EmptyExpr.hpp"
 #include "NarrowTypes.hpp"
-#include "OrOfAndForm.hpp"
+#include "NegationNormalForm.hpp"
 
 namespace clp_s::search::ast {
 namespace {
@@ -290,7 +290,9 @@ auto preprocess_query(std::shared_ptr<Expression> query) -> std::shared_ptr<Expr
         return query;
     }
 
-    if (query = OrOfAndForm{}.run(query); nullptr != std::dynamic_pointer_cast<EmptyExpr>(query)) {
+    if (query = NegationNormalForm{}.run(query);
+        nullptr != std::dynamic_pointer_cast<EmptyExpr>(query))
+    {
         return query;
     }
 

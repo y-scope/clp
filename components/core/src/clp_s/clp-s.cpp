@@ -25,6 +25,7 @@
 #include <clp_s/ErrorCode.hpp>
 #include <clpp/Defs.hpp>
 #include <clpp/ErrorCode.hpp>
+#include <clpp/ParsingSpecCache.hpp>
 
 #if CLP_BUILD_CLP_S_ENABLE_CURL
     #include "../clp/CurlGlobalInstance.hpp"
@@ -172,6 +173,7 @@ auto output_schema_tree_stats(
  * @param expr A copy of the search AST which may be modified.
  * @param projection_columns The parsed projection columns, shared across archives.
  * @param telemetry_span The span to record search telemetry onto, or null if telemetry is disabled.
+ * @param parsing_spec_cache The clp+ parsing specs built so far, shared across archives.
  * @return Whether the search succeeded.
  */
 bool search_archive(
@@ -179,7 +181,8 @@ bool search_archive(
         std::shared_ptr<clp_s::ArchiveReader> const& archive_reader,
         std::shared_ptr<ast::Expression> expr,
         std::vector<std::shared_ptr<ast::ColumnDescriptor>> const& projection_columns,
-        std::shared_ptr<SearchTelemetrySpan> const& telemetry_span
+        std::shared_ptr<SearchTelemetrySpan> const& telemetry_span,
+        std::shared_ptr<clpp::ParsingSpecCache> const& parsing_spec_cache
 );
 
 auto create_output_handler(CommandLineArguments const& cli_args, std::string_view archive_id)
@@ -288,6 +291,7 @@ auto create_output_handler(CommandLineArguments const& cli_args, std::string_vie
  * @param expr A copy of the search AST which may be modified.
  * @param projection_columns The columns to project in search results.
  * @param telemetry_span The span to record search telemetry onto, or null if telemetry is disabled.
+ * @param parsing_spec_cache The clp+ parsing specs built so far, shared across archives.
  * @return Whether the search succeeded.
  */
 auto try_search_archive(
@@ -295,7 +299,8 @@ auto try_search_archive(
         std::shared_ptr<clp_s::ArchiveReader> const& archive_reader,
         std::shared_ptr<ast::Expression> expr,
         std::vector<std::shared_ptr<ast::ColumnDescriptor>> const& projection_columns,
-        std::shared_ptr<SearchTelemetrySpan> const& telemetry_span
+        std::shared_ptr<SearchTelemetrySpan> const& telemetry_span,
+        std::shared_ptr<clpp::ParsingSpecCache> const& parsing_spec_cache
 ) -> bool;
 
 bool compress(CommandLineArguments const& command_line_arguments) {
@@ -521,7 +526,8 @@ bool search_archive(
         std::shared_ptr<clp_s::ArchiveReader> const& archive_reader,
         std::shared_ptr<ast::Expression> expr,
         std::vector<std::shared_ptr<ast::ColumnDescriptor>> const& projection_columns,
-        std::shared_ptr<SearchTelemetrySpan> const& telemetry_span
+        std::shared_ptr<SearchTelemetrySpan> const& telemetry_span,
+        std::shared_ptr<clpp::ParsingSpecCache> const& parsing_spec_cache
 ) {
     PROFILE_SCOPE("search_archive");
 
@@ -630,7 +636,8 @@ bool search_archive(
     // Narrow against schemas
     auto match_pass = std::make_shared<SchemaMatch>(
             archive_reader,
-            !command_line_arguments.get_ignore_case()
+            !command_line_arguments.get_ignore_case(),
+            parsing_spec_cache
     );
     try {
         expr = match_pass->run(expr);
@@ -677,7 +684,6 @@ bool search_archive(
     // output result
     Output output(
             match_pass,
-            expr,
             archive_reader,
             std::move(output_handler.value()),
             command_line_arguments.get_ignore_case()
@@ -698,7 +704,8 @@ auto try_search_archive(
         std::shared_ptr<clp_s::ArchiveReader> const& archive_reader,
         std::shared_ptr<ast::Expression> expr,
         std::vector<std::shared_ptr<ast::ColumnDescriptor>> const& projection_columns,
-        std::shared_ptr<SearchTelemetrySpan> const& telemetry_span
+        std::shared_ptr<SearchTelemetrySpan> const& telemetry_span,
+        std::shared_ptr<clpp::ParsingSpecCache> const& parsing_spec_cache
 ) -> bool {
     try {
         return search_archive(
@@ -706,7 +713,8 @@ auto try_search_archive(
                 archive_reader,
                 std::move(expr),
                 projection_columns,
-                telemetry_span
+                telemetry_span,
+                parsing_spec_cache
         );
     } catch (std::exception const& e) {
         SPDLOG_ERROR("Failed to search archive - {}", e.what());
@@ -819,6 +827,7 @@ int main(int argc, char const* argv[]) {
             return 1;
         }
         auto const clpp_function{find_clpp_function(expr, projection_columns.value())};
+        auto const parsing_spec_cache{std::make_shared<clpp::ParsingSpecCache>()};
         for (auto const& input_path : command_line_arguments.get_input_paths()) {
             if (std::string::npos != input_path.path.find(clp::ir::cIrFileExtension)) {
                 if (clpp_function.has_value()) {
@@ -925,7 +934,8 @@ int main(int argc, char const* argv[]) {
                         archive_reader,
                         expr->copy(),
                         projection_columns.value(),
-                        telemetry_span
+                        telemetry_span,
+                        parsing_spec_cache
                 ))
             {
                 return 1;

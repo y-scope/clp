@@ -3,6 +3,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string_view>
 #include <unordered_map>
@@ -18,6 +19,7 @@
 #include <clpp/Defs.hpp>
 #include <clpp/Interpretation.hpp>
 #include <clpp/ParsingSpec.hpp>
+#include <clpp/ParsingSpecCache.hpp>
 #include <clpp/TextShape.hpp>
 
 namespace clp_s::search {
@@ -68,10 +70,16 @@ public:
      * object is invalid.
      * @param archive_reader
      * @param case_sensitive Whether matching is case sensitive.
+     * @param parsing_spec_cache The cache to take the archive's parsing spec from, or null to
+     * build the spec for this archive alone.
      * @throw std::runtime_error if the log shape dictionary is not valid.
      * @throw std::runtime_error if a negative schema ID is found.
      */
-    ClppMatcher(ArchiveReader* archive_reader, bool case_sensitive);
+    ClppMatcher(
+            ArchiveReader* archive_reader,
+            bool case_sensitive,
+            std::shared_ptr<clpp::ParsingSpecCache> parsing_spec_cache = nullptr
+    );
 
     // Methods
     /**
@@ -230,7 +238,8 @@ private:
             std::unordered_map<mpt_node_id_t, std::vector<std::vector<mpt_node_id_t>>>
     >>
             m_leaf_node_ids;
-    std::optional<clpp::ParsingSpec> m_parsing_spec;
+    std::shared_ptr<clpp::ParsingSpecCache> m_parsing_spec_cache;
+    std::shared_ptr<clpp::ParsingSpec const> m_parsing_spec;
 };
 
 template <OccurrenceMatchHandlerReq<ClppMatcher::InterpretationMatch::Occurrences> OnMatch>

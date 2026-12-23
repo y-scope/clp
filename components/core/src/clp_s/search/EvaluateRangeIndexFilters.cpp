@@ -23,8 +23,8 @@
 #include "ast/EmptyExpr.hpp"
 #include "ast/Expression.hpp"
 #include "ast/FilterExpr.hpp"
+#include "ast/NegationNormalForm.hpp"
 #include "ast/OrExpr.hpp"
-#include "ast/OrOfAndForm.hpp"
 
 using clp::ffi::ir_stream::search::evaluate_filter_against_literal_type_value_pair;
 
@@ -52,7 +52,7 @@ auto EvaluateRangeIndexFilters::run(std::shared_ptr<ast::Expression>& expr)
     }
 
     if (must_renormalize) {
-        ast::OrOfAndForm standardize_pass;
+        ast::NegationNormalForm standardize_pass;
         expr = standardize_pass.run(expr);
         ast::ConstantProp constant_prop;
         expr = constant_prop.run(expr);

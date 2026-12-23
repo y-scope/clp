@@ -68,7 +68,7 @@ void splice_into(
  * @throws Propagates exceptions thrown by:
  * - `ConvertToExists::run`
  * - `NarrowTypes::run`
- * - `OrOfAndForm::run`
+ * - `NegationNormalForm::run`
  */
 [[nodiscard]] auto preprocess_query(std::shared_ptr<Expression> query)
         -> std::shared_ptr<Expression>;

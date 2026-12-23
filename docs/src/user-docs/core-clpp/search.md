@@ -45,13 +45,11 @@ finding all log messages of a given form regardless of the matches they carry.
 ./clp-s s /mnt/data/archives 'shape(message.block_id): "blk_*"'
 ```
 
-`column` must be a structurized text field or a parent rule. Applying `shape()` to a leaf rule is
-an error:
-
-```text
-shape(<col>) can only be applied to StructurizedText or ParentRule columns; no StructurizedText or
-ParentRule nodes match column "message.block_id.gen_stamp".
-```
+A shape only exists where `column` is a structurized text field or a parent rule, so a `shape()`
+filter can't match any other log event, whether or not it is negated:
+`NOT shape(message): "*to MEMORY*"` matches the log events whose `message` has a shape that doesn't
+match, and `NOT shape(message): *` matches nothing. Likewise, a `shape()` filter on a column that
+has no shape anywhere, such as a leaf rule or a number, matches nothing.
 
 `shape()` may be used both as a filter and as a [projection](#projections).
 
@@ -111,9 +109,15 @@ arguments. Alongside plain column names, two functions are available:
 * `decompose(column)` outputs the shape plus every leaf rule match beneath the column.
   Note, `decompose(X)` implies `shape(X)`.
 
-Both require a log message or parent rule column, and both produce the error shown
-[above](#matching-rule-shapes-with-shape) when applied to a leaf rule. `decompose()` is
-projection-only; it cannot be used as a filter.
+Both require a log message or parent rule column. Projecting either onto a column that is neither
+in the archive being searched, such as a leaf rule, is an error:
+
+```text
+shape(<col>) can only be applied to StructurizedText or ParentRule columns; no StructurizedText or
+ParentRule nodes match "message.block_id.gen_stamp".
+```
+
+`decompose()` is projection-only; it cannot be used as a filter.
 
 ### Column syntax
 

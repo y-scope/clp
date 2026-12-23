@@ -451,8 +451,6 @@ tasks:
             - "clp_s/search/ast/NarrowTypes.hpp"
             - "clp_s/search/ast/OrExpr.cpp"
             - "clp_s/search/ast/OrExpr.hpp"
-            - "clp_s/search/ast/OrOfAndForm.cpp"
-            - "clp_s/search/ast/OrOfAndForm.hpp"
             - "clp_s/search/ast/SearchUtils.cpp"
             - "clp_s/search/ast/TimestampLiteral.cpp"
             - "clp_s/search/ast/Transformation.hpp"

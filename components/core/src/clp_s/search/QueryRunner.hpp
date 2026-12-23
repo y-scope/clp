@@ -6,8 +6,6 @@
 #include <map>
 #include <memory>
 #include <optional>
-#include <set>
-#include <stack>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -49,17 +47,13 @@ public:
     // Constructors
     QueryRunner(
             std::shared_ptr<SchemaMatch> const& match,
-            std::shared_ptr<ast::Expression> const& expr,
             std::shared_ptr<ArchiveReader> const& archive_reader,
             bool ignore_case
     )
             : m_archive_reader(archive_reader),
-              m_expr(expr),
-              m_match(match),
               m_schema_expressions(match->release_schema_expressions()),
               m_ignore_case(ignore_case),
-              m_schema_tree(m_archive_reader->get_schema_tree()),
-              m_schemas(m_archive_reader->get_schema_map()) {}
+              m_schema_tree(m_archive_reader->get_schema_tree()) {}
 
     // Destructor
     virtual ~QueryRunner() = default;
@@ -72,19 +66,13 @@ public:
 
     // Methods
     /**
-     * Initializes the query processing context that is common to all schemas.
-     */
-    void global_init();
-
-    /**
-     * Initializes the query processing context for a given schema.
-     *
-     * It clears any previous schema-specific data and initializes internal data structures required
-     * for query execution based on the provided schema ID. Then it performs constant propagation on
-     * the expression. If the expression evaluates to false, it returns EvaluatedValue::False.
-     * Otherwise, it sets the wildcard matching type mask.
-     *
-     * @param schema_id
+     * Prepares the expression `SchemaMatch` built for a schema for evaluation: searches the
+     * dictionaries for its string filters and removes what they decide for every record.
+     * @param schema_id A schema matched by `SchemaMatch`.
+     * @return Whether the expression holds for every record of the schema, or
+     * `EvaluatedValue::Unknown` if it must be evaluated per record.
+     * @throws ReaderUtils::OperationFailed if the expression has a string filter that is not an
+     * equality filter on a string operand, or an expression of an unsupported kind.
      */
     auto schema_init(int32_t schema_id) -> EvaluatedValue;
 
@@ -154,51 +142,103 @@ private:
         }
     };
 
-    enum class ExpressionType : uint8_t {
-        And,
-        Or,
-        Filter
+    /**
+     * One expression of the current schema's expression, which is stored in pre-order so that
+     * evaluating it per record needs no type dispatch on the AST.
+     */
+    struct EvaluationNode {
+        enum class Kind : uint8_t {
+            And,
+            Or,
+            AnyOccurrence,
+            Filter,
+            Constant
+        };
+
+        /**
+         * @return Whether the expression has no operands to evaluate.
+         */
+        [[nodiscard]] auto is_leaf() const -> bool {
+            return Kind::Filter == kind || Kind::Constant == kind;
+        }
+
+        Kind kind{Kind::Constant};
+        bool inverted{false};
+        // The value of a `Constant`, or whether an `AnyOccurrence` has a defined occurrence that
+        // isn't among its operands.
+        bool flag{false};
+        ast::FilterExpr* filter{nullptr};
+        // The index following the last expression nested in this one.
+        size_t end{0};
     };
 
-    // The string storage classes present in the current schema for a pure wildcard column.
-    struct WildcardStringStorage {
-        // Whether the schema has a `NodeType::ClpString` occurrence.
-        bool clp{false};
-        // Whether the schema has a `NodeType::VarString` occurrence.
-        bool var{false};
-        // Whether the schema has a `NodeType::UnstructurizedText` occurrence.
-        bool text{false};
+    /**
+     * An And, Or or `AnyOccurrenceExpr` whose operands are being evaluated against a record.
+     */
+    struct EvaluationFrame {
+        /**
+         * Accounts for the value of one operand.
+         * @param kind The kind of the expression.
+         * @param value
+         * @return Whether `value` decides the expression, so the other operands can be skipped.
+         */
+        auto add_operand_value(EvaluationNode::Kind kind, EvaluatedValue value) -> bool;
+
+        /**
+         * @param node The expression.
+         * @return The expression's value given the operands accounted for, with its inversion
+         * applied; `EvaluatedValue::Unknown` if it is undefined on the record.
+         */
+        [[nodiscard]] auto get_value(EvaluationNode const& node) const -> EvaluatedValue;
+
+        size_t node_idx{0};
+        bool is_decided{false};
+        bool has_unknown_operand{false};
+        bool has_false_operand{false};
+    };
+
+    /**
+     * An And, Or or `AnyOccurrenceExpr` whose constant operands are being folded.
+     */
+    struct FoldingFrame {
+        /**
+         * Accounts for the operand at `next_operand`: an operand that decides the connective is
+         * recorded, one that can't affect it is erased, and any other is kept.
+         * @param value The operand's value if it is the same for every record, with its inversion
+         * applied.
+         */
+        auto add_operand_value(std::optional<bool> value) -> void;
+
+        /**
+         * @return The connective's value, with its inversion applied, if its operands decide it for
+         * every record.
+         * @return std::nullopt if the connective must be evaluated per record.
+         */
+        [[nodiscard]] auto get_value() const -> std::optional<bool>;
+
+        ast::Expression* connective;
+        ast::OpList::iterator next_operand;
+        // The operand value that decides the connective: false for an And, true otherwise.
+        bool deciding_value;
+        bool is_decided{false};
     };
 
     std::shared_ptr<ArchiveReader> m_archive_reader;
     std::shared_ptr<ast::Expression> m_expr;
-    std::shared_ptr<SchemaMatch> m_match;
     // The expression to evaluate against each matched schema, keyed by schema ID.
     std::map<int32_t, std::shared_ptr<ast::Expression>> m_schema_expressions;
     bool m_ignore_case;
 
     // variables for the current schema being filtered
-    int32_t m_schema{-1};
     SchemaReader* m_reader{nullptr};
 
     std::shared_ptr<SchemaTree> m_schema_tree;
-
-    std::shared_ptr<ReaderUtils::SchemaMap> m_schemas;
 
     std::map<std::string, std::optional<clp::Query>> m_string_query_map;
     std::map<std::string, absl::flat_hash_set<variable_dictionary_id_t>> m_string_var_match_map;
     std::unordered_map<ast::Expression*, clp::Query*> m_expr_clp_query;
     std::unordered_map<ast::Expression*, absl::flat_hash_set<variable_dictionary_id_t> const*>
             m_expr_var_match_map;
-    // A constant empty set of variable dictionary IDs used to represent the variables matched by a
-    // pure wildcard filter that can never match a VarString based on the predicate. Since we track
-    // the mapping between expressions and sets of matching variables via pointers, and this special
-    // case is able to determine the set of matching variables without our usual dictionary search
-    // path, this empty set needs _some_ constant location in memory, which we ensure with this
-    // member variable.
-    std::unique_ptr<absl::flat_hash_set<variable_dictionary_id_t> const> m_empty_var_match_set{
-            std::make_unique<absl::flat_hash_set<variable_dictionary_id_t> const>()
-    };
     std::unordered_map<int32_t, std::vector<ClpStringColumnReader*>> m_clp_string_readers;
     std::unordered_map<int32_t, std::vector<VariableStringColumnReader*>> m_var_string_readers;
     std::unordered_map<int32_t, TimestampColumnReader*> m_timestamp_readers;
@@ -209,15 +249,11 @@ private:
     uint64_t m_cur_message{0};
     EvaluatedValue m_expression_value{EvaluatedValue::Unknown};
 
-    std::map<ast::ColumnDescriptor*, std::set<int32_t>> m_wildcard_to_searched_basic_columns;
-    std::unordered_map<ast::ColumnDescriptor*, WildcardStringStorage> m_wildcard_string_storage;
-    ast::literal_type_bitmask_t m_wildcard_type_mask{0};
-    std::unordered_set<int32_t> m_metadata_columns;
-
-    std::
-            stack<std::pair<ExpressionType, ast::OpList::iterator>,
-                  std::vector<std::pair<ExpressionType, ast::OpList::iterator>>>
-                    m_expression_state;
+    // The current schema's expression in pre-order, and the connectives being evaluated.
+    std::vector<EvaluationNode> m_evaluation_nodes;
+    std::vector<EvaluationFrame> m_evaluation_frames;
+    // The MPT nodes that the filters of the current schema's expression are bound to.
+    std::unordered_set<int32_t> m_searched_columns;
 
     simdjson::ondemand::parser m_array_parser;
     std::string m_array_search_string;
@@ -234,71 +270,69 @@ private:
     void init(SchemaReader* reader, std::vector<BaseColumnReader*> const& column_readers) override;
 
     /**
-     * Evaluates an expression against the current message. A filter that is undefined on the
-     * message (see `evaluate_filter`) doesn't hold whether or not it is inverted.
-     * @param expr
-     * @param schema
-     * @return Whether the expression holds.
+     * Folds what the dictionaries decide about the string filters of the current schema's
+     * expression, and sets up the string matching state (`m_expr_clp_query` and
+     * `m_expr_var_match_map`) of the string filters that are left.
+     * @param root The current schema's expression; operands that can't affect the result are
+     * erased.
+     * @return The expression's value if it is the same for every record.
+     * @return std::nullopt if the expression must be evaluated per record.
+     * @throws Forwards `fold_filter`'s exceptions.
      */
-    auto evaluate(ast::Expression* expr, int32_t schema) -> bool;
+    [[nodiscard]] auto fold_dictionary_constants(ast::Expression& root) -> std::optional<bool>;
 
     /**
-     * Evaluates a filter expression against the current message, applying the filter's inversion.
-     * A filter that is undefined on the message doesn't hold whether or not it is inverted.
-     * @param expr
-     * @param schema
-     * @return Whether the filter holds.
-     * @throws Forwards `evaluate_filter`'s exceptions.
+     * Searches the dictionaries for a string filter's operand and sets up the filter's string
+     * matching state.
+     * @param leaf A filter or a constant.
+     * @return The value of `leaf`, with its inversion applied, if it is the same for every record.
+     * @return std::nullopt if `leaf` must be evaluated per record.
+     * @throws ReaderUtils::OperationFailed if `leaf` is a string filter that is not an equality
+     * filter on a string operand.
      */
-    auto evaluate_inverted_filter(ast::FilterExpr* expr, int32_t schema) -> bool;
+    [[nodiscard]] auto fold_filter(ast::Expression& leaf) -> std::optional<bool>;
+
+    /**
+     * Stores the current schema's expression in `m_evaluation_nodes`.
+     * @param expr
+     * @throws ReaderUtils::OperationFailed if an expression is of an unsupported kind.
+     */
+    auto compile_expression(ast::Expression& expr) -> void;
+
+    /**
+     * Evaluates the current schema's expression against the current message with Kleene's strong
+     * three-valued logic.
+     * @return `EvaluatedValue::Unknown` if the expression is undefined on the message; otherwise
+     * whether it holds.
+     */
+    [[nodiscard]] auto evaluate() -> EvaluatedValue;
+
+    /**
+     * @param node A filter or a constant.
+     * @return The value of `node` on the current message, with its inversion applied;
+     * `EvaluatedValue::Unknown` if it is undefined on the message.
+     */
+    [[nodiscard]] auto evaluate_leaf(EvaluationNode const& node) -> EvaluatedValue;
 
     /**
      * Evaluates a filter expression against the current message, before the filter's inversion is
      * applied.
-     * @param expr
-     * @param schema
+     * @param expr A filter whose column is bound to a node of the current schema.
      * @return `EvaluatedValue::Unknown` if the filter is undefined on the message, i.e. its column
      * is an unstructured array on which the filter is undefined (see `evaluate_array_filter`);
      * otherwise whether the filter holds.
      * @throws Forwards `ast::ColumnDescriptor::get_bound_node_id`'s exceptions.
      */
-    auto evaluate_filter(ast::FilterExpr* expr, int32_t schema) -> EvaluatedValue;
+    auto evaluate_filter(ast::FilterExpr* expr) -> EvaluatedValue;
 
     /**
      * Evaluates a filter expression whose column is bound to a node that isn't an unstructured
      * array, before the filter's inversion is applied.
      * @param expr
-     * @param schema
      * @return Whether the filter holds.
      * @throws Forwards `ast::ColumnDescriptor::get_bound_node_id`'s exceptions.
      */
-    auto evaluate_scalar_filter(ast::FilterExpr* expr, int32_t schema) -> bool;
-
-    /**
-     * Evaluates a wildcard filter expression against the current message, before the filter's
-     * inversion is applied.
-     * @param expr
-     * @param schema
-     * @return `EvaluatedValue::Unknown` if the only columns the wildcard resolves to are
-     * unstructured arrays on which the filter is undefined; otherwise whether the filter holds for
-     * some resolved column.
-     */
-    auto evaluate_wildcard_filter(ast::FilterExpr* expr, int32_t schema) -> EvaluatedValue;
-
-    /**
-     * Evaluates a wildcard filter against one resolved basic (non-string) column of the current
-     * schema.
-     * @param op The filter operation.
-     * @param column_id The column to evaluate.
-     * @param literal The filter operand.
-     * @return `EvaluatedValue::Unknown` if the column is an unstructured array on which the filter
-     * is undefined; otherwise whether the filter holds for the column.
-     */
-    auto evaluate_wildcard_basic_column(
-            ast::FilterOperation op,
-            int32_t column_id,
-            std::shared_ptr<ast::Literal> const& literal
-    ) -> EvaluatedValue;
+    auto evaluate_scalar_filter(ast::FilterExpr* expr) -> bool;
 
     /**
      * Evaluates a int filter expression
@@ -610,21 +644,12 @@ private:
             -> absl::flat_hash_set<variable_dictionary_id_t>*;
 
     /**
-     * Populates the set of internal columns that get ignored during dynamic wildcard expansion.
-     */
-    void populate_internal_columns();
-
-    /**
-     * Resolves the reader for every leaf rule filter in `expr` that is pinned to a leaf placeholder
-     * position, using the current ERT's column readers. A filter whose position doesn't resolve to
-     * a reader for its column gets no entry and evaluates to false.
-     * @param expr
+     * Resolves the reader for every leaf rule filter of the current schema's expression that is
+     * pinned to a leaf placeholder position, using the current ERT's column readers. A filter whose
+     * position doesn't resolve to a reader for its column gets no entry and evaluates to false.
      * @param column_readers The current ERT's column readers, in schema order.
      */
-    auto populate_positional_readers(
-            std::shared_ptr<ast::Expression> const& expr,
-            std::vector<BaseColumnReader*> const& column_readers
-    ) -> void;
+    auto populate_positional_readers(std::vector<BaseColumnReader*> const& column_readers) -> void;
 
     /**
      * Resolves the column reader for a leaf rule filter column pinned to a leaf placeholder
@@ -640,40 +665,6 @@ private:
             ast::ColumnDescriptor const& column,
             std::vector<BaseColumnReader*> const& column_readers
     ) const -> BaseColumnReader*;
-
-    /**
-     * Constant propagates an expression. Operands that schema matching already resolved for the
-     * current schema (EXISTS/NEXISTS filters and `NarrowSchemasExpr`) are constants here.
-     * @param expr
-     * @return EvaluatedValue::True if the expression evaluates to true, EvaluatedValue::False
-     * if the expression evaluates to false, EvaluatedValue::Unknown otherwise
-     */
-    auto constant_propagate(std::shared_ptr<ast::Expression> const& expr) -> EvaluatedValue;
-
-    /**
-     * Propagates what the per-schema string dictionaries prove about a pure-wildcard filter whose
-     * schema contains at least one string occurrence, setting up the schema's string matching state
-     * for it (`m_expr_clp_query` and `m_expr_var_match_map`).
-     * @param expr
-     * @param filter `expr`, as a filter whose column is the pure wildcard and matches at least one
-     * string type.
-     * @return The filter's constant value for the current schema, or `EvaluatedValue::Unknown` if
-     * it must be evaluated per record.
-     * @throws ReaderUtils::OperationFailed if the filter has a non-equality operation or an operand
-     * without a string interpretation for the operation. NarrowTypes removes the column's string
-     * types in both situations, so neither can occur for a filter that went through the
-     * transformations.
-     */
-    auto propagate_pure_wildcard_string_filter(
-            std::shared_ptr<ast::Expression> const& expr,
-            std::shared_ptr<ast::FilterExpr> const& filter
-    ) -> EvaluatedValue;
-
-    /**
-     * Populates searched wildcard columns
-     * @param expr
-     */
-    void populate_searched_wildcard_columns(std::shared_ptr<ast::Expression> const& expr);
 
     /**
      * Gets the cached decompressed unstructured array for the current message stored in the column

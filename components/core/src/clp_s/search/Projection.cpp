@@ -127,23 +127,6 @@ auto Projection::get_matched_nodes(size_t column_idx) const -> std::span<mpt_nod
 
 auto Projection::resolve_column(SchemaTree const& tree, ast::ColumnDescriptor& column)
         -> std::vector<mpt_node_id_t> {
-    /**
-     * Ideally we would reuse the code from SchemaMatch for resolving columns, but unfortunately we
-     * can not.
-     *
-     * The main reason is that here we don't want to allow projection to travel inside unstructured
-     * objects -- it may be possible to support such a thing in the future, but it poses some extra
-     * challenges (e.g. deciding what to do when projecting repeated elements in a structure).
-     *
-     * It would be possible to create code that can handle our use-case and SchemaMatch's use-case
-     * in an elegant way, but it's a significant refactor. In particular, if we extend our column
-     * type system to be one-per-token instead of one-per-column we can make it so that intermediate
-     * tokens will not match certain kinds of MPT nodes (like the node for structurized arrays).
-     *
-     * In light of that we implement a simple version of column resolution here that does exactly
-     * what we need.
-     */
-
     auto cur_node_id{tree.get_object_subtree_node_id_for_namespace(column.get_namespace())};
     if (-1 == cur_node_id) {
         return {};
