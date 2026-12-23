@@ -403,6 +403,13 @@ CommandLineArguments::parse_arguments(int argc, char const** argv) {
                         default_value(m_minimum_table_size),
                     "Minimum size (B) for a packed table before it gets compressed."
             )(
+                    "separate-column-min-size",
+                    po::value<size_t>(&m_separate_column_min_size)
+                            ->value_name("SEPARATE_COLUMN_MIN_SIZE")
+                            ->default_value(m_separate_column_min_size),
+                    "Minimum size (B) of a schema table with more than one column before each of"
+                    " its columns is stored in an independent compression frame. 0 disables this."
+            )(
                     "max-document-size",
                     po::value<size_t>(&m_max_document_size)->value_name("DOC_SIZE")->
                         default_value(m_max_document_size),
@@ -638,6 +645,19 @@ CommandLineArguments::parse_arguments(int argc, char const** argv) {
             } else if (false == parsing_spec_path.empty()) {
                 throw std::invalid_argument(
                         "--parsing-specification is only valid when --flavour is clpp"
+                );
+            }
+
+            if (0 != m_separate_column_min_size
+                && m_minimum_table_size > m_separate_column_min_size)
+            {
+                throw std::invalid_argument(
+                        fmt::format(
+                                "--min-table-size ({}) must not exceed --separate-column-min-size"
+                                " ({}) unless --separate-column-min-size is 0",
+                                m_minimum_table_size,
+                                m_separate_column_min_size
+                        )
                 );
             }
         } else if ((char)Command::Extract == command_input) {

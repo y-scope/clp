@@ -7,6 +7,7 @@
 #include <memory>
 #include <optional>
 #include <set>
+#include <span>
 #include <stack>
 #include <string>
 #include <unordered_map>
@@ -108,12 +109,13 @@ protected:
     void clear_readers();
 
     /**
-     * Initializes and registers a column reader for a given column ID.
+     * Initializes and registers a column reader for a given column.
      *
-     * @param column_id
+     * @param handle
      * @param column_reader
+     * @return Whether the reader is relevant for search for the current schema.
      */
-    void initialize_reader(int32_t column_id, BaseColumnReader* column_reader);
+    auto initialize_reader(ColumnHandle const& handle, BaseColumnReader* column_reader) -> bool;
 
 private:
     /**
@@ -229,9 +231,9 @@ private:
      * Initializes the variables. Init is called once for each schema after which filter is called
      * once for every message in the schema
      * @param reader
-     * @param column_readers
+     * @param column_handles
      */
-    void init(SchemaReader* reader, std::vector<BaseColumnReader*> const& column_readers) override;
+    void init(SchemaReader* reader, std::span<ColumnHandle const> column_handles) override;
 
     /**
      * Evaluates an expression against the current message. A filter that is undefined on the
@@ -619,27 +621,25 @@ private:
      * position, using the current ERT's column readers. A filter whose position doesn't resolve to
      * a reader for its column gets no entry and evaluates to false.
      * @param expr
-     * @param column_readers The current ERT's column readers, in schema order.
+     * @param column_indices_to_load Returns the indices of every resolved positional reader, so
+     * that its column can be loaded before evaluation.
      */
     auto populate_positional_readers(
             std::shared_ptr<ast::Expression> const& expr,
-            std::vector<BaseColumnReader*> const& column_readers
+            std::vector<size_t>& column_indices_to_load
     ) -> void;
 
     /**
-     * Resolves the column reader for a leaf rule filter column pinned to a leaf placeholder
+     * Resolves the column reader index for a leaf rule filter column pinned to a leaf placeholder
      * position within an exact same-node StructurizedText occurrence. Readers are appended in leaf
      * placeholder document order, so the reader index is the occurrence's range begin plus the
      * leaf position. The position must remain within that occurrence's column range.
      * @param column A column with a leaf position and StructurizedText occurrence index.
-     * @param column_readers The current ERT's column readers, in schema order.
-     * @return The reader, or nullptr if `column` is unbound or the position doesn't resolve to a
-     * reader for `column`'s node in the current ERT.
+     * @return The reader index, or std::nullopt if `column` is unbound or the position doesn't
+     * resolve to a reader for `column`'s node in the current ERT.
      */
-    [[nodiscard]] auto find_positional_reader(
-            ast::ColumnDescriptor const& column,
-            std::vector<BaseColumnReader*> const& column_readers
-    ) const -> BaseColumnReader*;
+    [[nodiscard]] auto find_positional_reader(ast::ColumnDescriptor const& column) const
+            -> std::optional<size_t>;
 
     /**
      * Constant propagates an expression. Operands that schema matching already resolved for the

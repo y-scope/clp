@@ -3,6 +3,7 @@
 #include <filesystem>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -25,16 +26,20 @@ constexpr size_t cNumEntries{3};
 
 namespace {
 /**
- * A simple implementation of `clp_s::FilterClass` that allows us to grab the underlying
- * `std::vector<BaseColumnReader*>` from a `SchemaReader`.
+ * A simple implementation of `clp_s::FilterClass` that resolves every column handle to its column
+ * reader so the test can inspect the readers directly.
  */
 class SimpleFilterClass : public clp_s::FilterClass {
 public:
     void init(
             clp_s::SchemaReader* reader,
-            std::vector<clp_s::BaseColumnReader*> const& column_readers
+            std::span<clp_s::ColumnHandle const> column_handles
     ) override {
-        m_column_readers = column_readers;
+        m_column_readers.clear();
+        m_column_readers.reserve(column_handles.size());
+        for (auto const& handle : column_handles) {
+            m_column_readers.push_back(&reader->get_column(handle.idx));
+        }
     }
 
     auto filter(uint64_t cur_message) -> bool override { return true; }

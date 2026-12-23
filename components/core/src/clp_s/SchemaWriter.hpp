@@ -44,6 +44,19 @@ public:
      */
     void store(ZstdCompressor& compressor);
 
+    /**
+     * Stores a single column to the compressor.
+     *
+     * @param column_idx Index of the column in schema order.
+     * @param compressor
+     */
+    auto store_column(size_t column_idx, ZstdCompressor& compressor) -> void;
+
+    /**
+     * @return The number of columns in the schema table.
+     */
+    [[nodiscard]] auto get_num_columns() const -> size_t { return m_columns.size(); }
+
     uint64_t get_num_messages() const { return m_num_messages; }
 
     /**

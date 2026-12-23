@@ -237,6 +237,25 @@ public:
         m_json_string.append("\",");
     }
 
+    /**
+     * Invokes `callable` for each column reader referenced by a compiled shape.
+     *
+     * @tparam CallableType A callable invocable with a `BaseColumnReader*`.
+     * @param callable The callable to invoke.
+     */
+    template <typename CallableType>
+    auto for_each_compiled_shape_column_reader(CallableType&& callable) const -> void {
+        for (auto const& shape : m_compiled_shapes) {
+            for (auto const& segment : shape) {
+                if (auto const* column_reader{std::get_if<BaseColumnReader*>(&segment)};
+                    nullptr != column_reader)
+                {
+                    callable(*column_reader);
+                }
+            }
+        }
+    }
+
 private:
     // Types
     /**

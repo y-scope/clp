@@ -28,6 +28,7 @@
 #include <clp_s/search/Projection.hpp>
 #include <clp_s/SingleFileArchiveDefs.hpp>
 #include <clp_s/TimestampDictionaryReader.hpp>
+#include <clp_s/ZstdDecompressor.hpp>
 #include <clpp/Defs.hpp>
 #include <clpp/LogShapeStats.hpp>
 #include <clpp/ParentRuleShapes.hpp>
@@ -145,6 +146,8 @@ public:
     /**
      * Reads the metadata from the archive.
      * @return A void result on success, or an error code indicating the failure:
+     * - std::errc::illegal_byte_sequence if a separate-column stream doesn't contain exactly one
+     *   schema table at offset zero.
      * - Forwards `ArchiveReader::read_single_schema_metadata`'s return values on failure.
      * - Forwards `PackedStreamReader::read_metadata`'s return values on failure.
      * @throws OperationFailed if archive metadata is empty or corrupt.
@@ -433,6 +436,9 @@ private:
     SchemaReader m_schema_reader;
     std::shared_ptr<char[]> m_stream_buffer{};
     size_t m_stream_buffer_size{0ULL};
+    std::shared_ptr<char[]> m_compressed_stream_buffer{};
+    size_t m_compressed_stream_buffer_size{0ULL};
+    ZstdDecompressor m_column_frame_decompressor;
     size_t m_cur_stream_id{0ULL};
     int32_t m_log_event_idx_column_id{-1};
 
