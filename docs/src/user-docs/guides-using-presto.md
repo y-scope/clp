@@ -114,9 +114,8 @@ scans at once:
 * `clpConfig.presto.worker.task_max_drivers_per_task`: How many archives one table scan reads at
   once on a worker.
 
-We recommend setting `resources.prestoWorker.limits.memory` to at least
-`clpConfig.presto.worker.system_memory_gb` plus twice the product of these two settings times
-288 MiB, the default size of a decompressed archive.
+We recommend setting `resources.prestoWorker.limits.memory` to at least the product of these two
+settings times 288 MiB (the default size of a decompressed archive), plus 1 GiB for the system.
 
 ## Docker Compose
 
