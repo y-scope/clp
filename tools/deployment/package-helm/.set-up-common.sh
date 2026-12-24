@@ -58,7 +58,10 @@ get_image_helm_args() {
     fi
 
     echo "Loading local image '${image}' into kind cluster..." >&2
-    kind load docker-image "${image}" --name "${cluster_name}" >&2
+    if ! kind load docker-image "${image}" --name "${cluster_name}" >&2; then
+        echo "Error: failed to load local image '${image}' into kind cluster." >&2
+        return 1
+    fi
 
     # Split "repo:tag" on the last colon whose right-hand side contains no '/'
     # (so registry ports like localhost:5000/repo are not mistaken for tags).
@@ -71,15 +74,17 @@ get_image_helm_args() {
     fi
     echo "--set" "image.${component}.repository=${repo}" \
          "--set" "image.${component}.tag=${tag}" \
+         "--set" "image.${component}.digest=null" \
          "--set" "image.${component}.pullPolicy=Never"
 }
 
 # Parses common arguments shared across set-up scripts.
-# Sets CLP_PACKAGE_IMAGE and ENABLE_PRESTO global variables.
+# Sets CLP_PACKAGE_IMAGE, CLP_CONNECTOR_IMAGE, and ENABLE_PRESTO global variables.
 #
 # @param {string[]} args Script arguments
 parse_common_args() {
     CLP_PACKAGE_IMAGE=""
+    CLP_CONNECTOR_IMAGE=""
     ENABLE_PRESTO="false"
     while [[ $# -gt 0 ]]; do
         case "$1" in
@@ -89,6 +94,14 @@ parse_common_args() {
                     exit 1
                 fi
                 CLP_PACKAGE_IMAGE="$2"
+                shift 2
+                ;;
+            --clp-connector-image)
+                if [[ $# -lt 2 || "$2" == --* ]]; then
+                    echo "Error: '--clp-connector-image' requires a value." >&2
+                    exit 1
+                fi
+                CLP_CONNECTOR_IMAGE="$2"
                 shift 2
                 ;;
             --presto)
@@ -127,8 +140,10 @@ get_presto_helm_args() {
          "--set" "clpConfig.presto.coordinator.logging_level=INFO" \
          "--set" "clpConfig.presto.coordinator.query_max_memory_gb=1" \
          "--set" "clpConfig.presto.coordinator.query_max_memory_per_node_gb=1" \
+         "--set" "clpConfig.presto.coordinator.query_max_concurrent_queries=2" \
          "--set" "clpConfig.presto.worker.query_memory_gb=4" \
          "--set" "clpConfig.presto.worker.system_memory_gb=8" \
+         "--set" "clpConfig.presto.worker.task_max_drivers_per_task=1" \
          "--set-json" "clpConfig.presto.split_filter=$(tr -d '[:space:]' <<'SPLIT_FILTER'
 {
   "clp.default.default": [{

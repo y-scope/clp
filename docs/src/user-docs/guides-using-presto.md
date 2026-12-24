@@ -61,9 +61,13 @@ the clp-s native query components can optionally be disabled to save resources.
          logging_level: "INFO"
          query_max_memory_gb: 1
          query_max_memory_per_node_gb: 1
+         # How many queries run at once. The rest wait in a queue.
+         query_max_concurrent_queries: 2
        worker:
          query_memory_gb: 4
          system_memory_gb: 8
+         # How many archives one table scan reads at once on a worker.
+         task_max_drivers_per_task: 1
        # Split filter config for the Presto CLP connector. For each dataset, add a filter entry.
        # Replace <dataset> with the dataset name (use "default" if you didn't specify one when
        # compressing) and <timestamp-key> with the timestamp key used during compression.
@@ -99,6 +103,19 @@ When using Kubernetes, Presto worker scheduling can be configured using the
 `scheduling.prestoCoordinator`. See the [component scheduling][k8s-scheduling] section of the
 Kubernetes deployment guide for details.
 :::
+
+### Worker memory
+
+A Presto worker keeps every archive that it's scanning decompressed in memory, outside of the memory
+that `clpConfig.presto.worker.system_memory_gb` caps. Two settings limit how many archives a worker
+scans at once:
+
+* `clpConfig.presto.coordinator.query_max_concurrent_queries`: How many queries run at once.
+* `clpConfig.presto.worker.task_max_drivers_per_task`: How many archives one table scan reads at
+  once on a worker.
+
+We recommend setting `resources.prestoWorker.limits.memory` to at least the product of these two
+settings times 288 MiB (the default size of a decompressed archive), plus 1 GiB for the system.
 
 ## Docker Compose
 

@@ -339,6 +339,12 @@ data:
     http-server.http.port=8889
     query.max-memory={{ .coordinator.query_max_memory_gb }}GB
     query.max-memory-per-node={{ .coordinator.query_max_memory_per_node_gb }}GB
+    {{- with .coordinator.query_max_total_memory_per_node_gb }}
+    query.max-total-memory-per-node={{ . }}GB
+    {{- end }}
+    {{- with .coordinator.query_max_concurrent_queries }}
+    query.max-concurrent-queries={{ . | int }}
+    {{- end }}
     discovery-server.enabled=true
     discovery.uri=http://{{ include "clp.fullname" $ }}-presto-coordinator:8889
     optimizer.optimize-hash-generation=false
@@ -347,10 +353,11 @@ data:
     inline-sql-functions=false
     nested-data-serialization-enabled=false
     native-execution-enabled=true
+    use-connector-provided-serialization-codecs=true
 
   presto-coordinator-config-jvm.config: |
     -server
-    -Xmx4G
+    -Xmx{{ .coordinator.max_heap_size | default "4G" }}
     -XX:+UseG1GC
     -XX:G1HeapRegionSize=32M
     -XX:+UseGCOverheadLimit
@@ -392,8 +399,12 @@ data:
     query-memory-gb={{ .worker.query_memory_gb }}
     shutdown-onset-sec=1
     system-memory-gb={{ .worker.system_memory_gb }}
+    {{- with .worker.task_max_drivers_per_task }}
+    task.max-drivers-per-task={{ . | int }}
+    {{- end }}
     register-test-functions=false
     runtime-metrics-collection-enabled=false
+    plugin.dir=/opt/presto-server/plugin/clp
 
   presto-worker-config-node.properties: |
     node.environment=production
