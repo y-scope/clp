@@ -79,6 +79,7 @@ get_image_helm_args() {
 }
 
 # Parses common arguments shared across set-up scripts.
+# Sets CLP_PACKAGE_IMAGE, CLP_CONNECTOR_IMAGE, and ENABLE_PRESTO global variables.
 #
 # @param {string[]} args Script arguments
 parse_common_args() {
@@ -139,10 +140,10 @@ get_presto_helm_args() {
          "--set" "clpConfig.presto.coordinator.logging_level=INFO" \
          "--set" "clpConfig.presto.coordinator.query_max_memory_gb=1" \
          "--set" "clpConfig.presto.coordinator.query_max_memory_per_node_gb=1" \
-         "--set" "clpConfig.presto.coordinator.max_concurrent_queries=2" \
+         "--set" "clpConfig.presto.coordinator.query_max_concurrent_queries=2" \
          "--set" "clpConfig.presto.worker.query_memory_gb=4" \
          "--set" "clpConfig.presto.worker.system_memory_gb=8" \
-         "--set" "clpConfig.presto.worker.max_drivers_per_task=1" \
+         "--set" "clpConfig.presto.worker.task_max_drivers_per_task=1" \
          "--set-json" "clpConfig.presto.split_filter=$(tr -d '[:space:]' <<'SPLIT_FILTER'
 {
   "clp.default.default": [{

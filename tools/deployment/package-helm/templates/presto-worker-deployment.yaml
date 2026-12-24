@@ -14,8 +14,6 @@ spec:
       app.kubernetes.io/component: "presto-worker"
   template:
     metadata:
-      annotations:
-        checksum/presto-config: {{ .Values.clpConfig.presto.worker | toJson | sha256sum | quote }}
       labels:
         {{- include "clp.labels" . | nindent 8 }}
         app.kubernetes.io/component: "presto-worker"
@@ -40,7 +38,7 @@ spec:
               value: "/install/worker"
           {{- include "clp.createResourceLimits" (dict
               "root" .
-              "component" "prestoWorkerInstallPlugin"
+              "component" "prestoWorkerInstallClpPlugin"
             ) | nindent 10 }}
           volumeMounts:
             - name: "presto-plugin"

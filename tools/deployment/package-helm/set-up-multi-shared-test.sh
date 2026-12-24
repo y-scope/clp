@@ -45,9 +45,9 @@ sleep 2
 helm dependency update "${script_dir}"
 
 clp_package_image_args=$(get_image_helm_args \
-    "${CLUSTER_NAME}" "clpPackage" "${CLP_PACKAGE_IMAGE}") || exit 1
+    "${CLUSTER_NAME}" "clpPackage" "${CLP_PACKAGE_IMAGE}")
 clp_connector_image_args=$(get_image_helm_args \
-    "${CLUSTER_NAME}" "clpConnector" "${CLP_CONNECTOR_IMAGE}") || exit 1
+    "${CLUSTER_NAME}" "clpConnector" "${CLP_CONNECTOR_IMAGE}")
 
 # Word splitting is intentional: helper functions return multiple --set flags.
 # shellcheck disable=SC2046,SC2086

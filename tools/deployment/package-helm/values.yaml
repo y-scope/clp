@@ -53,13 +53,11 @@ image:
   prestoCoordinator:
     repository: "prestodb/presto"
     pullPolicy: "IfNotPresent"
-    tag: "0.299"
-    digest: "sha256:52495a126cf2a6bc7ffce736b2dcb081144c216185f5685881755d880007afbc"
+    digest: "sha256:52495a126cf2a6bc7ffce736b2dcb081144c216185f5685881755d880007afbc"  # 0.299
   prestoWorker:
     repository: "prestodb/presto-native"
     pullPolicy: "IfNotPresent"
-    tag: "0.299"
-    digest: "sha256:a4bc7ffc03cbaf689a120cbec91d4e644529bf6c47b1cb15dac6729e2e178249"
+    digest: "sha256:a4bc7ffc03cbaf689a120cbec91d4e644529bf6c47b1cb15dac6729e2e178249"  # 0.299
   resultsCache:
     repository: "mongo"
     pullPolicy: "Always"
@@ -121,8 +119,8 @@ resources:
 
   # Jobs
   dbTableCreator: {}
-  prestoCoordinatorInstallPlugin: {}
-  prestoWorkerInstallPlugin: {}
+  prestoCoordinatorInstallClpPlugin: {}
+  prestoWorkerInstallClpPlugin: {}
   prestoWorkerSetupConfigs: {}
   resultsCacheIndicesCreator: {}
 

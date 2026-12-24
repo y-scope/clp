@@ -7,19 +7,13 @@ metadata:
     {{- include "clp.labels" . | nindent 4 }}
     app.kubernetes.io/component: "presto-coordinator"
 spec:
-  {{- $scheduling := .Values.scheduling.prestoCoordinator | default dict }}
-  replicas: {{ hasKey $scheduling "replicas" | ternary ($scheduling.replicas | int) 1 }}
+  replicas: 1
   selector:
     matchLabels:
       {{- include "clp.selectorLabels" . | nindent 6 }}
       app.kubernetes.io/component: "presto-coordinator"
   template:
     metadata:
-      annotations:
-        checksum/presto-config: {{ list
-          (pick .Values.clpConfig.presto "coordinator" "split_filter")
-          (dig "worker" "preferred_output_batch_rows" nil .Values.clpConfig.presto)
-          | toJson | sha256sum | quote }}
       labels:
         {{- include "clp.labels" . | nindent 8 }}
         app.kubernetes.io/component: "presto-coordinator"
@@ -44,7 +38,7 @@ spec:
               value: "/install/coordinator"
           {{- include "clp.createResourceLimits" (dict
               "root" .
-              "component" "prestoCoordinatorInstallPlugin"
+              "component" "prestoCoordinatorInstallClpPlugin"
             ) | nindent 10 }}
           volumeMounts:
             - name: "presto-plugin"
@@ -83,14 +77,6 @@ spec:
             - name: "presto-config"
               mountPath: "/opt/presto-server/etc/split-filter.json"
               subPath: "presto-coordinator-config-split-filter.json"
-              readOnly: true
-            - name: "presto-config"
-              mountPath: "/opt/presto-server/etc/session-property-config.properties"
-              subPath: "presto-coordinator-config-session-property-config.properties"
-              readOnly: true
-            - name: "presto-config"
-              mountPath: "/opt/presto-server/etc/session-property-config.json"
-              subPath: "presto-coordinator-config-session-property-config.json"
               readOnly: true
             - name: "presto-plugin"
               mountPath: "/opt/presto-server/plugin/clp"
