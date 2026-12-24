@@ -107,32 +107,16 @@ Kubernetes deployment guide for details.
 ### Worker memory
 
 A Presto worker keeps every archive that it's scanning decompressed in memory, outside of the memory
-that `clpConfig.presto.worker.system_memory_gb` caps. Scanning too many archives at once can
-therefore get the worker killed. Each archive takes about
-`clpConfig.archive_output.target_segment_size` plus
-`clpConfig.archive_output.target_dictionaries_size`, which is 288 MiB by default.
+that `clpConfig.presto.worker.system_memory_gb` caps. Two settings limit how many archives a worker
+scans at once:
 
-Two settings limit how many archives a worker scans at once. For each table that a query scans, the
-limit is their product:
-
-* `clpConfig.presto.coordinator.query_max_concurrent_queries`: How many queries run at once. The
-  rest wait in a queue. Defaults to 1,000.
+* `clpConfig.presto.coordinator.query_max_concurrent_queries`: How many queries run at once.
 * `clpConfig.presto.worker.task_max_drivers_per_task`: How many archives one table scan reads at
-  once on a worker. Defaults to the number of CPU cores on the worker's node.
+  once on a worker.
 
-Plan for at least twice the product, since a query that reaches its `LIMIT` or is cancelled keeps
-its archives until its scans finish reading them. With the values above, that's 2 × 2 × 1 = 4
-archives, or about 4 × 288 MiB = 1.1 GiB. Set `resources.prestoWorker.limits.memory` to at least
-this amount plus `clpConfig.presto.worker.system_memory_gb`.
-
-### Images
-
-The chart runs Presto coordinator and worker images that don't include CLP's connector, and installs
-the [CLP Presto connector][clp-presto-connector] into them when their pods start. These images are
-set using `image.prestoCoordinator`, `image.prestoWorker`, and `image.clpConnector`, and are pinned
-by `digest`. To select an image by `tag` instead, also set its `digest` to `null`. The default
-images are multi-architecture (`linux/amd64` and `linux/arm64`). The coordinator and worker must run
-the same Presto version, which the connector must support.
+We recommend setting `resources.prestoWorker.limits.memory` to at least
+`clpConfig.presto.worker.system_memory_gb` plus twice the product of these two settings times
+288 MiB, the default size of a decompressed archive.
 
 ## Docker Compose
 
@@ -353,7 +337,6 @@ The Presto CLP integration has the following limitations at present:
 These limitations will be addressed in a future release of the Presto integration.
 
 [clp-connector-docs]: https://docs.yscope.com/presto/connector/clp.html#split-filter-config-file
-[clp-presto-connector]: https://github.com/y-scope/clp-plugin-presto-connector
 [clp-releases]: https://github.com/y-scope/clp/releases
 [docker-compose]: https://docs.docker.com/compose/install/
 [Docker]: https://docs.docker.com/engine/install/
