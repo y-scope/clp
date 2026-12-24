@@ -94,15 +94,18 @@ spec:
         - name: "config"
           configMap:
             name: {{ include "clp.fullname" . }}-config
-  volumeClaimTemplates:
-    - metadata:
-        name: {{ include "clp.volumeName" (dict
+        - name: {{ include "clp.volumeName" (dict
             "component_category" "results-cache"
             "name" "data"
           ) | quote }}
-      spec:
-        accessModes: ["ReadWriteOnce"]
-        resources:
-          requests:
-            storage: "10Gi"
+          ephemeral:
+            volumeClaimTemplate:
+              spec:
+                accessModes: ["ReadWriteOnce"]
+                {{- if kindIs "string" .Values.storage.resultsCache.storageClassName }}
+                storageClassName: {{ .Values.storage.resultsCache.storageClassName | quote }}
+                {{- end }}
+                resources:
+                  requests:
+                    storage: {{ .Values.storage.resultsCache.size | quote }}
 {{- end }}
