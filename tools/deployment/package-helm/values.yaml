@@ -126,6 +126,11 @@ resources:
   prestoWorkerSetupConfigs: {}
   resultsCacheIndicesCreator: {}
 
+storage:
+  resultsCache:
+    size: "10Gi"
+    storageClassName: null  # `null` uses the cluster's default StorageClass
+
 clpConfig:
   # List of third-party services bundled (deployed) as part of the chart.
   # Remove a service from this list to use an external instance instead, and configure its host/port
