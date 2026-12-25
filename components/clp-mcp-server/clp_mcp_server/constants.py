@@ -17,4 +17,3 @@ class QueryJobStatus(IntEnum):
     CANCEL_REQUESTED = auto()
     CANCELLING = auto()
     CANCELLED = auto()
-    KILLED = auto()

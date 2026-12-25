@@ -279,8 +279,8 @@ impl StreamFileStorage {
 ///
 /// ## Returned directly
 ///
-/// * [`ClientError::ExtractionJobFailed`] if the extraction job fails, is killed, or is cancelled.
-///   The error is returned as [`Err`] inside [`ControlFlow::Break`].
+/// * [`ClientError::ExtractionJobFailed`] if the extraction job fails or is cancelled. The error is
+///   returned as [`Err`] inside [`ControlFlow::Break`].
 const fn extraction_poll_result(
     job_id: u64,
     status: QueryJobStatus,
@@ -291,7 +291,7 @@ const fn extraction_poll_result(
         | QueryJobStatus::Running
         | QueryJobStatus::CancelRequested
         | QueryJobStatus::Cancelling => ControlFlow::Continue(()),
-        QueryJobStatus::Failed | QueryJobStatus::Killed | QueryJobStatus::Cancelled => {
+        QueryJobStatus::Failed | QueryJobStatus::Cancelled => {
             ControlFlow::Break(Err(ClientError::ExtractionJobFailed { job_id, status }))
         }
     }
@@ -336,7 +336,6 @@ mod tests {
                 Status::Cancelled,
                 ControlFlow::Break(Err(Status::Cancelled)),
             ),
-            (Status::Killed, ControlFlow::Break(Err(Status::Killed))),
         ] {
             let result = extraction_poll_result(JOB_ID, status).map_break(|result| {
                 result.map_err(|error| {

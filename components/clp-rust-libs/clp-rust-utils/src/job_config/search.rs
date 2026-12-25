@@ -207,7 +207,6 @@ pub enum QueryJobStatus {
     CancelRequested = 4,
     Cancelling = 5,
     Cancelled = 6,
-    Killed = 7,
 }
 
 impl QueryJobStatus {
@@ -217,10 +216,10 @@ impl QueryJobStatus {
     /// longer change.
     #[must_use]
     pub const fn is_terminal(self) -> bool {
-        matches!(
-            self,
-            Self::Succeeded | Self::Failed | Self::Cancelled | Self::Killed
-        )
+        match self {
+            Self::Succeeded | Self::Failed | Self::Cancelled => true,
+            Self::Pending | Self::Running | Self::CancelRequested | Self::Cancelling => false,
+        }
     }
 }
 
@@ -243,9 +242,7 @@ impl Cancellability {
             QueryJobStatus::CancelRequested
             | QueryJobStatus::Cancelling
             | QueryJobStatus::Cancelled => Self::CancellationRequested,
-            QueryJobStatus::Succeeded | QueryJobStatus::Failed | QueryJobStatus::Killed => {
-                Self::NotCancellable
-            }
+            QueryJobStatus::Succeeded | QueryJobStatus::Failed => Self::NotCancellable,
         }
     }
 }
@@ -308,7 +305,6 @@ mod tests {
             ),
             (QueryJobStatus::Succeeded, Cancellability::NotCancellable),
             (QueryJobStatus::Failed, Cancellability::NotCancellable),
-            (QueryJobStatus::Killed, Cancellability::NotCancellable),
         ] {
             assert_eq!(
                 Cancellability::from_status(status),
