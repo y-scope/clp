@@ -11,7 +11,8 @@ high-level overview of the logging behaviors across all component families:
 | WebUI server                  | Fastify server                                                                                                                 | [Fastify/Pino][pino]                                            | JSON or pretty text    | `LOG_LEVEL`                |
 | WebUI client                  | Browser app                                                                                                                    | Browser console                                                 | Browser console output | Browser/devtools dependent |
 | Native core binaries          | `clp`, `clp-s`, `glt`, native `reducer_server`                                                                                 | `spdlog`                                                        | Text                   | Binary-specific            |
-| Package/setup tools           | Package controller, DB initialization scripts                                                                                  | Python stdlib logging                                           | Text                   | Script-specific            |
+| Package/setup tools           | Package controller, results cache initialization script                                                                        | Python stdlib logging                                           | Text                   | Script-specific            |
+| Rust package tools            | `archive-manager`, `clp-search`, `dataset-manager`, `db-table-creator`                                                         | [`clp_package_cli`][clp-package-cli-logging] / `tracing`        | Text                   | Tool-specific              |
 
 ## Log level configuration
 
@@ -33,6 +34,9 @@ environment variables and settings to filter logs for each component family:
   `LOG_LEVEL` is a generic environment variable. Be mindful of environment
   variable collisions with other tools or container settings.
   :::
+* **Rust package tools**: These tools log at the `info` level. `--verbose` enables debug logging in
+  `archive-manager`, `clp-search`, and `dataset-manager`. The log level of `db-table-creator` isn't
+  configurable.
 
 ## Log routing and collection
 
@@ -67,6 +71,10 @@ logs are additionally written to `<CLP_LOGS_DIR>/<component_name>.log`. This dir
   diagnostics.
 * **Package scripts**: Package controller commands and one-shot setup scripts emit unstructured
   Python stdlib logs to `stdout`.
+* **Rust package tools**: `archive-manager`, `clp-search`, `dataset-manager`, and `db-table-creator`
+  emit unstructured `tracing` text to `stderr`. The first three, which are run by the scripts in
+  `sbin`, write their results to `stdout`. `db-table-creator` runs in a container when CLP starts,
+  so its logs are available using `docker compose logs` or `kubectl logs`.
 
 ## Component-specific log schemas
 
@@ -177,10 +185,12 @@ Example:
 ### Core and package tools
 
 Native core binaries emit unstructured `spdlog` text logs. Package controller commands and one-shot
-setup scripts also emit unstructured Python stdlib logs. These tools do not follow the JSON log
-formats described for Python orchestration services, Rust HTTP services, or the WebUI server.
+setup scripts also emit unstructured Python stdlib logs, and Rust package tools emit unstructured
+`tracing` text. These tools do not follow the JSON log formats described for Python orchestration
+services, Rust HTTP services, or the WebUI server.
 
 
+[clp-package-cli-logging]: https://github.com/y-scope/clp/blob/DOCS_VAR_CLP_GIT_REF/components/clp-package-cli/src/lib.rs
 [clp-py-logging]: https://github.com/y-scope/clp/blob/DOCS_VAR_CLP_GIT_REF/components/clp-py-utils/clp_py_utils/clp_logging.py
 [clp-rust-logging]: https://github.com/y-scope/clp/blob/DOCS_VAR_CLP_GIT_REF/components/clp-rust-libs/clp-rust-utils/src/logging.rs
 [pino]: https://fastify.dev/docs/v2.15.x/Documentation/Logging/

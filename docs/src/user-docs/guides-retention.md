@@ -73,6 +73,9 @@ archive_output:
 By default, `archive_output.retention_period` is `null`, which means that archives will be retained
 indefinitely.
 
+The archive retention period applies to every dataset in the CLP package. Per-dataset retention
+periods are planned, but aren't supported yet.
+
 :::{warning}
 If your log events use timestamps that *aren't* in the UTC time zone, you will need to adjust the
 configured retention period to ensure expired archives are deleted at the correct time. See
@@ -90,6 +93,17 @@ This is not the timestamp at which your logs were compressed. Therefore, if you 
 particularly old logs that have already expired according to the expiry criteria, they will be
 deleted the next time the garbage collector runs.
 :::
+
+Archives without timestamps (e.g., archives of JSON logs that were compressed without specifying
+`--timestamp-key`) never expire, so the garbage collector never deletes them. This will change once
+retention is based on when an archive was created, rather than on its log events' timestamps.
+
+#### Archives of deleted datasets
+
+Deleting a dataset with [dataset-manager.sh][dataset-manager] only marks the dataset as deleted. The
+garbage collector treats its archives like those of any other dataset, so each archive remains in
+storage until it expires. If `archive_output.retention_period` is `null`, or if an archive has no
+timestamps, the archive remains in storage indefinitely.
 
 #### Handling log events with non-UTC timestamps
 
@@ -225,3 +239,5 @@ During failure recovery, there may be a temporary period during which an archive
 the metadata database, but still exists on disk or in object storage. Once recovery is complete, the
 physical archive will also be deleted.
 :::
+
+[dataset-manager]: reference-sbin-scripts/admin-tools.md#dataset-managersh

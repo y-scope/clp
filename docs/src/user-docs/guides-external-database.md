@@ -15,7 +15,7 @@ databases (e.g., [AWS RDS][aws-rds], [Azure Database][azure-databases]).
 CLP requires two types of databases:
 
 * **MariaDB/MySQL** - for storing:
-  * metadata about CLP's archives, files, compression jobs, and query jobs.
+  * metadata about CLP's datasets, archives, compression jobs, and query jobs.
   * metadata about Spider's jobs (only when Spider is used for scheduling).
 * **MongoDB** - for caching query results.
 
