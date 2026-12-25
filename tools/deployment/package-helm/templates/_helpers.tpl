@@ -341,6 +341,47 @@ Gets the port for the Presto service.
 {{- end -}}
 {{- end }}
 
+{{- define "clp.prestoCoordinatorCatalog" -}}
+connector.name=clp
+clp.metadata-provider-type=mysql
+clp.metadata-db-url=jdbc:mysql://{{ include "clp.databaseHost" . }}:{{ include "clp.databasePort" . }}
+clp.metadata-db-name={{ .Values.clpConfig.database.names.clp }}
+clp.metadata-db-user={{ .Values.credentials.database.username }}
+clp.metadata-db-password={{ .Values.credentials.database.password }}
+clp.metadata-table-prefix=clp_
+clp.split-provider-type=mysql
+clp.split-filter-provider-type=mysql
+clp.split-filter-config=/opt/presto-server/etc/split-filter.json
+{{- end }}
+
+{{- define "clp.prestoWorkerCatalog" -}}
+connector.name=clp
+{{- with .Values.clpConfig.archive_output.storage }}
+{{- if eq $.Values.global.archiveOutputStorageType "s3" }}
+{{- $s3Config := .s3_config }}
+{{- $authType := $s3Config.aws_authentication.type }}
+clp.storage-type=s3
+{{- if eq $authType "default" }}
+clp.s3-auth-provider=default
+{{- else if eq $authType "credentials" }}
+clp.s3-auth-provider=clp_package
+clp.s3-access-key-id={{ $s3Config.aws_authentication.credentials.access_key_id }}
+clp.s3-secret-access-key={{ $s3Config.aws_authentication.credentials.secret_access_key }}
+{{- else }}
+{{- fail (printf
+  "Presto reads S3 archives with the %q or %q aws_authentication type, not %q."
+  "default" "credentials" $authType) }}
+{{- end }}
+clp.s3-bucket={{ $s3Config.bucket }}
+{{- if $s3Config.endpoint_url }}
+clp.s3-end-point={{ trimSuffix "/" $s3Config.endpoint_url }}
+{{- else }}
+clp.s3-end-point=https://s3.{{ $s3Config.region_code }}.amazonaws.com
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+
 {{/*
 Gets the host for the Spider storage service.
 

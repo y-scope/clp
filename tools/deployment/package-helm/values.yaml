@@ -20,6 +20,11 @@ global:
 allowHostAccessForSbinScripts: true
 
 image:
+  clpConnector:
+    repository: "ghcr.io/y-scope/clp-plugin-presto-connector"
+    pullPolicy: "IfNotPresent"
+    tag: "0.1.0-SNAPSHOT"
+    digest: "sha256:9dda4a6b97da9d94b513675e6aab31797600b291d028762edb7434065ef380f3"
   clpPackage:
     repository: "ghcr.io/y-scope/clp/clp-package"
     pullPolicy: "Always"
@@ -46,13 +51,15 @@ image:
     pullPolicy: "IfNotPresent"
     tag: "0.152.0"
   prestoCoordinator:
-    repository: "ghcr.io/y-scope/presto/coordinator"
+    repository: "prestodb/presto"
     pullPolicy: "IfNotPresent"
-    tag: "clp-v0.10.0"
+    tag: "0.299"
+    digest: "sha256:52495a126cf2a6bc7ffce736b2dcb081144c216185f5685881755d880007afbc"
   prestoWorker:
-    repository: "ghcr.io/y-scope/presto/prestissimo-worker"
+    repository: "prestodb/presto-native"
     pullPolicy: "IfNotPresent"
-    tag: "clp-v0.10.0-fix.1"
+    tag: "0.299"
+    digest: "sha256:a4bc7ffc03cbaf689a120cbec91d4e644529bf6c47b1cb15dac6729e2e178249"
   resultsCache:
     repository: "mongo"
     pullPolicy: "Always"
@@ -114,6 +121,8 @@ resources:
 
   # Jobs
   dbTableCreator: {}
+  prestoCoordinatorInstallPlugin: {}
+  prestoWorkerInstallPlugin: {}
   prestoWorkerSetupConfigs: {}
   resultsCacheIndicesCreator: {}
 
