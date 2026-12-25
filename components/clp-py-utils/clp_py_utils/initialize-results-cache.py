@@ -12,7 +12,9 @@ logger = logging.getLogger(__file__)
 logger.setLevel(logging.INFO)
 # Setup console logging
 logging_console_handler = logging.StreamHandler()
-logging_formatter = logging.Formatter("%(asctime)s [%(levelname)s] %(message)s")
+logging_formatter = logging.Formatter(
+    "%(asctime)s [%(levelname)s] [%(filename)s:%(lineno)d] %(message)s"
+)
 logging_console_handler.setFormatter(logging_formatter)
 logger.addHandler(logging_console_handler)
 
